@@ -6,6 +6,7 @@ pub mod fts;
 pub mod media;
 pub mod notes;
 pub mod outbox;
+pub mod reminders;
 pub mod search;
 pub mod schema;
 pub mod tags;

@@ -5,30 +5,54 @@
 mod commands;
 mod error;
 mod media;
+mod notifications;
 mod state;
 mod store;
 
 use state::AppState;
 use tauri::Manager;
 
+/// Global app handle so notifications can fire from store-level code paths.
+pub static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .register_uri_scheme_protocol("media", |ctx, request| {
             media::protocol::handle(ctx.app_handle(), request)
         })
         .setup(|app| {
+            let handle = app.handle().clone();
+            APP_HANDLE.set(handle.clone()).ok();
+
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(data_dir.join("media").join("thumbs"))?;
             let db = store::schema::open(&data_dir.join("lifelogr.db"))
                 .map_err(|e| std::io::Error::other(format!("store open failed: {e}")))?;
-            app.manage(AppState {
+            let state = AppState {
                 db: std::sync::Mutex::new(db),
                 data_dir,
-            });
+            };
+            // FR-15/FR-16: catch up on reminders missed while dead (fires
+            // notifications + marks fired through the outbox), then
+            // re-register the schedule from the store — the mobile mirror of
+            // SchedulerService.sync_reminders().
+            if let Err(e) = crate::commands::reminders::run_startup_catchup(&state) {
+                log::warn!("startup reminder catch-up failed: {e}");
+            }
+            if let Err(e) = notifications::reschedule_all(&state) {
+                log::warn!("startup reminder reschedule failed: {e}");
+            }
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // app lock
+            commands::applock::applock_is_set,
+            commands::applock::applock_set,
+            commands::applock::applock_verify,
+            commands::applock::applock_clear,
             // entries
             commands::entries::entries_list,
             commands::entries::entries_get,
@@ -71,6 +95,13 @@ pub fn run() {
             commands::drafts::drafts_get,
             commands::drafts::drafts_save,
             commands::drafts::drafts_clear,
+            // reminders
+            commands::reminders::reminders_list,
+            commands::reminders::reminders_create,
+            commands::reminders::reminders_update,
+            commands::reminders::reminders_delete,
+            commands::reminders::reminders_catchup,
+            commands::reminders::reminders_test,
             // system
             commands::system::app_version,
             commands::system::system_integrity,
