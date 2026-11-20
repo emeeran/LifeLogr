@@ -1,5 +1,10 @@
 // In Tauri desktop app, the frontend is served from tauri:// protocol (no Vite proxy).
 // Detect this and use the backend's direct URL instead of relative paths.
+// Mobile (Tauri Android) has NO backend at all — its requests are routed to
+// the on-device store adapter in api/mobile/router.ts, not to HTTP.
+import { isMobile } from '../utils/runtime'
+import { mobileBlob, mobileRequest, mobileText } from './mobile/router'
+
 const isTauri = '__TAURI_INTERNALS__' in window
 
 // Desktop backend origin. 18765 is the default port; when a foreign program
@@ -27,8 +32,9 @@ const DEFAULT_TIMEOUT_MS = 30_000
 /** Uploads (media / backup import / entry import) can be large and slow. */
 export const UPLOAD_TIMEOUT_MS = 300_000
 
-// In Tauri, wait for the sidecar backend to be ready before making requests
-let backendReady = !isTauri
+// In Tauri, wait for the sidecar backend to be ready before making requests.
+// Mobile has no sidecar — the local store is ready at first invoke.
+let backendReady = !isTauri || isMobile
 
 async function waitForBackend(maxRetries = 30, delayMs = 500): Promise<void> {
   if (backendReady) return
@@ -102,6 +108,8 @@ async function request<T>(
   options?: RequestOptions,
   config?: { signal?: AbortSignal },
 ): Promise<T> {
+  // Mobile: route to the on-device store (see api/mobile/router.ts).
+  if (isMobile) return mobileRequest<T>(path, options, config)
   await waitForBackend()
   const headers: Record<string, string> = {
     ...(options?.headers as Record<string, string>),
@@ -149,6 +157,7 @@ function formDataRequest<T>(path: string, formData: FormData): Promise<T> {
  *  as `request()` — throws `ApiError` carrying the backend's `detail` instead
  *  of handing the caller a non-ok response to interpret. */
 export async function blobRequest(path: string): Promise<Blob> {
+  if (isMobile) return mobileBlob(path)
   await waitForBackend()
   const res = await fetch(`${baseUrl()}${path}`, {
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
@@ -160,6 +169,7 @@ export async function blobRequest(path: string): Promise<Blob> {
 /** GET a text payload (HTML / Diarium exports) with the same error contract
  *  as `request()` — throws `ApiError` carrying the backend's `detail`. */
 export async function textRequest(path: string): Promise<string> {
+  if (isMobile) return mobileText(path)
   await waitForBackend()
   const res = await fetch(`${baseUrl()}${path}`, {
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),

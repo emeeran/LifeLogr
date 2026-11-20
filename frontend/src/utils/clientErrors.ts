@@ -12,6 +12,7 @@
  */
 import { API_ORIGIN } from '../api/client'
 import { APP_VERSION } from '../version'
+import { isMobile } from './runtime'
 
 export interface ClientErrorReport {
   message: string
@@ -31,6 +32,9 @@ function truncate(value: string | undefined, max: number): string | undefined {
 }
 
 export function reportClientError(report: ClientErrorReport): void {
+  // Mobile has no backend to report into (FR-29: zero network calls from the
+  // webview); errors stay in the WebView console / logcat.
+  if (isMobile) return
   try {
     const key = `${report.message}\u0000${report.component ?? ''}`
     const now = Date.now()

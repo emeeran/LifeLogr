@@ -78,3 +78,14 @@ desktop/.build-libs/
 
 # Pipeline process scratch (plans, test logs) — not product
 .pipeline/
+
+# Mobile (Tauri Android) build artifacts — gen/android is committed, its
+# build outputs and local config are not.
+mobile/src-tauri/gen/android/.gradle/
+mobile/src-tauri/gen/android/**/build/
+mobile/src-tauri/gen/android/local.properties
+mobile/src-tauri/gen/android/.idea/
+mobile/src-tauri/gen/android/*.iml
+mobile/src-tauri/gen/android/captures/
+mobile/src-tauri/gen/schemas/
+mobile/src-tauri/target/

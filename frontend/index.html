@@ -21,6 +21,58 @@
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      // Boot diagnostics (mobile debugging without adb): a small on-screen
+      // trace of every boot step, only on Android. Shows parse/DOM/mount
+      // markers plus any error or rejected promise, so a blank launch can be
+      // diagnosed from a screenshot. The badge self-removes 2s after a clean
+      // mount; a fatal boot failure renders the full error panel instead.
+      (function () {
+        if (!/Android/i.test(navigator.userAgent)) return
+        var steps = ['parse:' + Date.now() % 10000]
+        var errors = []
+        var badge = null
+
+        function render() {
+          if (!badge) {
+            badge = document.createElement('pre')
+            badge.style.cssText =
+              'position:fixed;top:0;left:0;z-index:99999;background:rgba(0,0,0,.75);color:#0f0;white-space:pre-wrap;padding:6px 8px;font-size:10px;line-height:1.3;max-width:90vw;max-height:70vh;overflow:auto;margin:0;border-radius:0 0 6px 0'
+            document.body.appendChild(badge)
+          }
+          badge.textContent = 'boot\n' + steps.join('\n') + (errors.length ? '\nERRORS:\n' + errors.join('\n') : '')
+        }
+        function step(s) {
+          steps.push(s)
+          render()
+        }
+        function fail(msg) {
+          errors.push(msg)
+          render()
+        }
+        window.__bootStep = step
+        window.addEventListener('error', function (e) {
+          fail('err: ' + (e.message || 'script error') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : ''))
+        })
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason
+          fail('rej: ' + (r && (r.message || r.detail || r.status) ? (r.message || r.detail || JSON.stringify(r.status)) : String(r)))
+        })
+        window.addEventListener('lifelogr-boot', function (e) {
+          step('app: ' + e.detail)
+          if (e.detail === 'mounted' && errors.length === 0) {
+            setTimeout(function () {
+              if (badge && errors.length === 0) badge.remove()
+            }, 2000)
+          }
+        })
+        document.addEventListener('DOMContentLoaded', function () {
+          step('dcl')
+          render()
+        })
+        render()
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

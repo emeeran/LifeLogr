@@ -36,7 +36,11 @@ export default defineConfig(() => ({
     },
   },
   build: {
-    target: 'es2022',
+    // Mobile (Android WebView) gets an older baseline: Android 11 devices
+    // often still run a Chromium 83–90 System WebView — es2022 syntax is a
+    // parse error there, which kills the whole bundle (blank screen on boot).
+    target:
+      process.env.VITE_APP_PLATFORM === 'mobile' ? ['es2020', 'chrome90'] : 'es2022',
     minify: true,
     sourcemap: false,
     rollupOptions: {

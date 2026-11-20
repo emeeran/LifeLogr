@@ -9,6 +9,7 @@ import { useToastStore } from './stores/toast'
 import { errorMessage } from './utils/errorMessage'
 import { reportClientError } from './utils/clientErrors'
 import { isTauri, setBackendPort } from './api/client'
+import { isMobile } from './utils/runtime'
 
 // Rename legacy `diarium-*` localStorage keys to `lifelogr-*` before any
 // store/useLocalStorage binds to them. Idempotent.
@@ -96,8 +97,9 @@ window.addEventListener('unhandledrejection', (event) => {
 // relaunched the sidecar on a free one. Ask it for the real port BEFORE the
 // first request can fire (mount triggers store fetches) — anything answered
 // by a squatter at the default port must never see journal traffic.
+// Mobile has no sidecar: its requests never touch HTTP, so skip the handshake.
 async function mount() {
-  if (isTauri) {
+  if (isTauri && !isMobile) {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
       setBackendPort(await invoke<number>('get_backend_port'))
@@ -106,5 +108,7 @@ async function mount() {
     }
   }
   app.mount('#app')
+  // Boot-diagnostic trace (index.html badge, Android only).
+  window.dispatchEvent(new CustomEvent('lifelogr-boot', { detail: 'mounted' }))
 }
 void mount()

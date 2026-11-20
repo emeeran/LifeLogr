@@ -1,11 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUiStore } from './stores/ui'
 import { useConfirm } from './composables/useConfirm'
+import { isMobile } from './utils/runtime'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/calendar' },
+    // Mobile lands on the timeline (capture-first, PRD §8); desktop keeps the calendar.
+    { path: '/', redirect: isMobile ? '/timeline' : '/calendar' },
     {
       path: '/calendar',
       name: 'calendar',

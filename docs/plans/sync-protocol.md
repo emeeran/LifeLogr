@@ -1,0 +1,170 @@
+# LifeLogr Sync Protocol (v1 draft)
+
+Status: Draft · 2026-11-20 · PRD M2 contract (`mobile/PRD-mobile.md` §7.5–7.6)
+
+One phone paired to one desktop (PRD N5). Transport: LAN (or Tailscale) HTTP
+to a second desktop listener bound to the LAN IP, gated behind a Settings
+toggle ("Allow device sync", default **off**). Every session-scoped request is
+end-to-end encrypted — TLS is defense-in-depth, not the privacy boundary
+(FR-24). Any future relay inherits this envelope unchanged.
+
+## 1. Trust chain
+
+```
+pairing secret (QR / 6-digit code, user-typed, never stored plaintext)
+   │ SPAKE2 (pyspake2 on desktop ↔ spake2 crate on phone)
+   ▼
+pairing verifier (desktop stores; the secret itself is kept on the phone)
+   │ HKDF-SHA256(ikm=pairing secret, salt=client‖server nonce, info="lifelogr-sync-session-v1")
+   ▼
+session key → AES-256-GCM envelope for every request/response body
+```
+
+* **Pairing**: SPAKE2 over the QR payload / short code so the secret never
+  crosses the wire (FR-23). Desktop rate-limits pairing attempts (5/hour).
+  If the Rust↔Python SPAKE2 interop vectors fail, the approved fallback is a
+  PBKDF2-HMAC-SHA256 (600k) stretch of the 6-digit code with the same
+  rate-limit — weaker than a PAKE, acceptable only on a trusted LAN.
+* **Session open** (FR-28 revocation): client proves knowledge of the secret
+  via HMAC proof; desktop checks `sync_devices.revoked_at IS NULL` before
+  issuing a session. Revocation invalidates immediately (no grace).
+* **Media key** (D2): `GET /sync/secret/media` returns the desktop
+  `SECRET_KEY` inside the envelope, so per-item media encryption
+  (`media_crypto.py` LLM1 codec) works identically on both devices. A revoked
+  phone retains this key — app lock + sandbox are the post-revocation
+  controls; rotation is future work.
+
+### Envelope
+
+Every session-scoped body (both directions):
+
+```json
+{"v": 1, "nonce": "<b64 12B>", "ct": "<b64 AES-256-GCM ciphertext>"}
+```
+
+AAD binds `device_id || monotonic counter`; the desktop rejects any counter
+not strictly greater than the last seen (replay protection). Shared test
+vectors live with the pytest suite and the Rust `sync/` module.
+
+## 2. Identity (D1)
+
+Desktop tables gain an add-only `uuid` migration (backfilled at migration
+time); the mobile store carries `uuid` + `remote_id` on every synced entity.
+The **uuid is the join key**; integer ids never cross the wire.
+
+## 3. Endpoints (`/api/v1/sync/*`)
+
+| Method + path | Enveloped | Purpose |
+|---|---|---|
+| `POST /sync/pair/init` | no | `{device_name, pake_msg1_b64}` → `{pairing_id, pake_msg2_b64}` |
+| `POST /sync/pair/confirm` | no | `{pairing_id, pake_msg3_b64}` → `{device_id, kdf_confirmation}` |
+| `POST /sync/session/open` | no | HMAC proof + nonces → `{session_id, expires_at, server_counter}` |
+| `GET /sync/secret/media` | yes | → `{secret_key}` (D2) |
+| `GET /sync/changes?cursor=<ts>&entities=…` | yes | delta pull (below) |
+| `POST /sync/push` | yes | outbox drain (below) |
+| `POST /sync/media/pull` | yes | `{uuid, offset, length}` → chunk + sha256 (1 MiB, resumable) |
+| `POST /sync/media/push` | yes | `{uuid, meta, offset, chunk_b64, sha256}` |
+| `GET /sync/bootstrap/manifest` | yes | first-sync counts per entity (D9) |
+| `GET /sync/bootstrap/{entity}?offset=&limit=` | yes | paginated logical dump |
+
+All non-pairing routes **reject any request without a valid open-session
+envelope** — the LAN listener serves nothing else.
+
+### Changes (pull)
+
+```json
+{
+  "cursor": "<server_now — becomes the phone's next pull cursor>",
+  "changes": {
+    "entries": [], "tags": [], "entry_tags": [], "note_folders": [],
+    "notes": [], "note_pages": [], "note_tags": [], "note_media": [],
+    "media": [], "voice_recordings": [], "reminders": [], "templates": []
+  },
+  "tombstones": [{ "entity": "media", "uuid": "…", "deleted_at": "…" }],
+  "media_manifest": [{ "uuid": "…", "size": 12345, "sha256": "…", "has_thumb": true }]
+}
+```
+
+* Cursor = `MAX(updated_at)` per entity, monotonically bumped **only after a
+  fully-applied pull** (kill-mid-pull re-pulls the same window; application is
+  idempotent by uuid).
+* Rows include soft-deleted ones (`is_deleted` + `deleted_at`) — trash is the
+  tombstone source for entries/notes/folders (FR-21).
+* Hard-deleted attachments (media, voice_recordings, tags, entry_tags,
+  note_tags, note_media — desktop has no soft delete for these) surface via
+  `sync_tombstones`, a table populated by SQL triggers on those deletes plus
+  explicit writes in the purge endpoints.
+
+### Push
+
+```json
+{
+  "changes": [{
+    "entity": "entries", "op": "update", "uuid": "…",
+    "base_updated_at": "2026-11-20T10:00:00",
+    "field_group": "content",          // content|meta|tags|flags
+    "data": { "body": "…", "mood": "…" }
+  }]
+}
+```
+
+→ `{"results": [{"uuid": "…", "status": "applied|conflict|duplicate", "id_map": {…}}]}`
+
+Conflict policy (PRD §5.2):
+* Field groups: `content` (body/mood/summary), `meta` (title/entry_date),
+  `tags`, `flags` (pin/active).
+* Only-desktop-changed → apply push. Only-phone-changed → nothing (pull
+  already covered it). Both, different groups → merge. Both, same group →
+  LWW by `updated_at`, **loser preserved as a merge marker** on the phone
+  (`merge_markers` row, both bodies kept) — resolvable in Sync activity
+  (FR-22), never a silent overwrite.
+* `create` with an existing uuid → `duplicate` + `id_map` (create-wins;
+  phone adopts the desktop id mapping).
+
+### Media transfer (FR-20)
+
+Thumbnail-first: pull fetches thumbs eagerly (tiny, batched), full blobs
+lazily on first `media://file/{id}` read on the phone. Chunks are 1 MiB,
+each with sha256; resume state lives in the phone's `sync_state`. Phone-side
+retention default: keep full media for the last 90 days (PRD §9).
+
+### Bootstrap (D9)
+
+First sync is a **logical JSON dump** (paginated per entity), not the
+`backup/export` tar — the mobile schema is not byte-compatible and uuids must
+be assigned during import. The phone applies each entity in one transaction,
+then records the cursor.
+
+## 4. Desktop-side requirements
+
+* `backend/app/models/sync.py`: `sync_devices`, `sync_tombstones`.
+* Add-only migration in `core/database.py:_migrate_schema`: `uuid` columns
+  (+ backfill) on entries, tags, entry_tags, note_folders, notes, note_pages,
+  note_tags, note_media, media, voice_recordings, reminders, templates;
+  `created_at`/`updated_at` on tags (they don't exist today — the cursor
+  needs them).
+* SQL triggers on hard-delete paths → `sync_tombstones`; purge endpoints
+  write tombstones explicitly (media-loss-incident rule: files unlink only
+  after commit).
+* `routers/sync.py` + `services/sync_service.py`; LAN listener started only
+  when the toggle is on, bound to the LAN interface, serving only `/sync/*`.
+* Settings → "Devices": paired-device list with revoke (FR-28) + QR pairing.
+
+## 5. Phone-side engine (Rust, D10)
+
+`mobile/src-tauri/src/sync/` owns sessions, pull→apply (per-entity
+transaction), outbox drain, media transfer with resume, retry/backoff. Local
+writes never wait on the network — the outbox guarantees it (PRD §2.3.1).
+Triggers: app start, manual "Sync now", foreground transitions. Emits Tauri
+events `sync://progress` / `sync://conflict` for the Sync activity screen.
+
+## 6. Test matrix (M2 exit, PRD §10)
+
+* SPAKE2 (or fallback) interop vectors, envelope codec vectors, replay
+  rejection, revocation invalidation.
+* Cursor correctness; idempotent re-pull after kill-mid-pull.
+* Push conflict matrix: every entity type, edits on both sides
+  simultaneously → merge marker visible, zero silent loss.
+* Media chunk resume mid-transfer; sha256 mismatch retries.
+* Kill-and-resume sync of a 500-entry / 1 GB-media journal: zero loss,
+  zero duplication.

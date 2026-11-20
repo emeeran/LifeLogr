@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import router from '../router'
+import { isMobile } from '../utils/runtime'
 
 export type ViewType =
   | 'calendar'
@@ -212,7 +213,9 @@ export const useUiStore = defineStore('ui', () => {
   // click): only the auto-open may be transparently re-pointed at an
   // existing entry for the same date (see EntryEditor's loadEntry).
   const autoOpenedEditor = ref(false)
-  if (editingEntryId.value === null) {
+  // Mobile never auto-opens the composer: the FAB is the entry point (PRD
+  // G1) and a hidden editor state would suppress it.
+  if (!isMobile && editingEntryId.value === null) {
     editingEntryId.value = -1
     autoOpenedEditor.value = true
   }

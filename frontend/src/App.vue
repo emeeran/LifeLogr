@@ -3,12 +3,14 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { installExternalLinkInterceptor } from './utils/externalLink'
 import AppShell from './components/layout/AppShell.vue'
+import MobileShell from './components/layout/mobile/MobileShell.vue'
 import ToasterHost from './components/common/ToasterHost.vue'
 import ConfirmDialogHost from './components/common/ConfirmDialogHost.vue'
 import ShutdownOverlay from './components/common/ShutdownOverlay.vue'
 import SplashScreen from './components/layout/SplashScreen.vue'
 import SystemHealthBanner from './components/common/SystemHealthBanner.vue'
 import { useSystemHealthStore } from './stores/systemHealth'
+import { caps, isMobile } from './utils/runtime'
 
 // The startup dedication splash shows when the memorial-title feature is on.
 const memorialTitle = useLocalStorage<boolean>('lifelogr-memorial-title', true)
@@ -25,7 +27,7 @@ onMounted(() => {
   showSplash.value = memorialTitle.value
   detachExternalLinks = installExternalLinkInterceptor()
   // Fetch the startup integrity report (request() waits for the backend).
-  systemHealth.load()
+  if (!isMobile) systemHealth.load()
 })
 onUnmounted(() => {
   detachExternalLinks?.()
@@ -33,11 +35,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AppShell />
+  <MobileShell v-if="isMobile" />
+  <AppShell v-else />
   <ToasterHost />
   <ConfirmDialogHost />
-  <SystemHealthBanner />
-  <ShutdownOverlay />
+  <SystemHealthBanner v-if="caps.healthBanner" />
+  <ShutdownOverlay v-if="!isMobile" />
   <Transition name="splash-fade">
     <SplashScreen v-if="showSplash" @done="showSplash = false" />
   </Transition>

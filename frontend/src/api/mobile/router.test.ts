@@ -1,0 +1,161 @@
+// Store-adapter router tests: the route table must resolve every REST path
+// the mobile v1 scope needs (entries/tags/drafts/system) and fail fast with
+// ApiError(404) on desktop-only paths — that 404 IS the capability gate.
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { invoke } from '@tauri-apps/api/core'
+import { ApiError } from '../client'
+import { mobileBlob, mobileRequest, mobileText } from './router'
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+
+const invokeMock = vi.mocked(invoke)
+
+beforeEach(() => {
+  invokeMock.mockReset()
+  invokeMock.mockResolvedValue({})
+})
+
+function req(path: string, options?: Parameters<typeof mobileRequest>[1]) {
+  return mobileRequest(path, options) as Promise<unknown>
+}
+
+describe('mobile router — route table', () => {
+  it.each([
+    ['GET', '/entries'],
+    ['GET', '/entries?offset=0&limit=50&year=2026&month=11'],
+    ['GET', '/entries/42'],
+    ['POST', '/entries'],
+    ['PATCH', '/entries/42'],
+    ['DELETE', '/entries/42'],
+    ['POST', '/entries/42/restore'],
+    ['DELETE', '/entries/42/purge'],
+    ['GET', '/entries/trash'],
+    ['DELETE', '/entries/trash'],
+    ['POST', '/entries/merge'],
+    ['GET', '/entries/search?q=chai'],
+    ['GET', '/entries/calendar/2026/11'],
+    ['GET', '/entries/on-this-day'],
+    ['GET', '/entries/stats?weeks=12'],
+    ['GET', '/tags'],
+    ['POST', '/tags'],
+    ['PATCH', '/tags/7'],
+    ['DELETE', '/tags/7'],
+    ['GET', '/system/integrity'],
+    ['GET', '/notes'],
+    ['POST', '/notes'],
+    ['GET', '/notes/9'],
+    ['PATCH', '/notes/9'],
+    ['DELETE', '/notes/9'],
+    ['POST', '/notes/9/restore'],
+    ['POST', '/notes/9/pin'],
+    ['GET', '/notes/folders'],
+    ['POST', '/notes/folders'],
+    ['PATCH', '/notes/folders/3'],
+    ['DELETE', '/notes/folders/3'],
+    ['POST', '/notes/9/pages'],
+    ['PATCH', '/notes/9/pages/4'],
+    ['DELETE', '/notes/9/pages/4'],
+    ['GET', '/tags/tree'],
+    ['GET', '/templates'],
+    ['POST', '/templates'],
+  ])('resolves %s %s', async (method, path) => {
+    await expect(req(path, { method })).resolves.toBeDefined()
+    expect(invokeMock).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['POST', '/ai/rewrite'],
+    ['GET', '/tts/entry/1'],
+    ['GET', '/backup/configs'],
+    ['GET', '/media/all'],
+    ['POST', '/entries/import/file'],
+    ['GET', '/entries/geotags'],
+    ['GET', '/jobs/abc'],
+    ['GET', '/settings'],
+    // Still desktop-only until the P4 crypto work: per-item note encryption.
+    ['POST', '/notes/9/encryption/encrypt'],
+    ['POST', '/notes/9/media'],
+  ])('gates desktop-only %s %s as ApiError 404', async (method, path) => {
+    await expect(req(path, { method })).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 404,
+    })
+  })
+})
+
+describe('mobile router — argument mapping', () => {
+  it('passes list params to entries_list', async () => {
+    await req('/entries?offset=10&limit=25&tag_ids=1,2&year=2026&month=3')
+    expect(invokeMock).toHaveBeenCalledWith('entries_list', {
+      offset: 10,
+      limit: 25,
+      tagIds: '1,2',
+      year: 2026,
+      month: 3,
+      templateId: null,
+    })
+  })
+
+  it('passes the parsed JSON body to entries_create', async () => {
+    const payload = { entry_date: '2026-11-20', body: 'hi', tag_ids: [1] }
+    await req('/entries', { method: 'POST', body: JSON.stringify(payload) })
+    expect(invokeMock).toHaveBeenCalledWith('entries_create', { payload })
+  })
+
+  it('passes merge entry ids', async () => {
+    await req('/entries/merge', {
+      method: 'POST',
+      body: JSON.stringify({ entry_ids: [3, 4] }),
+    })
+    expect(invokeMock).toHaveBeenCalledWith('entries_merge', { entryIds: [3, 4] })
+  })
+
+  it('search passes q plus paging', async () => {
+    await req('/entries/search?q=chai%20latte&offset=5&limit=10')
+    expect(invokeMock).toHaveBeenCalledWith('entries_search', {
+      q: 'chai latte',
+      offset: 5,
+      limit: 10,
+    })
+  })
+})
+
+describe('mobile router — error contract', () => {
+  it('maps Rust {status, detail} wire errors to ApiError', async () => {
+    invokeMock.mockRejectedValueOnce({ status: 404, detail: 'entry not found' })
+    const err = await req('/entries/99').catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).status).toBe(404)
+    expect((err as ApiError).detail).toBe('entry not found')
+  })
+
+  it('maps plain string rejections (panics) to ApiError 500', async () => {
+    invokeMock.mockRejectedValueOnce('boom')
+    const err = await req('/entries/1').catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).status).toBe(500)
+  })
+})
+
+describe('mobile router — binary/text transports', () => {
+  it('blobRequest-style paths fail fast until the P2 media protocol', async () => {
+    await expect(mobileBlob('/media/1/file')).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('textRequest-style paths (desktop exports) fail fast', async () => {
+    await expect(mobileText('/entries/export/markdown')).rejects.toMatchObject({
+      status: 404,
+    })
+  })
+})
+
+describe('mobile router — FormData handling', () => {
+  it('file-bearing uploads fail fast (P2 routes pending)', async () => {
+    const form = new FormData()
+    form.append('file', new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' }))
+    await expect(
+      req('/media', { method: 'POST', body: form }),
+    ).rejects.toMatchObject({ status: 404 })
+  })
+})
