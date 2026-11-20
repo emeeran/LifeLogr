@@ -2,10 +2,17 @@ import { request, formDataRequest } from './client'
 import type { VoiceRecordingResponse } from '../types'
 
 export const recordingsApi = {
-  upload(entryId: number, file: File): Promise<VoiceRecordingResponse> {
+  upload(
+    entryId: number,
+    file: File,
+    extra?: { duration_seconds?: number; audio_format?: string },
+  ): Promise<VoiceRecordingResponse> {
     const fd = new FormData()
     fd.append('file', file)
     fd.append('entry_id', String(entryId))
+    if (extra?.duration_seconds != null)
+      fd.append('duration_seconds', String(extra.duration_seconds))
+    if (extra?.audio_format) fd.append('audio_format', extra.audio_format)
     return formDataRequest('/recordings', fd)
   },
 

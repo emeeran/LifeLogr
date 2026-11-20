@@ -4,6 +4,7 @@
 
 pub mod drafts;
 pub mod entries;
+pub mod media;
 pub mod notes;
 pub mod search;
 pub mod system;

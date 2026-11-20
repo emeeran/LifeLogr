@@ -3,6 +3,7 @@
 pub mod drafts;
 pub mod entries;
 pub mod fts;
+pub mod media;
 pub mod notes;
 pub mod outbox;
 pub mod search;

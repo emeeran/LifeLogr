@@ -36,6 +36,13 @@ describe('mobile router — route table', () => {
     ['GET', '/entries/search?q=chai'],
     ['GET', '/entries/calendar/2026/11'],
     ['GET', '/entries/on-this-day'],
+    ['GET', '/media/all'],
+    ['GET', '/media/entry/1'],
+    ['GET', '/media/1'],
+    ['DELETE', '/media/1'],
+    ['GET', '/recordings/entry/1'],
+    ['DELETE', '/recordings/1'],
+    ['GET', '/notes/9/media'],
     ['GET', '/entries/stats?weeks=12'],
     ['GET', '/tags'],
     ['POST', '/tags'],
@@ -68,14 +75,16 @@ describe('mobile router — route table', () => {
     ['POST', '/ai/rewrite'],
     ['GET', '/tts/entry/1'],
     ['GET', '/backup/configs'],
-    ['GET', '/media/all'],
     ['POST', '/entries/import/file'],
     ['GET', '/entries/geotags'],
     ['GET', '/jobs/abc'],
     ['GET', '/settings'],
-    // Still desktop-only until the P4 crypto work: per-item note encryption.
+    // Still desktop-only until the P4 crypto work: per-item note encryption
+    // and backend-side recording capture.
     ['POST', '/notes/9/encryption/encrypt'],
-    ['POST', '/notes/9/media'],
+    ['POST', '/recordings/start'],
+    ['POST', '/recordings/stop'],
+    ['POST', '/media/from-path'],
   ])('gates desktop-only %s %s as ApiError 404', async (method, path) => {
     await expect(req(path, { method })).rejects.toMatchObject({
       name: 'ApiError',
@@ -151,11 +160,47 @@ describe('mobile router — binary/text transports', () => {
 })
 
 describe('mobile router — FormData handling', () => {
-  it('file-bearing uploads fail fast (P2 routes pending)', async () => {
+  it('media upload maps FormData to the bytes-taking command', async () => {
     const form = new FormData()
     form.append('file', new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' }))
+    form.append('entry_id', '7')
+    await expect(req('/media', { method: 'POST', body: form })).resolves.toBeDefined()
+    expect(invokeMock).toHaveBeenCalledWith(
+      'media_upload',
+      expect.objectContaining({ entryId: 7, filename: 'a.png', mime: 'image/png' }),
+    )
+  })
+
+  it('recording upload carries duration and format fields', async () => {
+    const form = new FormData()
+    form.append('file', new File([new Uint8Array([1])], 'r.webm', { type: 'audio/webm' }))
+    form.append('entry_id', '7')
+    form.append('duration_seconds', '3.5')
+    form.append('audio_format', 'webm')
+    await expect(req('/recordings', { method: 'POST', body: form })).resolves.toBeDefined()
+    expect(invokeMock).toHaveBeenCalledWith(
+      'recordings_upload',
+      expect.objectContaining({ entryId: 7, durationSeconds: 3.5, audioFormat: 'webm' }),
+    )
+  })
+
+  it('upload without a file part fails fast', async () => {
+    const form = new FormData()
+    form.append('entry_id', '7')
+    await expect(req('/media', { method: 'POST', body: form })).rejects.toMatchObject({
+      status: 404,
+    })
+  })
+
+  it('note media upload maps to the bytes-taking command', async () => {
+    const form = new FormData()
+    form.append('file', new File([new Uint8Array([4])], 'n.png', { type: 'image/png' }))
     await expect(
-      req('/media', { method: 'POST', body: form }),
-    ).rejects.toMatchObject({ status: 404 })
+      req('/notes/9/media', { method: 'POST', body: form }),
+    ).resolves.toBeDefined()
+    expect(invokeMock).toHaveBeenCalledWith(
+      'notes_media_upload',
+      expect.objectContaining({ noteId: 9, filename: 'n.png' }),
+    )
   })
 })

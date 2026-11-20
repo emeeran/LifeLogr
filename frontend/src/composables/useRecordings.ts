@@ -11,10 +11,41 @@ import {
 } from 'vue'
 import { recordingsApi } from '../api/recordings'
 import { API_ORIGIN } from '../api/client'
+import { urlOr, isMobile } from '../utils/runtime'
 import type { VoiceRecordingResponse } from '../types'
 import { errorMessage } from '../utils/errorMessage'
 import { useToastStore } from '../stores/toast'
 import { useConfirm } from './useConfirm'
+
+// Mobile (WebView) capture: MediaRecorder runs locally, bytes upload via
+// recordingsApi on stop. Module-level because the composable instance that
+// starts the recorder is the one that stops it.
+let mobileRecorder: MediaRecorder | null = null
+let mobileChunks: Blob[] = []
+let mobileStartAt = 0
+
+async function stopMobileRecorder(entryId: number): Promise<VoiceRecordingResponse | null> {
+  const recorder = mobileRecorder
+  if (!recorder) return null
+  const elapsedSeconds = (Date.now() - mobileStartAt) / 1000
+  const mime = recorder.mimeType || 'audio/webm'
+  const done = new Promise<void>((resolve) => {
+    recorder.onstop = () => resolve()
+  })
+  recorder.stop()
+  await done
+  recorder.stream.getTracks().forEach((t) => t.stop())
+  mobileRecorder = null
+  const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm'
+  const blob = new Blob(mobileChunks, { type: mime })
+  mobileChunks = []
+  if (blob.size === 0) return null
+  const file = new File([blob], `recording.${ext}`, { type: mime })
+  return recordingsApi.upload(entryId, file, {
+    duration_seconds: elapsedSeconds,
+    audio_format: ext,
+  })
+}
 
 export interface RecordingsApi {
   /** Persisted recordings for the active entry. */
@@ -114,7 +145,21 @@ export function useRecordings(
       elapsed.value++
     }, 1000)
     try {
-      await recordingsApi.start(entryIdRef()!)
+      if (isMobile) {
+        // Mobile: no backend capture — record in the WebView via
+        // MediaRecorder, upload on stop (D7; WebView codec support decides
+        // the container, recorded from the actual stream).
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        mobileRecorder = new MediaRecorder(stream)
+        mobileChunks = []
+        mobileStartAt = Date.now()
+        mobileRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) mobileChunks.push(e.data)
+        }
+        mobileRecorder.start()
+      } else {
+        await recordingsApi.start(entryIdRef()!)
+      }
     } catch (e: unknown) {
       clearTimer()
       recording.value = false
@@ -131,8 +176,13 @@ export function useRecordings(
     if (!wasRecording) return
     uploading.value = true
     try {
-      const rec = await recordingsApi.stop()
-      recordings.value.push(rec)
+      if (isMobile) {
+        const rec = await stopMobileRecorder(entryIdRef()!)
+        if (rec) recordings.value.push(rec)
+      } else {
+        const rec = await recordingsApi.stop()
+        recordings.value.push(rec)
+      }
     } catch (e: unknown) {
       useToastStore().error(`Recording failed: ${errorMessage(e)}`)
     } finally {
@@ -202,7 +252,10 @@ export function useRecordings(
     current.value = 0
     duration.value = rec.duration_seconds || 0
     isPlaying.value = true
-    const url = `${API_ORIGIN}/api/v1/media/${rec.media_id}/file`
+    const url = urlOr(
+      `http://media.localhost/file/${rec.media_id}`,
+      `${API_ORIGIN}/api/v1/media/${rec.media_id}/file`,
+    )
     const a = new Audio(url)
     a.preload = 'auto'
     bindAudio(a)

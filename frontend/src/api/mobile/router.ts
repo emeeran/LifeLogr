@@ -15,6 +15,76 @@ import { ApiError, type RequestOptions } from '../client'
 import { notAvailableOnMobile, toApiError } from './errors'
 import { formDataToUpload } from './files'
 
+// ---------------------------------------------------------------------------
+// Handlers — media + recordings (P2: uploads arrive as bytes via files.ts)
+// ---------------------------------------------------------------------------
+
+const uploadMedia: Handler = async ({ body, query }) => {
+  if (!(body instanceof FormData)) throw notAvailableOnMobile('POST /media (upload)')
+  const { files, fields } = await formDataToUpload(body)
+  const file = files[0]
+  if (!file) throw notAvailableOnMobile('POST /media (no file part)')
+  return invoke('media_upload', {
+    entryId: num(query.get('entry_id') ?? fields.entry_id ?? '0'),
+    filename: file.filename,
+    mime: file.mime,
+    bytes: file.bytes,
+    caption: fields.caption ?? null,
+  })
+}
+
+const getMedia: Handler = async ({ params }) => invoke('media_get', { id: num(params.id) })
+
+const listMediaByEntry: Handler = async ({ params }) =>
+  invoke('media_list_by_entry', { entryId: num(params.id) })
+
+const listAllMedia: Handler = async ({ query }) =>
+  invoke('media_list_all', {
+    offset: numOr(query.get('offset'), 0),
+    limit: numOr(query.get('limit'), 50),
+    mediaType: query.get('media_type'),
+  })
+
+const deleteMedia: Handler = async ({ params }) => invoke('media_delete', { id: num(params.id) })
+
+const uploadRecording: Handler = async ({ body, query }) => {
+  if (!(body instanceof FormData)) throw notAvailableOnMobile('POST /recordings (upload)')
+  const { files, fields } = await formDataToUpload(body)
+  const file = files[0]
+  if (!file) throw notAvailableOnMobile('POST /recordings (no file part)')
+  // Duration arrives via a FormData field (set by the mobile recorder).
+  const duration = numOr(fields.duration_seconds, 0)
+  const format = (fields.audio_format ?? file.mime.split('/')[1] ?? 'webm').split(';')[0]
+  return invoke('recordings_upload', {
+    entryId: num(query.get('entry_id') ?? fields.entry_id ?? '0'),
+    bytes: file.bytes,
+    durationSeconds: duration,
+    audioFormat: format,
+  })
+}
+
+const listRecordingsByEntry: Handler = async ({ params }) =>
+  invoke('recordings_list_by_entry', { entryId: num(params.id) })
+
+const deleteRecording: Handler = async ({ params }) =>
+  invoke('recordings_delete', { id: num(params.id) })
+
+const uploadNoteMedia: Handler = async ({ params, body }) => {
+  if (!(body instanceof FormData)) throw notAvailableOnMobile('POST /notes/:id/media')
+  const { files } = await formDataToUpload(body)
+  const file = files[0]
+  if (!file) throw notAvailableOnMobile('POST /notes/:id/media (no file part)')
+  return invoke('notes_media_upload', {
+    noteId: num(params.id),
+    filename: file.filename,
+    mime: file.mime,
+    bytes: file.bytes,
+  })
+}
+
+const listNoteMedia: Handler = async ({ params }) =>
+  invoke('notes_media_list', { noteId: num(params.id) })
+
 interface RouteContext {
   params: Record<string, string>
   query: URLSearchParams
@@ -265,6 +335,21 @@ const ROUTES: Route[] = [
 
   { method: 'GET', pattern: /^\/system\/integrity$/, handler: systemIntegrity },
   { method: 'GET', pattern: /^\/search$/, handler: globalSearch },
+
+  { method: 'POST', pattern: /^\/media$/, handler: uploadMedia },
+  { method: 'GET', pattern: /^\/media\/all$/, handler: listAllMedia },
+  { method: 'GET', pattern: /^\/media\/entry\/(?<id>\d+)$/, handler: listMediaByEntry },
+  { method: 'GET', pattern: /^\/media\/(?<id>\d+)$/, handler: getMedia },
+  { method: 'DELETE', pattern: /^\/media\/(?<id>\d+)$/, handler: deleteMedia },
+  { method: 'POST', pattern: /^\/recordings$/, handler: uploadRecording },
+  {
+    method: 'GET',
+    pattern: /^\/recordings\/entry\/(?<id>\d+)$/,
+    handler: listRecordingsByEntry,
+  },
+  { method: 'DELETE', pattern: /^\/recordings\/(?<id>\d+)$/, handler: deleteRecording },
+  { method: 'POST', pattern: /^\/notes\/(?<id>\d+)\/media$/, handler: uploadNoteMedia },
+  { method: 'GET', pattern: /^\/notes\/(?<id>\d+)\/media$/, handler: listNoteMedia },
 ]
 
 // ---------------------------------------------------------------------------
@@ -300,10 +385,8 @@ export async function mobileRequest<T>(
       body = null
     }
   } else if (options?.body instanceof FormData) {
-    // P2 will add media/recording upload routes; until then, fail loudly.
-    const { files } = await formDataToUpload(options.body)
-    if (files.length > 0) throw notAvailableOnMobile(`${method} ${pathname} (uploads)`)
-    body = null
+    // Upload routes consume FormData directly (see files.ts).
+    body = options.body
   }
 
   try {

@@ -1,4 +1,5 @@
 import { request, formDataRequest, API_ORIGIN } from './client'
+import { urlOr } from '../utils/runtime'
 import type { MediaResponse, MediaTimelineResponse } from '../types'
 
 export const mediaApi = {
@@ -40,14 +41,23 @@ export const mediaApi = {
   },
 
   fileUrl(id: number): string {
-    return `${API_ORIGIN}/api/v1/media/${id}/file`
+    // Mobile streams via the Rust media:// protocol (Android webview form:
+    // http://media.localhost); Range requests are honored for A/V seek.
+    return urlOr(
+      `http://media.localhost/file/${id}`,
+      `${API_ORIGIN}/api/v1/media/${id}/file`,
+    )
   },
 
   /** Cached ≤640px WebP thumbnail — grids, timelines, and the viewer's
    *  fit-to-screen display (the viewer fetches the full /file only once the
-   *  user zooms past ~2× viewport, or on download). */
+   *  user zooms past ~2× viewport, or on download). On mobile: the Rust
+   *  media:// protocol's /thumb route. */
   thumbUrl(id: number): string {
-    return `${API_ORIGIN}/api/v1/media/${id}/thumb`
+    return urlOr(
+      `http://media.localhost/thumb/${id}`,
+      `${API_ORIGIN}/api/v1/media/${id}/thumb`,
+    )
   },
 
   delete(id: number): Promise<void> {

@@ -4,6 +4,7 @@
 
 mod commands;
 mod error;
+mod media;
 mod state;
 mod store;
 
@@ -13,6 +14,9 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .register_uri_scheme_protocol("media", |ctx, request| {
+            media::protocol::handle(ctx.app_handle(), request)
+        })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(data_dir.join("media").join("thumbs"))?;
@@ -72,6 +76,17 @@ pub fn run() {
             commands::system::system_integrity,
             // search
             commands::search::search_all,
+            // media + recordings
+            commands::media::media_upload,
+            commands::media::media_get,
+            commands::media::media_list_by_entry,
+            commands::media::media_list_all,
+            commands::media::media_delete,
+            commands::media::notes_media_upload,
+            commands::media::notes_media_list,
+            commands::media::recordings_upload,
+            commands::media::recordings_list_by_entry,
+            commands::media::recordings_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
