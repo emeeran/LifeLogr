@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from uuid import uuid4
+
 from sqlalchemy import (
     Boolean,
     DateTime,
@@ -35,6 +37,9 @@ class NoteFolder(Base):
     __tablename__ = "note_folders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: uuid4().hex, unique=True, nullable=True
+    )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     # Self-FK reserved for nested folders; UI is flat in v1 (no relationship).
     parent_id: Mapped[int | None] = mapped_column(
@@ -67,6 +72,9 @@ class Note(Base):
     __tablename__ = "notes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: uuid4().hex, unique=True, nullable=True
+    )
     # SET NULL so deleting a folder un-files its notes rather than hard-deleting
     # them — consistent with the app's soft-delete philosophy.
     folder_id: Mapped[int | None] = mapped_column(
@@ -136,6 +144,9 @@ class NoteTag(Base):
         ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True
     )
     tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: uuid4().hex, unique=True, nullable=True
+    )
 
     note: Mapped["Note"] = relationship(back_populates="tag_associations")  # noqa: F821
     tag: Mapped["Tag"] = relationship(back_populates="note_associations", lazy="selectin")  # noqa: F821
@@ -152,6 +163,12 @@ class NotePage(Base):
     __tablename__ = "note_pages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: uuid4().hex, unique=True, nullable=True
+    )
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: uuid4().hex, unique=True, nullable=True
+    )
     note_id: Mapped[int] = mapped_column(ForeignKey("notes.id", ondelete="CASCADE"), nullable=False)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     body: Mapped[str] = mapped_column(String, nullable=False, default="")

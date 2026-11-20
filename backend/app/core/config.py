@@ -276,6 +276,12 @@ class Settings(BaseSettings):
     # the real port at start (18765, falling back to 8000-8019), which is why
     # the Host guard in main.py checks the hostname only.
     BIND_PORT: int = Field(default=18765, gt=0, le=65535)
+    # Device-sync LAN listener (D4, docs/plans/sync-protocol.md): OFF by
+    # default — a privacy-first app must not expose extra surfaces. When on,
+    # a second uvicorn serves ONLY /api/v1/sync/* on the LAN interface
+    # (every route requires an open E2EE session envelope).
+    ALLOW_DEVICE_SYNC: bool = False
+    SYNC_LISTENER_PORT: int = Field(default=18766, gt=0, le=65535)
     SECRET_KEY: str = DEFAULT_SECRET_KEY
     # Optional bearer token guarding /api/* (see main.py). Off by default — the
     # desktop app is a single-user loopback service with no login UI — but a

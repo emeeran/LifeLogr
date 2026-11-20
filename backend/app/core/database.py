@@ -637,6 +637,18 @@ _COLUMN_MIGRATIONS = [
 
 _INDEX_MIGRATIONS = [
     (
+        "ix_entries_uuid",
+        "CREATE INDEX IF NOT EXISTS ix_entries_uuid ON entries (uuid)",
+    ),
+    (
+        "ix_sync_devices_revoked",
+        "CREATE INDEX IF NOT EXISTS ix_sync_devices_revoked ON sync_devices (revoked_at)",
+    ),
+    (
+        "ix_sync_tombstones_deleted",
+        "CREATE INDEX IF NOT EXISTS ix_sync_tombstones_deleted ON sync_tombstones (deleted_at)",
+    ),
+    (
         "ix_entries_deleted_date",
         "CREATE INDEX IF NOT EXISTS ix_entries_deleted_date ON entries (is_deleted, entry_date)",
     ),
@@ -773,6 +785,59 @@ async def _migrate_schema(conn: Any) -> None:
         logger.info("Adding column entries.template_id ...")
         await conn.execute(text("ALTER TABLE entries ADD COLUMN template_id INTEGER NULL"))
         await _backfill_entry_templates(conn)
+
+    # Sync identity (mobile sync, docs/plans/sync-protocol.md §2): uuid on
+    # every synced table + timestamps on tags (the pull cursor needs them;
+    # tags never had either). Atomic one-time pass: add column, backfill,
+    # index — mirroring the template_id pattern so a crashed run re-heals.
+    if "uuid" not in entries_cols:
+        logger.info("Adding sync uuid columns + tag timestamps ...")
+        for table in (
+            "entries",
+            "tags",
+            "entry_tags",
+            "note_folders",
+            "notes",
+            "note_pages",
+            "note_tags",
+            "note_media",
+            "media",
+            "voice_recordings",
+            "reminders",
+            "templates",
+        ):
+            await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN uuid VARCHAR(36)"))  # noqa: S608
+            await conn.execute(
+                text(f"UPDATE {table} SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL")  # noqa: S608
+            )
+        # tags: the sync cursor needs updated_at; created_at for parity.
+        await conn.execute(
+            text("ALTER TABLE tags ADD COLUMN created_at DATETIME DEFAULT '1970-01-01 00:00:00'")
+        )
+        await conn.execute(
+            text("ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'")
+        )
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_entries_uuid ON entries(uuid)"))
+
+    # Hard-delete tombstone triggers (mobile sync FR-21): the tables with no
+    # soft delete record their deletes so the phone's pull picks them up.
+    # Idempotent: DROP+CREATE per run. Also covers purge endpoints (they go
+    # through these tables' DELETEs); entry/note purge deletes those parents,
+    # cascading to media/recordings → triggers fire for the attachments.
+    for table in ("media", "voice_recordings", "tags", "entry_tags", "note_tags", "note_media", "entries", "notes", "note_folders"):
+        await conn.execute(text(f"DROP TRIGGER IF EXISTS sync_tombstone_{table}"))  # noqa: S608
+        await conn.execute(
+            text(
+                f"""
+                CREATE TRIGGER sync_tombstone_{table}
+                AFTER DELETE ON {table}
+                BEGIN
+                    INSERT OR REPLACE INTO sync_tombstones (entity, entity_id, uuid)
+                    VALUES ('{table}', OLD.id, OLD.uuid);
+                END
+            """  # noqa: S608
+            )
+        )
 
     # Ensure performance indexes exist
     existing_indexes = {

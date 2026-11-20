@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
+from uuid import uuid4
+
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,6 +23,11 @@ class Entry(Base):
     __tablename__ = "entries"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Mobile-sync identity (docs/plans/sync-protocol.md §2): 32-hex, set on
+    # insert; NULL allowed on legacy rows until the migration backfills.
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: __import__("uuid").uuid4().hex, unique=True, nullable=True
+    )
     entry_date: Mapped[date] = mapped_column(Date, nullable=False)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     body: Mapped[str] = mapped_column(String, nullable=False)

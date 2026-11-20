@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from uuid import uuid4
+
 from sqlalchemy import DateTime, Float, ForeignKey, Index, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -23,6 +25,11 @@ class VoiceRecording(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Mobile-sync identity (docs/plans/sync-protocol.md §2): 32-hex, set on
+    # insert; NULL allowed on legacy rows until the migration backfills.
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: __import__("uuid").uuid4().hex, unique=True, nullable=True
+    )
     entry_id: Mapped[int] = mapped_column(
         ForeignKey("entries.id", ondelete="CASCADE"), nullable=False
     )

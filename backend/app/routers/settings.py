@@ -354,3 +354,23 @@ async def update_storage_path(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "ok", **result}
+
+
+@router.put("/device-sync")
+async def set_device_sync(data: dict) -> dict[str, object]:
+    """Toggle the device-sync LAN listener (D4, default off).
+
+    The change applies immediately; it is session-scoped until the runtime
+    settings persistence layer gains a sync section (P5) — document that to
+    the caller so the UI can reflect it.
+    """
+    from app.core.config import settings
+    from app.services.sync_listener import ensure_sync_listener
+
+    settings.ALLOW_DEVICE_SYNC = bool(data.get("enabled"))
+    ensure_sync_listener()
+    return {
+        "enabled": settings.ALLOW_DEVICE_SYNC,
+        "persisted": False,
+        "detail": "Listener toggled for this run; persistence lands with the settings UI.",
+    }

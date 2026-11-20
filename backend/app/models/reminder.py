@@ -1,6 +1,9 @@
+
 """Reminder ORM model — scheduled journaling reminders."""
 
 from __future__ import annotations
+
+from uuid import uuid4
 
 from datetime import datetime, time
 
@@ -14,6 +17,11 @@ class Reminder(Base):
     __tablename__ = "reminders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Mobile-sync identity (docs/plans/sync-protocol.md §2): 32-hex, set on
+    # insert; NULL allowed on legacy rows until the migration backfills.
+    uuid: Mapped[str | None] = mapped_column(
+        String(36), default=lambda: __import__("uuid").uuid4().hex, unique=True, nullable=True
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     message: Mapped[str | None] = mapped_column(String(500), nullable=True)
     reminder_time: Mapped[time] = mapped_column(Time, nullable=False)

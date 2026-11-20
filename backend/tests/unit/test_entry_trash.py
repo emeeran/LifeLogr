@@ -120,6 +120,7 @@ class TestEmptyTrash:
 	storage_path VARCHAR NOT NULL,
 	caption VARCHAR(500),
 	is_inline BOOLEAN NOT NULL,
+	uuid VARCHAR(36),
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
 	PRIMARY KEY (id),
 	CONSTRAINT max_media_size CHECK (file_size <= 26214400),
@@ -129,6 +130,7 @@ class TestEmptyTrash:
         """CREATE TABLE entry_tags (
 	entry_id INTEGER NOT NULL,
 	tag_id INTEGER NOT NULL, tracking_value VARCHAR(500),
+	uuid VARCHAR(36),
 	PRIMARY KEY (entry_id, tag_id),
 	UNIQUE (entry_id, tag_id),
 	FOREIGN KEY(entry_id) REFERENCES entries (id),
@@ -143,6 +145,7 @@ class TestEmptyTrash:
 	audio_format VARCHAR(10) NOT NULL,
 	transcription VARCHAR,
 	is_transcribed BOOLEAN NOT NULL,
+	uuid VARCHAR(36),
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
 	PRIMARY KEY (id),
 	FOREIGN KEY(entry_id) REFERENCES entries (id),

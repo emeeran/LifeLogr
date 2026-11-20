@@ -77,6 +77,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         load_runtime_settings()
 
+    # Device-sync LAN listener follows the ALLOW_DEVICE_SYNC toggle (D4).
+    async def _start_sync_listener() -> None:
+        from app.services.sync_listener import ensure_sync_listener
+
+        ensure_sync_listener()
+
     # Rewrite AI-provider rows still naming a retired model (e.g. Groq's
     # 2026-08-16 decommissions) so stored configs keep working. Warn-only.
     async def _fix_deprecated_models() -> None:
@@ -134,6 +140,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await check_app_integrity()
 
     await _startup_step("Failed to load persisted settings", _load_runtime_settings)
+    await _startup_step("Device-sync listener failed", _start_sync_listener)
     await init_db()
     await _startup_step("AI-provider model fixup failed", _fix_deprecated_models)
     await _startup_step("Startup data-integrity check failed", _check_data_integrity)
@@ -654,6 +661,9 @@ app.include_router(search_router)
 app.include_router(templates_router)
 app.include_router(video_router)
 app.include_router(settings_router)
+from app.routers.sync import router as sync_router  # noqa: E402
+
+app.include_router(sync_router)
 app.include_router(system_router)
 app.include_router(context_router)
 

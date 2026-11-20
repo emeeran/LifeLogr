@@ -1,0 +1,95 @@
+"""Device-sync LAN listener (D4) — a second uvicorn server bound to the LAN
+interface serving ONLY /api/v1/sync/*, started when the owner enables
+"Allow device sync" in Settings (default off).
+
+Every /sync session route requires an open E2EE envelope; the listener never
+exposes any other router, so the attack surface is the sync protocol alone.
+"""
+
+from __future__ import annotations
+
+import threading
+
+import logging
+
+import uvicorn
+from fastapi import FastAPI
+
+from app.core.config import settings
+from app.routers.sync import router as sync_router
+from app.services.sync_service import _sessions
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_SYNC_PORT = 18766
+
+
+def _build_app() -> FastAPI:
+    """Minimal app: sync router only, no docs, no CORS loopback origins."""
+    app = FastAPI(title="LifeLogr Sync", docs_url=None, redoc_url=None, openapi_url=None)
+    app.include_router(sync_router)
+    return app
+
+
+class SyncListener:
+    """Runs the sync app on a LAN interface inside a daemon thread."""
+
+    def __init__(self) -> None:
+        self._server: uvicorn.Server | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._server is not None and self._server.started
+
+    def start(self, host: str | None = None, port: int | None = None) -> None:
+        if self.running:
+            return
+        config = uvicorn.Config(
+            _build_app(),
+            host=host or self._lan_ip() or "0.0.0.0",
+            port=port or _DEFAULT_SYNC_PORT,
+            log_level="warning",
+        )
+        self._server = uvicorn.Server(config)
+        self._thread = threading.Thread(target=self._server.run, daemon=True, name="sync-listener")
+        self._thread.start()
+        logger.info("sync listener starting on %s:%s", config.host, config.port)
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.should_exit = True
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        self._server = None
+        self._thread = None
+        # Sessions die with the listener (FR-28: revocation/toggle = immediate).
+        _sessions.clear()
+        logger.info("sync listener stopped")
+
+    @staticmethod
+    def _lan_ip() -> str | None:
+        """The LAN interface address without opening a socket externally."""
+        import socket
+
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.255.255.255", 1))  # no packets leave; routing table only
+            return s.getsockname()[0]
+        except OSError:
+            return None
+        finally:
+            s.close()
+
+
+_listener = SyncListener()
+
+
+def ensure_sync_listener() -> None:
+    """Toggle the listener to match the settings flag (called on startup +
+    from the settings PATCH path)."""
+    if settings.ALLOW_DEVICE_SYNC:
+        if not _listener.running:
+            _listener.start()
+    elif _listener.running:
+        _listener.stop()
