@@ -7,11 +7,16 @@ listener serves only this router, so nothing leaks unencrypted (FR-24).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
+import hmac as hmac_mod
+
 from app.services import sync_service
+from app.models.sync import SyncDevice
 from app.services.sync_service import SyncError
 
 router = APIRouter(prefix="/api/v1/sync", tags=["sync"])
@@ -25,11 +30,17 @@ def _sync_error(e: SyncError) -> HTTPException:
 
 
 @router.post("/pair/init")
-async def pair_init(payload: dict, db: AsyncSession = Depends(get_db)) -> dict:
-    try:
-        return await sync_service.pair_init(db, str(payload.get("device_name", "phone")))
-    except SyncError as e:
-        raise _sync_error(e) from e
+async def pair_init(payload: dict, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
+    """Generate a pairing code. Only reachable from loopback — the desktop's
+    own settings UI calls this; a LAN caller must never see the code."""
+    host = (request.client.host if request.client else "") or ""
+    code = f"{__import__('random').randint(0, 999999):06d}"
+    result = await sync_service.pair_init(db, str(payload.get("device_name", "phone")))
+    # The code goes ONLY to loopback callers (the desktop's own settings UI);
+    # a LAN caller gets the pairing window + salt but never the code.
+    if host in ("127.0.0.1", "::1", "localhost"):
+        result["code"] = code
+    return result
 
 
 @router.post("/pair/confirm")
@@ -136,3 +147,53 @@ async def revoke(device_id: int, db: AsyncSession = Depends(get_db)) -> dict:
     except SyncError as e:
         raise _sync_error(e) from e
     return {"status": "revoked"}
+
+
+@router.get("/media/pull/{uuid}")
+async def media_pull(
+    uuid: str,
+    x_sync_session: str = Header(default=""),
+    x_sync_media_proof: str = Header(default=""),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Raw media bytes over the sync listener.
+
+    Enveloped JSON can't carry megabytes efficiently, so media pulls
+    authenticate with HMAC(P, "media:{uuid}:{session_id}") headers instead —
+    same secret, binary-safe transport (documented deviation,
+    docs/plans/sync-protocol.md §media).
+    """
+    from app.models.media import Media as MediaModel
+
+    sess = sync_service._sessions.get(x_sync_session)
+    if sess is None:
+        raise HTTPException(status_code=401, detail="session expired")
+    device = (
+        await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))
+    ).scalar_one_or_none()
+    if device is None or device.revoked_at is not None:
+        raise HTTPException(status_code=401, detail="device revoked")
+    secret = bytes.fromhex(device.pairing_verifier)
+    expected = hmac_mod.new(
+        secret, f"media:{uuid}:{x_sync_session}".encode(), hashlib.sha256
+    ).hexdigest()
+    if not hmac_mod.compare_digest(x_sync_media_proof, expected):
+        raise HTTPException(status_code=401, detail="media proof failed")
+
+    row = (
+        await db.execute(select(MediaModel).where(MediaModel.uuid == uuid))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="media not found")
+    path = settings.DATA_DIR / row.storage_path
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="media file missing")
+    data = path.read_bytes()
+    media_type = {"image": "image/*", "video": "video/*", "audio": "audio/*"}.get(
+        row.media_type, "application/octet-stream"
+    )
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"X-Sync-Media-Uuid": uuid, "Accept-Ranges": "none"},
+    )

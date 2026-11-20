@@ -7,6 +7,7 @@ mod error;
 mod media;
 mod notifications;
 mod state;
+mod sync;
 mod store;
 
 use state::AppState;
@@ -107,6 +108,11 @@ pub fn run() {
             commands::system::system_integrity,
             // search
             commands::search::search_all,
+            // sync
+            commands::sync::sync_status,
+            commands::sync::sync_pair,
+            commands::sync::sync_run_now,
+            commands::sync::sync_unpair,
             // media + recordings
             commands::media::media_upload,
             commands::media::media_get,

@@ -311,7 +311,7 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict:
     else:
         # No updated_at (none left after the tags migration) — full dump.
         stmt = select(model).where(text(f"{entity}.uuid IS NOT NULL"))
-    stmt = stmt.limit(2000).params({"cur": cursor})
+    stmt = stmt.limit(300).params({"cur": cursor})
     rows = (await db.execute(stmt)).scalars().all()
     items = []
     for r in rows:
@@ -331,11 +331,15 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict:
         {"entity": t.entity, "uuid": t.uuid, "deleted_at": t.deleted_at.isoformat(sep=" ")}
         for t in tomb
     ]
-    new_cursor = (
-        (await db.execute(text("SELECT MAX(updated_at) FROM " + entity))).scalar()  # noqa: S608
-        or cursor
+    # Cursor = the page's own max — the phone pages until an empty page, so
+    # the window advances with what it actually processed (rows sharing the
+    # boundary timestamp are re-pulled next run and LWW-skipped; harmless).
+    page_cursor = max(
+        (i["updated_at"] for i in items if i.get("updated_at")), default=cursor
     )
-    return {"cursor": str(new_cursor), "items": items, "tombstones": tomb_items}
+    tomb_new = max((t["deleted_at"] for t in tomb_items), default="")
+    return {"cursor": str(page_cursor), "items": items, "tombstones": tomb_items,
+            "tombstone_cursor": str(tomb_new) if page_cursor == cursor else ""}
 
 
 async def media_manifest(db: AsyncSession) -> list[dict]:

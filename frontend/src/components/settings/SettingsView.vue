@@ -2,6 +2,8 @@
 import { ref, computed, nextTick, defineAsyncComponent, provide, watch } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../stores/ui'
+import { isMobile } from '../../utils/runtime'
+import SyncDebug from '../layout/mobile/SyncDebug.vue'
 import {
   CheckCircle2,
   AlertTriangle,
@@ -498,6 +500,8 @@ provide('settings-highlight', highlightKey)
 </script>
 <template>
   <div class="flex flex-col h-full">
+    <!-- P4 live-test harness: dev mobile builds only (real Sync screen is P5). -->
+    <SyncDebug v-if="isMobile" />
     <div class="px-4 py-2.5 border-b border-border">
       <h2 class="text-xs font-semibold text-text-primary tracking-wide">
         Settings

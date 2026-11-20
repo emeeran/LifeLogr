@@ -3,6 +3,7 @@
 //! no mobile variants; errors cross as `{ status, detail }` (see error.rs).
 
 pub mod applock;
+pub mod sync;
 pub mod drafts;
 pub mod entries;
 pub mod media;
