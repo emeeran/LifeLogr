@@ -633,6 +633,9 @@ _COLUMN_MIGRATIONS = [
         "parent_note_id",
         "ALTER TABLE notes ADD COLUMN parent_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL",
     ),
+    # One-shot event reminders: the single date the reminder fires on (NULL =
+    # legacy weekly recurrence). Fires once, then the row auto-pauses.
+    ("reminders", "event_date", "ALTER TABLE reminders ADD COLUMN event_date DATE"),
 ]
 
 _INDEX_MIGRATIONS = [

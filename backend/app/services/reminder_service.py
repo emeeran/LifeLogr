@@ -32,6 +32,7 @@ class ReminderService:
             message=data.message,
             reminder_time=data.reminder_time,
             days_of_week=data.days_of_week,
+            event_date=data.event_date,
             is_active=data.is_active,
         )
         self.db.add(reminder)
@@ -61,6 +62,12 @@ class ReminderService:
             reminder.reminder_time = data.reminder_time
         if data.days_of_week is not None:
             reminder.days_of_week = data.days_of_week
+        # event_date is Optional with an explicit-null meaning ("convert back
+        # to recurring"), so it can't use the is-not-None gate the other
+        # fields use — model_fields_set distinguishes "absent" (leave as-is)
+        # from "explicit null" (clear back to recurring).
+        if "event_date" in data.model_fields_set:
+            reminder.event_date = data.event_date
         if data.is_active is not None:
             reminder.is_active = data.is_active
         await self.db.commit()

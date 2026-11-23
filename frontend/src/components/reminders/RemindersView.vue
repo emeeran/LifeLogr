@@ -4,6 +4,7 @@
  *
  * UX enhancements over the original:
  *  • Friendly day chips (DayPicker) instead of raw comma-separated input.
+ *  • One-time event reminders: a single date, fired once then auto-paused.
  *  • Quick presets (Weekdays / Weekends / Every day) for one-tap setup.
  *  • Inline edit of any reminder (no separate screen), with optimistic toggle.
  *  • "Next fires" calculation so users see *when* a reminder will next ring.
@@ -44,8 +45,14 @@ const emptyForm = () => ({
   message: '',
   reminder_time: '21:00',
   days_of_week: '1,2,3,4,5',
+  event_date: '',
 })
 const form = ref(emptyForm())
+// Recurring reminders repeat weekly (days_of_week); events fire once on a
+// single date and auto-pause afterwards. event_date is always sent on save
+// (null for recurring) so switching kind on edit clears the other half.
+type FormKind = 'recurring' | 'event'
+const kind = ref<FormKind>('recurring')
 
 // ── Toast (self-contained; view isn't inside the settings shell) ──
 const toast = ref<{
@@ -94,11 +101,24 @@ function activeDayIndices(daysStr: string): number[] {
     .filter((n) => n >= 0 && n <= 6)
 }
 function nextFiresAt(r: ReminderResponse): string {
-  if (!r.is_active) return 'Paused'
-  const days = activeDayIndices(r.days_of_week)
-  if (!days.length) return 'No days selected'
+  if (!r.is_active) return r.event_date ? 'Passed' : 'Paused'
   const [h, m] = r.reminder_time.split(':').map(Number)
   const now = new Date()
+  if (r.event_date) {
+    // One-shot event: the single date+time is the whole schedule.
+    const [y, mo, d] = r.event_date.split('-').map(Number)
+    const at = new Date(y, mo - 1, d, h, m, 0, 0)
+    if (at.getTime() <= now.getTime()) return 'Passed'
+    const sameYear = at.getFullYear() === now.getFullYear()
+    const dateLabel = at.toLocaleDateString(
+      [],
+      sameYear ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' },
+    )
+    const timeLabel = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return `${dateLabel} ${timeLabel}`
+  }
+  const days = activeDayIndices(r.days_of_week)
+  if (!days.length) return 'No days selected'
   for (let i = 0; i <= 7; i++) {
     const d = new Date(now)
     d.setDate(now.getDate() + i)
@@ -124,6 +144,15 @@ function nextFiresAt(r: ReminderResponse): string {
   return '—'
 }
 
+function eventDateLabel(iso: string): string {
+  const [y, mo, d] = iso.split('-').map(Number)
+  return new Date(y, mo - 1, d).toLocaleDateString([], {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
 function relativeLastFired(iso: string | null): string | null {
   if (!iso) return null
   const then = new Date(iso).getTime()
@@ -141,6 +170,7 @@ function relativeLastFired(iso: string | null): string | null {
 function openCreate() {
   editingId.value = null
   form.value = emptyForm()
+  kind.value = 'recurring'
   showForm.value = true
 }
 function openEdit(r: ReminderResponse) {
@@ -150,7 +180,9 @@ function openEdit(r: ReminderResponse) {
     message: r.message ?? '',
     reminder_time: r.reminder_time.slice(0, 5),
     days_of_week: r.days_of_week,
+    event_date: r.event_date ?? '',
   }
+  kind.value = r.event_date ? 'event' : 'recurring'
   showForm.value = true
 }
 function cancelForm() {
@@ -162,13 +194,26 @@ async function submitForm() {
     showToast('error', 'Title is required')
     return
   }
+  if (kind.value === 'event' && !form.value.event_date) {
+    showToast('error', 'Pick a date for the event')
+    return
+  }
   submitting.value = true
   try {
+    // event_date is sent on every save (null for recurring) so switching
+    // kind on edit converts the reminder instead of leaving stale state.
+    const payload = {
+      title: form.value.title,
+      message: form.value.message,
+      reminder_time: form.value.reminder_time,
+      days_of_week: form.value.days_of_week,
+      event_date: kind.value === 'event' ? form.value.event_date : null,
+    }
     if (editingId.value !== null) {
-      await store.update(editingId.value, form.value)
+      await store.update(editingId.value, payload)
       showToast('success', 'Reminder updated')
     } else {
-      await store.create(form.value)
+      await store.create(payload)
       showToast('success', 'Reminder created')
     }
     cancelForm()
@@ -292,14 +337,42 @@ async function removeReminder(r: ReminderResponse) {
           <div class="flex-1">
             <label
               class="block text-[10px] uppercase tracking-wide text-text-muted mb-1"
-              >Repeat on</label
+              >{{ kind === 'event' ? 'Date' : 'Repeat on' }}</label
             >
-            <DayPicker v-model="form.days_of_week" />
+            <input
+              v-if="kind === 'event'"
+              v-model="form.event_date"
+              type="date"
+              class="px-3 py-2 bg-surface-hover border border-border rounded-md text-[13px] text-text-primary outline-none focus:border-accent transition-colors"
+            />
+            <DayPicker v-else v-model="form.days_of_week" />
           </div>
         </div>
 
-        <!-- Presets -->
-        <div class="flex items-center gap-1.5 flex-wrap">
+        <!-- Kind toggle: weekly repeat vs one-time event -->
+        <div class="flex items-center gap-1.5">
+          <span class="text-[10px] text-text-muted mr-1">Schedule:</span>
+          <button
+            v-for="k in [
+              { value: 'recurring', label: 'Repeats weekly' },
+              { value: 'event', label: 'One-time event' },
+            ]"
+            :key="k.value"
+            type="button"
+            @click="kind = k.value as FormKind"
+            class="px-2 py-0.5 rounded-full text-[10px] border transition-colors cursor-pointer"
+            :class="
+              kind === k.value
+                ? 'bg-accent/15 text-accent border-accent/40 font-medium'
+                : 'bg-surface-hover text-text-secondary hover:bg-accent/10 border-border'
+            "
+          >
+            {{ k.label }}
+          </button>
+        </div>
+
+        <!-- Presets (recurring only) -->
+        <div v-if="kind === 'recurring'" class="flex items-center gap-1.5 flex-wrap">
           <span class="text-[10px] text-text-muted mr-1">Quick:</span>
           <button
             v-for="p in PRESETS"
@@ -388,13 +461,19 @@ async function removeReminder(r: ReminderResponse) {
                 >{{ r.title }}</span
               >
               <span
+                v-if="r.event_date"
+                class="px-1.5 py-0.5 rounded-full text-[9px] uppercase tracking-wide bg-accent/10 text-accent flex items-center gap-1"
+              >
+                <CalendarDays :size="8" /> One-time
+              </span>
+              <span
                 v-if="!r.is_active"
                 class="px-1.5 py-0.5 rounded-full text-[9px] uppercase tracking-wide bg-surface-hover text-text-muted"
               >
-                Paused
+                {{ r.event_date ? 'Passed' : 'Paused' }}
               </span>
               <span
-                v-else-if="nextFiresAt(r) !== '—'"
+                v-else-if="nextFiresAt(r) !== '—' && nextFiresAt(r) !== 'Passed'"
                 class="px-1.5 py-0.5 rounded-full text-[9px] uppercase tracking-wide bg-accent/10 text-accent flex items-center gap-1"
               >
                 <Clock :size="8" /> Next: {{ nextFiresAt(r) }}
@@ -415,7 +494,13 @@ async function removeReminder(r: ReminderResponse) {
                 <Clock :size="11" /> {{ r.reminder_time.slice(0, 5) }}
               </span>
               <span class="text-border">·</span>
-              <DayPicker :model-value="r.days_of_week" disabled />
+              <span
+                v-if="r.event_date"
+                class="flex items-center gap-1 font-medium text-text-secondary"
+              >
+                <CalendarDays :size="11" /> {{ eventDateLabel(r.event_date) }}
+              </span>
+              <DayPicker v-else :model-value="r.days_of_week" disabled />
               <template v-if="relativeLastFired(r.last_fired_at)">
                 <span class="text-border">·</span>
                 <span class="italic"

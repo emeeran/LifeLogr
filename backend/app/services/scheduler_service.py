@@ -588,18 +588,30 @@ class SchedulerService:
 
         # (Re)add jobs for active reminders.
         from apscheduler.triggers.cron import CronTrigger
+        from apscheduler.triggers.date import DateTrigger
 
         for r in reminders:
             if not r.is_active:
                 continue
             job_id = f"reminder_{r.id}"
-            days = SchedulerService._parse_days_of_week(r.days_of_week)
-            trigger = CronTrigger(
-                hour=r.reminder_time.hour,
-                minute=r.reminder_time.minute,
-                second=r.reminder_time.second,
-                day_of_week=days,
-            )
+            if r.event_date is not None:
+                # One-shot event: fire once at the exact date+time. A date
+                # already in the past registers too — the job is simply
+                # skipped by APScheduler (past the misfire grace), and the
+                # catch-up sweep is what delivers a missed event.
+                trigger = DateTrigger(
+                    run_date=datetime.combine(
+                        r.event_date, time(r.reminder_time.hour, r.reminder_time.minute)
+                    )
+                )
+            else:
+                days = SchedulerService._parse_days_of_week(r.days_of_week)
+                trigger = CronTrigger(
+                    hour=r.reminder_time.hour,
+                    minute=r.reminder_time.minute,
+                    second=r.reminder_time.second,
+                    day_of_week=days,
+                )
             sched.add_job(
                 _fire_reminder,
                 trigger=trigger,
@@ -1165,6 +1177,11 @@ async def _fire_reminder(reminder_id: int, mark_fired: bool = True) -> None:
             )
             if mark_fired:
                 reminder.last_fired_at = datetime.now(timezone.utc)
+                if reminder.event_date is not None:
+                    # One-shot: done after this fire. Pausing (not deleting)
+                    # keeps the event visible in the UI; the next sync won't
+                    # re-arm it, and the catch-up sweep skips inactive rows.
+                    reminder.is_active = False
                 await session.commit()
     except Exception:
         logger.error("Failed to fire reminder %d", reminder_id, exc_info=True)
@@ -1173,12 +1190,24 @@ async def _fire_reminder(reminder_id: int, mark_fired: bool = True) -> None:
 def _reminder_due_for_catchup(reminder: Any, now_utc: datetime) -> bool:
     """True if a reminder should be fired by the offline catch-up sweep.
 
-    A reminder is due when its scheduled time-of-day has passed for the
-    current weekday (per its ``days_of_week``) and it hasn't already fired
-    today (``last_fired_at``).
+    Recurring reminders are due when their scheduled time-of-day has passed
+    for the current weekday (per ``days_of_week``) and they haven't already
+    fired today (``last_fired_at``). One-shot events (``event_date``) are due
+    once their single date+time has passed and they never fired — weekday
+    filtering does not apply to them.
     """
     local_now = datetime.now()  # naive local time — reminders are local
     rtime: time = reminder.reminder_time
+
+    event_day = reminder.event_date
+    if event_day is not None:
+        scheduled = datetime.combine(event_day, rtime)
+        if local_now < scheduled:
+            return False  # the event is still ahead of time
+        if reminder.last_fired_at is not None:
+            return False  # already delivered (and auto-paused by the fire)
+        return True
+
     # weekday: Monday=0 .. Sunday=6 — matches our days_of_week convention.
     today_idx = local_now.weekday()
     try:

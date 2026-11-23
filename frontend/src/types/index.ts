@@ -423,6 +423,8 @@ export interface ReminderResponse {
   message: string | null
   reminder_time: string
   days_of_week: string
+  /** One-shot event date (fires once, then pauses); null = weekly recurring. */
+  event_date: string | null
   is_active: boolean
   last_fired_at: string | null
   created_at: string
@@ -434,6 +436,7 @@ export interface ReminderCreate {
   message?: string | null
   reminder_time: string
   days_of_week?: string
+  event_date?: string | null
   is_active?: boolean
 }
 
@@ -442,6 +445,7 @@ export interface ReminderUpdate {
   message?: string | null
   reminder_time?: string | null
   days_of_week?: string | null
+  event_date?: string | null
   is_active?: boolean | null
 }
 
