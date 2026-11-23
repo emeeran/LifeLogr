@@ -107,13 +107,52 @@ def _end_from_duration(props: dict[str, tuple[dict[str, str], str]]) -> str | No
     return (start_dt + delta).isoformat()
 
 
-def parse_ics(text: str) -> dict[str, Any]:
+_BYDAY_TO_WEEKDAY = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+
+
+def _parse_rrule(value: str) -> dict[str, Any] | None:
+    """RRULE → ``{freq, interval, weekdays, until}`` (LifeLogr's recurrence shape).
+
+    Only the units LifeLogr models are mapped: DAILY/WEEKLY/MONTHLY/YEARLY with
+    INTERVAL and (weekly) BYDAY, plus UNTIL. Any other shape returns ``None``
+    and the event imports as a one-time occurrence.
+    """
+    parts = dict(
+        chunk.split("=", 1) for chunk in value.strip().split(";") if "=" in chunk
+    )
+    freq = parts.get("FREQ", "").upper()
+    unit = {"DAILY": "daily", "WEEKLY": "weekly", "MONTHLY": "monthly", "YEARLY": "yearly"}.get(freq)
+    if unit is None:
+        return None
+    out: dict[str, Any] = {"freq": unit, "interval": max(1, int(parts.get("INTERVAL", "1") or 1))}
+    if unit == "weekly" and parts.get("BYDAY"):
+        days = {
+            d
+            for d in (_BYDAY_TO_WEEKDAY.get(day.strip().upper()) for day in parts["BYDAY"].split(","))
+            if d is not None
+        }
+        if days:
+            out["weekdays"] = ",".join(str(d) for d in sorted(days))
+    if parts.get("UNTIL"):
+        raw = parts["UNTIL"].strip()[:8]
+        try:
+            out["until"] = datetime.strptime(raw, "%Y%m%d").date().isoformat()
+        except ValueError:
+            pass
+    return out
+
+
+def parse_ics(text: str, *, include_rrule: bool = False) -> dict[str, Any]:
     """Parse ICS *text* → ``{"events": [...], "warnings": [...]}``.
 
     Events: ``{uid, summary, start, end, all_day, location, description}``
     (``start``/``end`` are ISO strings; ``end`` honours ``DTEND`` or
     ``DURATION``, defaulting to ``None``). Recurring events appear once with a
     warning; VALARM sub-blocks are ignored.
+
+    With ``include_rrule=True`` (the import path) each recurring event also
+    carries ``rrule`` — ``{freq, interval, weekdays?, until?}`` in LifeLogr's
+    recurrence shape — instead of only a warning.
     """
     events: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -140,20 +179,22 @@ def parse_ics(text: str) -> dict[str, Any]:
             # importers skip a bad record.
             warnings.append("Skipped an event with an unreadable date.")
             return
-        if "RRULE" in props and not recurring:
-            warnings.append("Recurring events are shown once, at their first occurrence.")
-            recurring = True
-        events.append(
-            {
-                "uid": props.get("UID", ("", ""))[1] or None,
-                "summary": _unescape_text(props.get("SUMMARY", ("", ""))[1]) or "(untitled event)",
-                "start": start_iso,
-                "end": end_iso,
-                "all_day": all_day,
-                "location": _unescape_text(props.get("LOCATION", ("", ""))[1]) or None,
-                "description": _unescape_text(props.get("DESCRIPTION", ("", ""))[1]) or None,
-            }
-        )
+        event: dict[str, Any] = {
+            "uid": props.get("UID", ("", ""))[1] or None,
+            "summary": _unescape_text(props.get("SUMMARY", ("", ""))[1]) or "(untitled event)",
+            "start": start_iso,
+            "end": end_iso,
+            "all_day": all_day,
+            "location": _unescape_text(props.get("LOCATION", ("", ""))[1]) or None,
+            "description": _unescape_text(props.get("DESCRIPTION", ("", ""))[1]) or None,
+        }
+        if "RRULE" in props:
+            if include_rrule:
+                event["rrule"] = _parse_rrule(props["RRULE"][1])
+            elif not recurring:
+                warnings.append("Recurring events are shown once, at their first occurrence.")
+                recurring = True
+        events.append(event)
 
     for line in _unfold(text):
         if line.startswith("#") or not line.strip():

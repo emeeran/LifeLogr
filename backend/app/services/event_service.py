@@ -6,6 +6,7 @@ import calendar
 import logging
 import math
 from datetime import date, datetime, timedelta, timezone
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,17 @@ def _parse_weekdays(weekdays: str | None) -> set[int]:
     if bad:
         raise ValidationError(f"Invalid weekday tokens: {sorted(bad)} (0=Mon..6=Sun)")
     return {int(t) for t in tokens}
+
+
+def _ics_escape(value: str) -> str:
+    """RFC 5545 §3.3.11 TEXT escaping, on one line (newlines → \\n)."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
 
 
 class EventService:
@@ -121,6 +133,98 @@ class EventService:
             logger.info("Purged %d expired event(s) from trash", len(expired))
         return len(expired)
 
+    # -- ICS import / export (T1.7) --------------------------------------
+
+    async def import_ics(self, content: str) -> dict[str, Any]:
+        """Import VEVENTs from ICS text.
+
+        RRULEs map onto LifeLogr's recurrence columns where they fit
+        (daily/weekly/monthly/yearly + interval + BYDAY + UNTIL); anything
+        else imports as a one-time occurrence and is reported in warnings.
+        """
+        from app.services.ics_service import parse_ics
+
+        parsed = parse_ics(content, include_rrule=True)
+        warnings = list(parsed["warnings"])
+        imported = 0
+        for item in parsed["events"]:
+            rrule = item.get("rrule") or None
+            recurrence = rrule["freq"] if rrule else None
+            weekdays = rrule.get("weekdays") if rrule else None
+            until = date.fromisoformat(rrule["until"]) if rrule and rrule.get("until") else None
+            start = datetime.fromisoformat(item["start"])
+            end = datetime.fromisoformat(item["end"]) if item["end"] else None
+            if end is not None and end < start:
+                end = None
+                warnings.append(f"Skipped an unreadable end date on {item['summary']!r}.")
+            self.db.add(
+                Event(
+                    title=item["summary"],
+                    description=item["description"],
+                    start_at=start,
+                    end_at=end,
+                    all_day=bool(item["all_day"]),
+                    recurrence=recurrence,
+                    interval=rrule["interval"] if rrule else 1,
+                    weekdays=weekdays,
+                    until=until,
+                )
+            )
+            imported += 1
+        if imported:
+            await self.db.commit()
+        return {"imported": imported, "warnings": warnings}
+
+    async def export_ics(self) -> str:
+        """Render every non-deleted event as ICS text (RFC 5545, CRLF lines)."""
+        result = await self.db.execute(
+            select(Event)
+            .where(Event.is_deleted.is_(False))
+            .order_by(Event.start_at)
+        )
+        events = list(result.scalars().all())
+
+        lines = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//LifeLogr//Calendar//EN",
+        ]
+        for e in events:
+            lines.append("BEGIN:VEVENT")
+            lines.append(f"UID:{e.uuid or f'lifelogr-event-{e.id}'}@lifelogr.local")
+            lines.append(f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
+            lines.append(
+                f"SUMMARY:{_ics_escape(e.title)}"
+            )
+            if e.description:
+                lines.append(f"DESCRIPTION:{_ics_escape(e.description)}")
+            if e.all_day:
+                lines.append(f"DTSTART;VALUE=DATE:{e.start_at.strftime('%Y%m%d')}")
+                if e.end_at is not None:
+                    # DTEND for all-day VEVENTs is exclusive — add a day.
+                    lines.append(
+                        f"DTEND;VALUE=DATE:{(e.end_at + timedelta(days=1)).strftime('%Y%m%d')}"
+                    )
+            else:
+                lines.append(f"DTSTART:{e.start_at.strftime('%Y%m%dT%H%M%S')}")
+                if e.end_at is not None:
+                    lines.append(f"DTEND:{e.end_at.strftime('%Y%m%dT%H%M%S')}")
+            if e.recurrence:
+                rrule = f"RRULE:FREQ={e.recurrence.upper()}"
+                if e.interval != 1:
+                    rrule += f";INTERVAL={e.interval}"
+                if e.weekdays:
+                    names = {0: "MO", 1: "TU", 2: "WE", 3: "TH", 4: "FR", 5: "SA", 6: "SU"}
+                    rrule += ";BYDAY=" + ",".join(
+                        names[int(d)] for d in e.weekdays.split(",") if d.strip().isdigit()
+                    )
+                if e.until:
+                    rrule += f";UNTIL={e.until.strftime('%Y%m%d')}"
+                lines.append(rrule)
+            lines.append("END:VEVENT")
+        lines.append("END:VCALENDAR")
+        return "\r\n".join(lines) + "\r\n"
+
     # -- Range fetch with recurrence expansion ---------------------------
 
     async def list_occurrences(
@@ -180,8 +284,12 @@ class EventService:
         out: list[EventOccurrence] = []
 
         def within(candidate: datetime) -> bool:
-            return window_start <= candidate < window_end and (
-                until_dt is None or candidate <= until_dt
+            # RFC 5545: no occurrence precedes DTSTART — the weekly grid's
+            # anchor week can otherwise yield earlier BYDAY days.
+            return (
+                candidate >= event.start_at
+                and window_start <= candidate < window_end
+                and (until_dt is None or candidate <= until_dt)
             )
 
         iterations = 0

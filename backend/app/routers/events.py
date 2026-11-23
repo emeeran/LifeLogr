@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -29,6 +29,26 @@ async def list_event_occurrences(
 ) -> Any:
     """All occurrences starting within [from, to) — recurring events materialised."""
     return await EventService(db).list_occurrences(frm, to)
+
+
+@router.post("/import.ics", response_model=dict)
+async def import_ics(
+    content: str = Body(..., media_type="text/plain"),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Import events from ICS (iCalendar) text; returns counts + warnings."""
+    return await EventService(db).import_ics(content)
+
+
+@router.get("/export.ics", response_class=Response)
+async def export_ics(db: AsyncSession = Depends(get_db)) -> Response:
+    """Download every non-deleted event as an ICS calendar file."""
+    ics = await EventService(db).export_ics()
+    return Response(
+        content=ics,
+        media_type="text/calendar",
+        headers={"Content-Disposition": 'attachment; filename="lifelogr-events.ics"'},
+    )
 
 
 @router.get("/{event_id}", response_model=EventResponse)
