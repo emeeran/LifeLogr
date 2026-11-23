@@ -47,6 +47,8 @@
           render()
         }
         function fail(msg) {
+          // Known-benign: notification plugin permission probe before grant.
+          if (/not allowed/.test(msg) && /permission/i.test(msg)) return
           errors.push(msg)
           render()
         }

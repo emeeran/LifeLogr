@@ -66,6 +66,7 @@ import { useRichTextEditor } from '../../composables/useRichTextEditor'
 import { countWords } from '../../utils/text'
 import { deriveTitle } from '../../utils/autoTitle'
 import { useAttachments } from '../../composables/useAttachments'
+import { pickPath } from '../../utils/fileDialog'
 import { usePasteMedia } from '../../composables/usePasteMedia'
 import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
@@ -356,8 +357,13 @@ function onEditorBlur() {
   startSelCache()
 }
 
-const { attachments, loadAttachments, handleFileUpload, removeAttachment } =
-  useAttachments(
+const {
+  attachments,
+  loadAttachments,
+  handleFileUpload,
+  uploadFromPath: attachFromPath,
+  removeAttachment,
+} = useAttachments(
     () => hasEntry.value,
     () => ui.editingEntryId ?? null,
     () => entries.refreshAll(),
@@ -1300,6 +1306,17 @@ const { onPaste: pasteMediaHandler } = usePasteMedia({
 
 // ── Attachments ── (extracted to useAttachments composable)
 
+// Desktop picker filter: WebKitGTK drops bare extensions from an <input
+// accept> (only the image/video/audio MIME wildcards survive — that's why
+// the chooser showed images only), so in Tauri we use the native dialog with
+// an explicit extension list instead. Mirrors the <input>'s accept list.
+const ATTACH_EXTENSIONS = [
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff', 'tif', 'svg',
+  'mp4', 'webm', 'mov', 'mkv', 'avi',
+  'mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus',
+  'pdf', 'doc', 'docx', 'txt', 'md', 'csv', 'xlsx', 'json',
+]
+
 async function openAttachDialog() {
   if (ui.activeDrawer === 'attachments') {
     ui.closeDrawer()
@@ -1311,6 +1328,11 @@ async function openAttachDialog() {
   }
   await loadAttachments()
   ui.activeDrawer = 'attachments'
+  if (isTauri) {
+    const path = await pickPath({ accept: ATTACH_EXTENSIONS.join(',') })
+    if (path) await attachFromPath(path)
+    return
+  }
   nextTick(() => fileInput.value?.click())
 }
 

@@ -788,36 +788,53 @@ async def _migrate_schema(conn: Any) -> None:
 
     # Sync identity (mobile sync, docs/plans/sync-protocol.md §2): uuid on
     # every synced table + timestamps on tags (the pull cursor needs them;
-    # tags never had either). Atomic one-time pass: add column, backfill,
-    # index — mirroring the template_id pattern so a crashed run re-heals.
-    if "uuid" not in entries_cols:
-        logger.info("Adding sync uuid columns + tag timestamps ...")
-        for table in (
-            "entries",
-            "tags",
-            "entry_tags",
-            "note_folders",
-            "notes",
-            "note_pages",
-            "note_tags",
-            "note_media",
-            "media",
-            "voice_recordings",
-            "reminders",
-            "templates",
-        ):
+    # tags never had either). The column may already exist via create_all
+    # (the models declare it) — so the NULL backfill runs on EVERY boot:
+    # it's one indexed UPDATE per table with no NULLs to touch.
+    uuid_missing_tables = []
+    for table in (
+        "entries",
+        "tags",
+        "entry_tags",
+        "note_folders",
+        "notes",
+        "note_pages",
+        "note_tags",
+        "note_media",
+        "media",
+        "voice_recordings",
+        "reminders",
+        "templates",
+    ):
+        cols = {
+            row[1]
+            for row in (await conn.execute(text(f"PRAGMA table_info({table})"))).fetchall()
+        }
+        if "uuid" not in cols:
+            uuid_missing_tables.append(table)
+        else:
+            await conn.execute(
+                text(f"UPDATE {table} SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL")  # noqa: S608
+            )
+    if uuid_missing_tables:
+        logger.info("Adding sync uuid columns to %s ...", uuid_missing_tables)
+        for table in uuid_missing_tables:
             await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN uuid VARCHAR(36)"))  # noqa: S608
             await conn.execute(
                 text(f"UPDATE {table} SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL")  # noqa: S608
             )
-        # tags: the sync cursor needs updated_at; created_at for parity.
-        await conn.execute(
-            text("ALTER TABLE tags ADD COLUMN created_at DATETIME DEFAULT '1970-01-01 00:00:00'")
-        )
-        await conn.execute(
-            text("ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'")
-        )
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_entries_uuid ON entries(uuid)"))
+        # tags: the sync cursor needs updated_at; created_at for parity.
+        tags_cols = {
+            row[1] for row in (await conn.execute(text("PRAGMA table_info(tags)"))).fetchall()
+        }
+        if "updated_at" not in tags_cols:
+            await conn.execute(
+                text("ALTER TABLE tags ADD COLUMN created_at DATETIME DEFAULT '1970-01-01 00:00:00'")
+            )
+            await conn.execute(
+                text("ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'")
+            )
 
     # Hard-delete tombstone triggers (mobile sync FR-21): the tables with no
     # soft delete record their deletes so the phone's pull picks them up.

@@ -27,6 +27,22 @@ _DEFAULT_SYNC_PORT = 18766
 def _build_app() -> FastAPI:
     """Minimal app: sync router only, no docs, no CORS loopback origins."""
     app = FastAPI(title="LifeLogr Sync", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def _log_requests(request, call_next):
+        import time as _time
+
+        t0 = _time.monotonic()
+        response = await call_next(request)
+        logger.info(
+            "listener: %s %s -> %s (%.1fms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            (_time.monotonic() - t0) * 1000,
+        )
+        return response
+
     app.include_router(sync_router)
     return app
 

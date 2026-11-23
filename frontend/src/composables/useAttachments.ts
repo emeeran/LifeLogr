@@ -46,6 +46,21 @@ export function useAttachments(
     refreshAll()
   }
 
+  /** Desktop-native picker flow: the file arrives as an absolute path (Tauri
+   *  dialog) and imports via /media/from-path — no bytes through the webview,
+   *  and the native dialog honors document filters that WebKitGTK's
+   *  <input accept> drops (why the picker used to show images only). */
+  async function uploadFromPath(path: string) {
+    if (!hasEntry()) return
+    try {
+      const m = await mediaApi.uploadFromPath(editingEntryId()!, path)
+      attachments.value.push(m)
+      refreshAll()
+    } catch (e: unknown) {
+      useToastStore().error(`Upload failed: ${errorMessage(e)}`)
+    }
+  }
+
   async function removeAttachment(id: number) {
     try {
       await mediaApi.delete(id)
@@ -56,5 +71,11 @@ export function useAttachments(
     }
   }
 
-  return { attachments, loadAttachments, handleFileUpload, removeAttachment }
+  return {
+    attachments,
+    loadAttachments,
+    handleFileUpload,
+    uploadFromPath,
+    removeAttachment,
+  }
 }

@@ -25,7 +25,7 @@ import json
 import secrets
 import time
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -224,9 +224,14 @@ async def _session(db: AsyncSession, session_id: str, envelope: dict) -> tuple[d
         _sessions.pop(session_id, None)
         raise SyncError(401, "device revoked")
 
+    # Replay guard is PER-SESSION: the session key is fresh HKDF output each
+    # open, so cross-session replay is already dead cryptographically; the
+    # counter only needs monotonicity within one session (device.last_counter
+    # stays as informational max for the device list UI).
     counter = envelope.get("counter")
-    if not isinstance(counter, int) or counter <= device.last_counter:
+    if not isinstance(counter, int) or counter <= sess.get("counter", 0):
         raise SyncError(409, "stale or missing envelope counter (replay?)")
+    sess["counter"] = counter
     aad = f"{device.id}:{counter}"
     payload = open_envelope(sess["key"], aad, envelope)
     await db.execute(
@@ -294,8 +299,8 @@ _SYNC_TABLES = {
 }
 
 
-def _row_to_dict(row) -> dict:
-    return {c: getattr(row, c) for c in row._mapping if not c.startswith("_")}
+def _row_to_dict(row, model) -> dict:
+    return {c.name: getattr(row, c.name) for c in model.__table__.columns}
 
 
 async def changes(db: AsyncSession, cursor: str, entity: str) -> dict:
@@ -311,14 +316,14 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict:
     else:
         # No updated_at (none left after the tags migration) — full dump.
         stmt = select(model).where(text(f"{entity}.uuid IS NOT NULL"))
-    stmt = stmt.limit(300).params({"cur": cursor})
+    stmt = stmt.limit(50).order_by(text(f"{entity}.id")).params({"cur": cursor})
     rows = (await db.execute(stmt)).scalars().all()
     items = []
     for r in rows:
-        d = _row_to_dict(r)
+        d = _row_to_dict(r, model)
         for k, v in d.items():
-            if isinstance(v, datetime):
-                d[k] = v.isoformat(sep=" ")
+            if isinstance(v, (datetime, date)):
+                d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
         items.append(d)
     tomb = (
         await db.execute(
@@ -479,9 +484,9 @@ async def bootstrap_entity(db: AsyncSession, entity: str, offset: int, limit: in
     ).scalars().all()
     items = []
     for r in rows:
-        d = _row_to_dict(r)
+        d = _row_to_dict(r, model)
         for k, v in d.items():
-            if isinstance(v, datetime):
-                d[k] = v.isoformat(sep=" ")
+            if isinstance(v, (datetime, date)):
+                d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
         items.append(d)
     return {"items": items, "offset": offset, "limit": limit}
