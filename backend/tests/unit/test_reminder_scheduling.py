@@ -1,11 +1,12 @@
 """Tests for reminder scheduling via APScheduler (sync_reminders / catch-up)."""
 
-from datetime import datetime, timedelta, time, timezone
+from datetime import date, datetime, timedelta, time, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from app.services.reminder_service import ReminderService
 from app.services.scheduler_service import SchedulerService, _reminder_due_for_catchup
 
 
@@ -153,9 +154,17 @@ class TestReminderDueForCatchup:
     FRI = datetime(2026, 11, 20, 15, 0)  # weekday 4 (Friday), 15:00 local
 
     @staticmethod
-    def _reminder(time_of_day: time, days: str = "0,1,2,3,4,5,6", last_fired=None):
+    def _reminder(
+        time_of_day: time,
+        days: str = "0,1,2,3,4,5,6",
+        last_fired=None,
+        event_date: date | None = None,
+    ):
         return SimpleNamespace(
-            reminder_time=time_of_day, days_of_week=days, last_fired_at=last_fired
+            reminder_time=time_of_day,
+            days_of_week=days,
+            last_fired_at=last_fired,
+            event_date=event_date,
         )
 
     @pytest.fixture(autouse=True)
@@ -211,3 +220,224 @@ class TestReminderDueForCatchup:
         assert _reminder_due_for_catchup(
             self._reminder(time(14, 0), days="garbage"), now_utc=self.FRI
         )
+
+
+class TestEventSyncReminders:
+    """One-shot events (event_date set) get a DateTrigger at date+time;
+    recurring reminders keep their CronTrigger (guard against regressions)."""
+
+    @staticmethod
+    def _patch_session(test_session):
+        from contextlib import asynccontextmanager
+
+        from unittest.mock import patch as _patch
+
+        @asynccontextmanager
+        async def _factory():
+            yield test_session
+
+        return _patch("app.core.database.async_session", _factory)
+
+    async def test_event_gets_date_trigger(self, db_session):
+        from apscheduler.triggers.date import DateTrigger
+
+        from app.models.reminder import Reminder
+
+        event_day = date(2026, 11, 25)
+        db_session.add(
+            Reminder(
+                title="Dentist",
+                reminder_time=time(9, 30),
+                days_of_week="0,1,2,3,4",
+                event_date=event_day,
+                is_active=True,
+            )
+        )
+        await db_session.commit()
+
+        await SchedulerService.start()
+        try:
+            with self._patch_session(db_session):
+                await SchedulerService.sync_reminders()
+            job = SchedulerService.get_scheduler().get_job("reminder_1")
+            assert job is not None
+            assert isinstance(job.trigger, DateTrigger)
+            assert job.next_run_time is not None
+            assert job.next_run_time.date() == event_day
+            assert job.next_run_time.time().replace(tzinfo=None) == time(9, 30)
+        finally:
+            await SchedulerService.shutdown()
+
+    async def test_recurring_still_gets_cron_trigger(self, db_session):
+        from apscheduler.triggers.cron import CronTrigger
+
+        from app.models.reminder import Reminder
+
+        db_session.add(
+            Reminder(title="Daily", reminder_time=time(8, 0), is_active=True)
+        )
+        await db_session.commit()
+
+        await SchedulerService.start()
+        try:
+            with self._patch_session(db_session):
+                await SchedulerService.sync_reminders()
+            job = SchedulerService.get_scheduler().get_job("reminder_1")
+            assert isinstance(job.trigger, CronTrigger)
+        finally:
+            await SchedulerService.shutdown()
+
+    async def test_event_round_trip_through_api(self, client):
+        """event_date flows through create/patch responses."""
+        r = await client.post(
+            "/api/v1/reminders",
+            json={
+                "title": "One-off",
+                "reminder_time": "09:00:00",
+                "event_date": "2026-11-25",
+                "days_of_week": "0,1,2,3,4",
+            },
+        )
+        assert r.status_code == 201, r.text
+        body = r.json()
+        assert body["event_date"] == "2026-11-25"
+        r2 = await client.patch(
+            f"/api/v1/reminders/{body['id']}", json={"event_date": "2026-12-01"}
+        )
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["event_date"] == "2026-12-01"
+        # Back to recurring: clearing event_date returns a null field.
+        r3 = await client.patch(
+            f"/api/v1/reminders/{body['id']}", json={"event_date": None}
+        )
+        assert r3.status_code == 200, r3.text
+        assert r3.json()["event_date"] is None
+
+
+class TestEventCatchup:
+    """Offline catch-up for one-shot events: due once the datetime has passed
+    (regardless of weekday), and only if it never fired."""
+
+    FRI = datetime(2026, 11, 20, 15, 0)  # weekday 4 (Friday), 15:00 local
+
+    @pytest.fixture(autouse=True)
+    def _freeze_local_now(self, monkeypatch):
+        import app.services.scheduler_service as sched_mod
+
+        real_datetime = datetime
+
+        class _PinnedDatetime(real_datetime):
+            @classmethod
+            def now(cls, tz=None):  # noqa: ANN001
+                if tz is not None:
+                    return cls.FRI.replace(tzinfo=timezone.utc).astimezone(tz)
+                return cls.FRI
+
+        _PinnedDatetime.FRI = type(self).FRI
+        monkeypatch.setattr(sched_mod, "datetime", _PinnedDatetime)
+
+    def test_past_event_never_fired_is_due(self):
+        # Event was yesterday; days_of_week excludes Friday — ignored for events.
+        assert _reminder_due_for_catchup(
+            TestReminderDueForCatchup._reminder(
+                time(9, 0), days="0,1,2", event_date=self.FRI.date() - timedelta(days=1)
+            ),
+            now_utc=self.FRI,
+        )
+
+    def test_past_event_fired_today_is_not_due(self):
+        fired = self.FRI.replace(hour=12, minute=0)
+        naive_utc = fired.astimezone().astimezone(timezone.utc).replace(tzinfo=None)
+        assert not _reminder_due_for_catchup(
+            TestReminderDueForCatchup._reminder(
+                time(9, 0), event_date=self.FRI.date() - timedelta(days=1),
+                last_fired=naive_utc,
+            ),
+            now_utc=self.FRI,
+        )
+
+    def test_future_event_is_not_due(self):
+        assert not _reminder_due_for_catchup(
+            TestReminderDueForCatchup._reminder(
+                time(9, 0), event_date=self.FRI.date() + timedelta(days=3)
+            ),
+            now_utc=self.FRI,
+        )
+
+    def test_today_event_time_passed_is_due(self):
+        assert _reminder_due_for_catchup(
+            TestReminderDueForCatchup._reminder(
+                time(14, 0), event_date=self.FRI.date()
+            ),
+            now_utc=self.FRI,
+        )
+
+    def test_today_event_time_ahead_is_not_due(self):
+        assert not _reminder_due_for_catchup(
+            TestReminderDueForCatchup._reminder(
+                time(16, 0), event_date=self.FRI.date()
+            ),
+            now_utc=self.FRI,
+        )
+
+
+class TestEventFireDeactivates:
+    """Firing a one-shot event marks it fired AND pauses it, so the next
+    sync/catch-up sweep never re-fires a past event."""
+
+    async def test_fire_deactivates_event(self, db_session, monkeypatch):
+        from contextlib import asynccontextmanager
+
+        from unittest.mock import patch as _patch
+
+        from app.models.reminder import Reminder
+        from app.services.scheduler_service import _fire_reminder
+
+        db_session.add(
+            Reminder(
+                title="Launch day",
+                reminder_time=time(9, 0),
+                event_date=date(2026, 11, 1),
+                is_active=True,
+            )
+        )
+        await db_session.commit()
+
+        @asynccontextmanager
+        async def _factory():
+            yield db_session
+
+        monkeypatch.setattr(ReminderService, "_send_notification", lambda *a: None)
+        with _patch("app.core.database.async_session", _factory):
+            await _fire_reminder(1)
+
+        reminder = await db_session.get(Reminder, 1)
+        assert reminder is not None
+        assert reminder.is_active is False
+        assert reminder.last_fired_at is not None
+
+    async def test_fire_keeps_recurring_active(self, db_session, monkeypatch):
+        from contextlib import asynccontextmanager
+
+        from unittest.mock import patch as _patch
+
+        from app.models.reminder import Reminder
+        from app.services.scheduler_service import _fire_reminder
+
+        db_session.add(
+            Reminder(title="Daily", reminder_time=time(9, 0), is_active=True)
+        )
+        await db_session.commit()
+
+        @asynccontextmanager
+        async def _factory():
+            yield db_session
+
+        monkeypatch.setattr(ReminderService, "_send_notification", lambda *a: None)
+        with _patch("app.core.database.async_session", _factory):
+            await _fire_reminder(1)
+
+        reminder = await db_session.get(Reminder, 1)
+        assert reminder is not None
+        assert reminder.is_active is True
+        assert reminder.last_fired_at is not None

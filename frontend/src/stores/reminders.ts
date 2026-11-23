@@ -27,6 +27,7 @@ export const useRemindersStore = defineStore('reminders', () => {
     message?: string
     reminder_time: string
     days_of_week?: string
+    event_date?: string | null
   }) {
     try {
       await remindersApi.createReminder(data)
