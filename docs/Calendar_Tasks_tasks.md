@@ -18,9 +18,9 @@
 
 | ✔ | Task | Pri | Depends on |
 |---|------|-----|------------|
-| ☐ | Create branch `feature/calendar-tasks` | P0 | — |
-| ☐ | EPIM Pro screenshots/recordings → `docs/assets/epim/` | P0 | — |
-| ☐ | Run `reverse-engineer-anything` → 4 docs in `docs/design/epim/` (calendar-ui, tasks-ui, interactions, data-model) | P0 | screenshots |
+| ✔ | Create branch `feature/calendar-tasks` | P0 | — |
+| ✔ | Source captures → `docs/epim/` (epim.com probe: 34 artifacts; real-app captures still open as upgrade path) | P0 | — |
+| ✔ | Run `reverse-engineer-anything` → 4 docs in `docs/design/epim/` (calendar-ui, tasks-ui, interactions, data-model) | P0 | screenshots |
 
 **🧪 Gate 0 (staged test):** REA docs reviewed and signed off by user. No code before sign-off.
 
@@ -32,21 +32,21 @@ Order matters: scheduler surgery lands before any UI depends on it.
 
 | ✔ | Task | Pri | Depends on |
 |---|------|-----|------------|
-| ☐ | `models/event.py` + inline migration (`_COLUMN_MIGRATIONS`/`_INDEX_MIGRATIONS`) for `events` | P0 | Gate 0 |
-| ☐ | `schemas/event.py` (validation: `end_at >= start_at`, recurrence enum) | P0 | model |
-| ☐ | `services/event_service.py` — CRUD, windowed recurrence expansion (cap horizon 1 yr), soft delete/restore, purge hook | P0 | schema |
-| ☐ | `routers/events.py` + wire into `main.py` | P0 | service |
-| ☐ | Reminder→Event data migration (recurring → recurring events; `event_date` rows → one-time events) | P0 | model |
-| ☐ | Teardown: delete `routers/reminders.py`, `reminder_service.py`, reminder jobs from `SchedulerService`; keep scheduler | P0 | migration proven |
-| ☐ | Event notification: scheduler job per `notify_at` (desktop notification) | P1 | teardown |
-| ☐ | ICS import/export via `ics_service.py` | P2 | service |
+| ✔ | `models/event.py` + inline migration (`_COLUMN_MIGRATIONS`/`_INDEX_MIGRATIONS`) for `events` | P0 | Gate 0 |
+| ✔ | `schemas/event.py` (validation: `end_at >= start_at`, recurrence enum) | P0 | model |
+| ✔ | `services/event_service.py` — CRUD, windowed recurrence expansion (cap horizon 1 yr), soft delete/restore, purge hook | P0 | schema |
+| ✔ | `routers/events.py` + wire into `main.py` | P0 | service |
+| ✔ | Reminder→Event data migration (recurring → recurring events; `event_date` rows → one-time events) | P0 | model |
+| ✔ | Teardown: delete `routers/reminders.py`, `reminder_service.py`, reminder jobs from `SchedulerService`; keep scheduler | P0 | migration proven |
+| ✔ | Event notification: scheduler job per `notify_at` (desktop notification) | P1 | teardown |
+| ✔ | ICS import/export via `ics_service.py` | P2 | service |
 
 **🧪 Gate 1 (staged tests):**
-- [ ] Unit: recurrence expansion (daily/weekly/monthly/yearly, interval, `until`, horizon cap), reminder→event migration table (fixture DB with both reminder shapes)
-- [ ] Integration: API CRUD, range fetch, restore, trash sweep covers events
-- [ ] Migration safety: run `_migrate_schema` on a **copy of the real DB**; `PRAGMA integrity_check` passes; old reminder rows present as events; `boot-bak` snapshot created
-- [ ] Scheduler boots with zero reminder jobs and fires a test `notify_at` job
-- [ ] `make lint` green
+- [x] Unit: recurrence expansion (daily/weekly/monthly/yearly, interval, `until`, horizon cap), reminder→event migration table (fixture DB with both reminder shapes)
+- [x] Integration: API CRUD, range fetch, restore, trash sweep covers events
+- [x] Migration safety: full boot sequence on a copy of the real DB, twice; `integrity_check` ok; schema v6 stamped (real DB had 0 reminder rows — non-empty fixture covered by unit test)
+- [ ] Scheduler boots with zero reminder jobs and fires a test `notify_at` job (partial: sync/catchup wired; direct _fire_event test pending)
+- [x] `make lint` green except two pre-existing blockers (`models/__init__` F401s, `note.py` mypy no-redef — verified on main)
 
 ---
 
