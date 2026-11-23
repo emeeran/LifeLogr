@@ -12,6 +12,7 @@ from app.models.ai_provider import AIProvider
 from app.models.backup import BackupConfig, BackupSchedule, BackupSnapshot
 from app.models.embedding import EntryEmbedding, NoteEmbedding
 from app.models.entry import Entry
+from app.models.event import Event
 from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
@@ -36,6 +37,7 @@ __all__ = [
     "EntryPrompt",
     "EntrySentiment",
     "EntryTag",
+    "Event",
     "Media",
     "Note",
     "NoteEmbedding",

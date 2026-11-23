@@ -628,6 +628,7 @@ from app.routers.notes import router as notes_router  # noqa: E402
 from app.routers.onedrive import router as onedrive_router  # noqa: E402
 from app.routers.prompts import router as prompts_router  # noqa: E402
 from app.routers.recordings import router as recordings_router  # noqa: E402
+from app.routers.events import router as events_router  # noqa: E402
 from app.routers.reminders import router as reminders_router  # noqa: E402
 from app.routers.search import router as search_router  # noqa: E402
 from app.routers.settings import router as settings_router  # noqa: E402
@@ -640,6 +641,7 @@ from app.routers.video_notes import router as video_router  # noqa: E402
 
 app.include_router(ai_router)
 app.include_router(entries_router)
+app.include_router(events_router)
 app.include_router(notes_router)
 app.include_router(tags_router)
 app.include_router(tts_router)
