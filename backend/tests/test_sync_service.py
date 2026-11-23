@@ -7,15 +7,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac as hmac_mod
 import secrets
-from datetime import UTC, datetime, timedelta
 
 import pytest
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import text
 
 from app.core.config import settings
@@ -169,7 +166,6 @@ async def test_revocation_invalidates_session(client: AsyncClient, db_session) -
 async def test_push_create_and_conflict(client: AsyncClient, db_session) -> None:
     device_id, session_id, key = await _pair_and_open(client)
     uuid_ = secrets.token_hex(16)
-    now = datetime.now(UTC).replace(tzinfo=None)
     env = _seal_with_counter(
         key,
         device_id,

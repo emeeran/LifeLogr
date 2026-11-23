@@ -6,7 +6,6 @@ years), and the reminder notification's memory-count line.
 """
 
 from datetime import date
-from unittest.mock import Mock
 
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -110,56 +109,3 @@ class TestOnThisDayService:
         await _seed(db_engine, "1896-02-29", title="19th century leap day")
         items = await EntryService(db_session).get_on_this_day(date(1900, 2, 28))
         assert [i.title for i in items] == ["19th century leap day"]
-
-
-class TestReminderMemoryLine:
-    async def test_notification_includes_memory_count(
-        self, db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch
-    ):
-        from app.services import scheduler_service
-        from app.services.reminder_service import ReminderService
-
-        async with db_engine.begin() as conn:
-            await conn.execute(
-                text(_INSERT),
-                {"d": _years_ago(1), "title": "memory", "mood": None, "deleted": 0, "encrypted": 0},
-            )
-            result = await conn.execute(
-                text(
-                    "INSERT INTO reminders (title, reminder_time, days_of_week, is_active) "
-                    "VALUES ('Write', '09:00:00', '1,2,3,4,5', 1)"
-                )
-            )
-            reminder_id = result.lastrowid
-
-        # _send_notification is sync and runs inside asyncio.to_thread, so a
-        # plain Mock records the call (an AsyncMock's coroutine never awaited).
-        send = Mock()
-        monkeypatch.setattr(ReminderService, "_send_notification", send)
-
-        await scheduler_service._fire_reminder(reminder_id=reminder_id, mark_fired=False)
-        assert send.call_count == 1
-        title, message = send.call_args.args
-        assert "1 entry" in message and "on this day in past years" in message
-
-    async def test_notification_without_memories_unchanged(
-        self, db_engine: AsyncEngine, db_session: AsyncSession, monkeypatch
-    ):
-        from app.services import scheduler_service
-        from app.services.reminder_service import ReminderService
-
-        async with db_engine.begin() as conn:
-            result = await conn.execute(
-                text(
-                    "INSERT INTO reminders (title, reminder_time, days_of_week, is_active) "
-                    "VALUES ('Write', '09:00:00', '1,2,3,4,5', 1)"
-                )
-            )
-            reminder_id = result.lastrowid
-
-        send = Mock()
-        monkeypatch.setattr(ReminderService, "_send_notification", send)
-        await scheduler_service._fire_reminder(reminder_id=reminder_id, mark_fired=False)
-        title, message = send.call_args.args
-        assert "past years" not in message
-        assert message == "Time to write in your journal!"

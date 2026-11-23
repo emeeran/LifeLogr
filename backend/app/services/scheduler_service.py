@@ -8,7 +8,7 @@ import logging
 import os
 import tarfile
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
@@ -293,13 +293,13 @@ class SchedulerService:
 
     @staticmethod
     async def start() -> None:
-        """Start the global scheduler and (re)sync reminder/backup jobs."""
+        """Start the global scheduler and (re)sync event/backup jobs."""
         sched = SchedulerService.get_scheduler()
         if not sched.running:
             sched.start()
             logger.info("Backup scheduler started")
-        # (Re)register every active reminder so they fire after a restart.
-        await SchedulerService.sync_reminders()
+        # (Re)register every pending event notification so they fire after a restart.
+        await SchedulerService.sync_event_jobs()
         # Re-register the persisted backup schedule (lost on restart because
         # APScheduler's job store is in-memory).
         await SchedulerService._restore_backup_schedule()
@@ -315,7 +315,7 @@ class SchedulerService:
         # the exhaustive scan lives here (corruption alerts and heals at the
         # next boot — see _run_full_integrity_check).
         await SchedulerService.register_weekly_integrity_check()
-        # Run a missed backup shortly after boot, mirroring reminder catch-up.
+        # Run a missed backup shortly after boot, mirroring event catch-up.
         if sched.running:
             from apscheduler.triggers.date import DateTrigger
 
@@ -407,15 +407,15 @@ class SchedulerService:
         }
 
     async def get_status(self) -> dict[str, bool | str | int | None]:
-        """Return current scheduler status (backup + reminders)."""
+        """Return current scheduler status (backup + event notifications)."""
         sched = self.get_scheduler()
         job = sched.get_job("auto_backup")
-        reminder_jobs = [j for j in sched.get_jobs() if j.id.startswith("reminder_")]
+        event_jobs = [j for j in sched.get_jobs() if j.id.startswith("event_notify_")]
         return {
             "running": sched.running,
             "backup_scheduled": job is not None,
             "next_run": str(job.next_run_time) if job else None,
-            "reminders_scheduled": len(reminder_jobs),
+            "events_scheduled": len(event_jobs),
         }
 
     async def get_active_schedule(self) -> ActiveSchedule | None:
@@ -547,23 +547,27 @@ class SchedulerService:
         except Exception:
             logger.warning("Backup catch-up failed", exc_info=True)
 
-    # ── Reminder scheduling ──────────────────────────────────────────
-    # Reminders recur weekly on selected days at a fixed time-of-day.
-    # Each active reminder gets its own APScheduler job (id="reminder_{id}").
-    # A single fire-and-forget background task (id="reminder_catchup") runs
-    # shortly after startup to deliver any reminders whose time passed while
+    # ── Event notification scheduling ────────────────────────────────
+    # Each event with a future ``notify_at`` (and none delivered yet) gets its
+    # own APScheduler DateTrigger job (id="event_notify_{id}"). A single
+    # catch-up task (id="event_notify_catchup", scheduled from main.py) fires
+    # shortly after startup to deliver notifications whose time passed while
     # the app was offline.
 
-    @staticmethod
-    async def sync_reminders() -> int:
-        """Reconcile scheduled reminder jobs with the DB.
+    # Catch-up grace: notifications missed by more than this are marked
+    # delivered (notified_at) without firing — a week-old missed pop-up is
+    # noise, and stamping stops them re-checking on every boot.
+    _MISSED_EVENT_GRACE = timedelta(hours=24)
 
-        Adds jobs for active reminders, removes jobs for deleted/inactive ones.
-        Returns the number of reminder jobs currently scheduled. Safe to call
+    @staticmethod
+    async def sync_event_jobs() -> int:
+        """Reconcile scheduled event-notification jobs with the DB.
+
+        Adds jobs for events with a pending ``notify_at``, removes jobs whose
+        event was deleted, already notified, or had ``notify_at`` cleared.
+        Returns the number of event jobs currently scheduled. Safe to call
         repeatedly (idempotent via ``replace_existing=True``).
         """
-        from app.models.reminder import Reminder
-
         sched = SchedulerService.get_scheduler()
         if not sched.running:
             return 0
@@ -571,117 +575,95 @@ class SchedulerService:
         from sqlalchemy import select
 
         from app.core.database import async_session
+        from app.models.event import Event
 
         async with async_session() as session:
-            reminders = (await session.execute(select(Reminder))).scalars().all()
-
-        active_ids = {r.id for r in reminders if r.is_active}
-        # Remove jobs for reminders that no longer exist or are inactive.
-        for job in list(sched.get_jobs()):
-            if job.id.startswith("reminder_") and job.id != "reminder_catchup":
-                try:
-                    rid = int(job.id.split("_", 1)[1])
-                except ValueError:
-                    continue
-                if rid not in active_ids:
-                    sched.remove_job(job.id)
-
-        # (Re)add jobs for active reminders.
-        from apscheduler.triggers.cron import CronTrigger
-        from apscheduler.triggers.date import DateTrigger
-
-        for r in reminders:
-            if not r.is_active:
-                continue
-            job_id = f"reminder_{r.id}"
-            if r.event_date is not None:
-                # One-shot event: fire once at the exact date+time. A date
-                # already in the past registers too — the job is simply
-                # skipped by APScheduler (past the misfire grace), and the
-                # catch-up sweep is what delivers a missed event.
-                trigger = DateTrigger(
-                    run_date=datetime.combine(
-                        r.event_date, time(r.reminder_time.hour, r.reminder_time.minute)
+            events = (
+                await session.execute(
+                    select(Event).where(
+                        Event.is_deleted.is_(False), Event.notify_at.is_not(None)
                     )
                 )
-            else:
-                days = SchedulerService._parse_days_of_week(r.days_of_week)
-                trigger = CronTrigger(
-                    hour=r.reminder_time.hour,
-                    minute=r.reminder_time.minute,
-                    second=r.reminder_time.second,
-                    day_of_week=days,
-                )
+            ).scalars().all()
+
+        pending_ids = {e.id for e in events if e.notified_at is None}
+        # Remove jobs for events that no longer qualify.
+        for job in list(sched.get_jobs()):
+            if job.id.startswith("event_notify_"):
+                try:
+                    eid = int(job.id.split("_", 2)[2])
+                except ValueError:
+                    continue
+                if eid not in pending_ids:
+                    sched.remove_job(job.id)
+
+        from apscheduler.triggers.date import DateTrigger
+
+        for e in events:
+            if e.notified_at is not None:
+                continue
             sched.add_job(
-                _fire_reminder,
-                trigger=trigger,
-                id=job_id,
-                kwargs={"reminder_id": r.id},
+                _fire_event,
+                trigger=DateTrigger(run_date=e.notify_at),
+                id=f"event_notify_{e.id}",
+                kwargs={"event_id": e.id},
                 replace_existing=True,
                 # APScheduler's default grace is 1s: a momentarily blocked
-                # event loop at the fire instant silently drops the fire for
-                # the whole week (catch-up runs only 30s after boot). Match
-                # the backup jobs' tolerance; coalesce collapses pileups.
+                # event loop at the fire instant silently drops it (catch-up
+                # runs only 30s after boot). Match the backup jobs' tolerance;
+                # coalesce collapses pileups.
                 misfire_grace_time=3600,
                 coalesce=True,
             )
 
-        return len([j for j in sched.get_jobs() if j.id.startswith("reminder_")])
+        return len([j for j in sched.get_jobs() if j.id.startswith("event_notify_")])
 
     @staticmethod
-    async def unschedule_reminder(reminder_id: int) -> None:
-        """Remove a single reminder's job (called on delete/deactivate)."""
+    async def unschedule_event(event_id: int) -> None:
+        """Remove a single event's notification job (called on edit/delete)."""
         sched = SchedulerService.get_scheduler()
-        job_id = f"reminder_{reminder_id}"
+        job_id = f"event_notify_{event_id}"
         if sched.get_job(job_id):
             sched.remove_job(job_id)
 
     @staticmethod
-    def _parse_days_of_week(days_of_week: str) -> str:
-        """Convert our "0=Mon..6=Sun" list to APScheduler's mon-sun names.
+    async def schedule_event_catchup() -> None:
+        """Deliver event notifications whose time passed while offline.
 
-        APScheduler accepts comma-separated ints where 0=Monday by default,
-        which matches our own convention, so this is mostly validation.
-        """
-        _NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-        out: list[str] = []
-        for part in str(days_of_week).split(","):
-            part = part.strip()
-            if not part:
-                continue
-            try:
-                idx = int(part)
-            except ValueError:
-                continue
-            if 0 <= idx <= 6 and _NAMES[idx] not in out:
-                out.append(_NAMES[idx])
-        return ",".join(out) or "mon,tue,wed,thu,fri,sat,sun"
-
-    @staticmethod
-    async def schedule_catchup() -> None:
-        """Deliver reminders whose time passed while offline.
-
-        Runs once ~30s after startup. For each active reminder whose
-        ``reminder_time`` is earlier than now and which did not already fire
-        today (``last_fired_at``), fire it immediately.
+        Runs once ~30s after startup (scheduled from main.py). For each
+        non-deleted event with a pending ``notify_at`` in the past: fire it if
+        within the grace window, otherwise silently stamp it delivered — a
+        week-old missed pop-up is noise, and stamping keeps the sweep idempotent.
         """
         from sqlalchemy import select
 
         from app.core.database import async_session
-        from app.models.reminder import Reminder
+        from app.models.event import Event
 
         try:
-            async with async_session() as session:
-                reminders = (await session.execute(select(Reminder))).scalars().all()
             now = datetime.now(timezone.utc)
-            for r in reminders:
-                if not r.is_active:
-                    continue
-                due = _reminder_due_for_catchup(r, now)
-                if due:
-                    await _fire_reminder(r.id, mark_fired=True)
+            async with async_session() as session:
+                events = (
+                    await session.execute(
+                        select(Event).where(
+                            Event.is_deleted.is_(False),
+                            Event.notify_at.is_not(None),
+                            Event.notified_at.is_(None),
+                        )
+                    )
+                ).scalars().all()
+                for e in events:
+                    if e.notify_at is None:  # narrowed by the query; mypy appeasement
+                        continue
+                    missed = now - e.notify_at
+                    if missed <= SchedulerService._MISSED_EVENT_GRACE:
+                        await _fire_event(e.id)
+                    else:
+                        # Stale beyond grace — mark delivered without firing.
+                        e.notified_at = e.notify_at
+                await session.commit()
         except Exception:
-            logger.warning("Reminder catch-up sweep failed", exc_info=True)
+            logger.warning("Event notification catch-up sweep failed", exc_info=True)
 
     @staticmethod
     async def register_db_maintenance() -> int:
@@ -806,17 +788,19 @@ class SchedulerService:
 
 
 async def _run_trash_purge() -> None:
-    """Purge soft-deleted entries past ``TRASH_RETENTION_DAYS`` (daily).
+    """Purge soft-deleted entries and events past ``TRASH_RETENTION_DAYS`` (daily).
 
     Never raises — a maintenance task must not wedge the scheduler. Opens its
     own session (APScheduler runs outside FastAPI DI).
     """
     from app.core.database import async_session
     from app.services.entry_service import EntryService
+    from app.services.event_service import EventService
 
     try:
         async with async_session() as session:
             await EntryService(session).purge_expired_trash()
+            await EventService(session).purge_expired_trash()
     except Exception:
         logger.warning("Trash purge sweep failed", exc_info=True)
 
@@ -1111,128 +1095,29 @@ def _cleanup_old_backups(backup_dir: Path, retention: int) -> None:
             logger.info(f"Removed old backup: {old.name}")
 
 
-async def _on_this_day_count(session: Any) -> int:
-    """Number of non-deleted entries from prior years sharing today's date.
-
-    Mirrors ``EntryService.get_on_this_day`` (year-1 tick-epoch artifacts
-    excluded; Feb 29 counted on Feb 28 of a non-leap year). Kept as a plain
-    SQL count — the notification only needs the number, not the projections.
-    """
-    from sqlalchemy import func as sa_func
-    from sqlalchemy import select
-
-    from app.models.entry import Entry
-    from app.services.entry_service import _is_leap
-
-    today = datetime.now().date()
-    mmdd = today.strftime("%m-%d")
-    patterns = [mmdd]
-    if today.month == 2 and today.day == 28 and not _is_leap(today.year):
-        patterns.append("02-29")
-    q = (
-        select(sa_func.count())
-        .select_from(Entry)
-        .where(
-            Entry.is_deleted == False,  # noqa: E712
-            Entry.entry_date >= date(2, 1, 1),
-            Entry.entry_date < date(today.year, 1, 1),
-            sa_func.strftime("%m-%d", Entry.entry_date).in_(patterns),
-        )
-    )
-    total: int = (await session.execute(q)).scalar_one()
-    return total
-
-
-async def _fire_reminder(reminder_id: int, mark_fired: bool = True) -> None:
-    """Deliver a single reminder via desktop notification.
+async def _fire_event(event_id: int) -> None:
+    """Deliver a single event notification via desktop notification.
 
     Opens its own DB session (APScheduler runs outside FastAPI DI).
-    Records ``last_fired_at`` so the catch-up sweep won't re-fire the same
-    day. Never raises — a scheduler job must not crash the loop.
+    Stamps ``notified_at`` so the job is not re-armed and the catch-up sweep
+    won't re-fire it. Never raises — a scheduler job must not crash the loop.
     """
     from sqlalchemy import select
 
     from app.core.database import async_session
-    from app.models.reminder import Reminder
-    from app.services.reminder_service import ReminderService
+    from app.models.event import Event
+    from app.services.desktop_notify import send_notification
 
     try:
         async with async_session() as session:
-            result = await session.execute(select(Reminder).where(Reminder.id == reminder_id))
-            reminder = result.scalar_one_or_none()
-            if reminder is None or not reminder.is_active:
-                return  # deleted or deactivated since the job was queued
-            message = reminder.message or "Time to write in your journal!"
-            memories = await _on_this_day_count(session)
-            if memories:
-                message += (
-                    f" You have written {memories} "
-                    f"{'entry' if memories == 1 else 'entries'} on this day in past years."
-                )
+            result = await session.execute(select(Event).where(Event.id == event_id))
+            event = result.scalar_one_or_none()
+            if event is None or event.is_deleted or event.notified_at is not None:
+                return  # deleted/notified since the job was queued
+            message = event.description or event.title
             # Off the event loop: spawning the notification subprocess blocks.
-            await asyncio.to_thread(
-                ReminderService._send_notification,
-                reminder.title,
-                message,
-            )
-            if mark_fired:
-                reminder.last_fired_at = datetime.now(timezone.utc)
-                if reminder.event_date is not None:
-                    # One-shot: done after this fire. Pausing (not deleting)
-                    # keeps the event visible in the UI; the next sync won't
-                    # re-arm it, and the catch-up sweep skips inactive rows.
-                    reminder.is_active = False
-                await session.commit()
+            await asyncio.to_thread(send_notification, event.title, message)
+            event.notified_at = datetime.now(timezone.utc)
+            await session.commit()
     except Exception:
-        logger.error("Failed to fire reminder %d", reminder_id, exc_info=True)
-
-
-def _reminder_due_for_catchup(reminder: Any, now_utc: datetime) -> bool:
-    """True if a reminder should be fired by the offline catch-up sweep.
-
-    Recurring reminders are due when their scheduled time-of-day has passed
-    for the current weekday (per ``days_of_week``) and they haven't already
-    fired today (``last_fired_at``). One-shot events (``event_date``) are due
-    once their single date+time has passed and they never fired — weekday
-    filtering does not apply to them.
-    """
-    local_now = datetime.now()  # naive local time — reminders are local
-    rtime: time = reminder.reminder_time
-
-    event_day = reminder.event_date
-    if event_day is not None:
-        scheduled = datetime.combine(event_day, rtime)
-        if local_now < scheduled:
-            return False  # the event is still ahead of time
-        if reminder.last_fired_at is not None:
-            return False  # already delivered (and auto-paused by the fire)
-        return True
-
-    # weekday: Monday=0 .. Sunday=6 — matches our days_of_week convention.
-    today_idx = local_now.weekday()
-    try:
-        active_days = {int(d.strip()) for d in str(reminder.days_of_week).split(",") if d.strip()}
-    except ValueError:
-        active_days = set(range(7))
-    if today_idx not in active_days:
-        return False
-
-    scheduled_today = local_now.replace(
-        hour=rtime.hour, minute=rtime.minute, second=rtime.second, microsecond=0
-    )
-    if local_now < scheduled_today:
-        return False  # still ahead of time today
-
-    if reminder.last_fired_at is not None:
-        last = reminder.last_fired_at
-        # Already fired today (compare date in local time). A naive value is
-        # UTC, not local: _fire_reminder stores now(timezone.utc) and SQLite
-        # strips the offset — .astimezone() on it would assume LOCAL and
-        # re-fire on restart whenever the UTC date differs (the same bug
-        # fixed for backup catch-up).
-        last_local = (
-            last.replace(tzinfo=timezone.utc).astimezone() if not last.tzinfo else last.astimezone()
-        )
-        if last_local.date() == local_now.date():
-            return False
-    return True
+        logger.error("Failed to fire event notification %d", event_id, exc_info=True)

@@ -19,7 +19,6 @@ from app.models.note_media import NoteMedia
 from app.models.prompt import DailyPrompt
 from app.models.recording import VoiceRecording
 from app.models.reflection_prompt import EntryPrompt
-from app.models.reminder import Reminder
 from app.models.sentiment import EntrySentiment
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
@@ -45,7 +44,6 @@ __all__ = [
     "NoteMedia",
     "NotePage",
     "NoteTag",
-    "Reminder",
     "Tag",
     "Template",
     "VideoNote",

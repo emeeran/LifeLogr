@@ -8,7 +8,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from app.core.cron import last_scheduled_occurrence
-from app.services.reminder_service import ReminderService
+from app.services.desktop_notify import send_notification
 
 
 class TestNotificationArgv:
@@ -24,8 +24,8 @@ class TestNotificationArgv:
             captured["argv"] = argv  # never actually spawn anything
             return None
 
-        with patch("app.services.reminder_service.subprocess.Popen", side_effect=fake_popen):
-            ReminderService._send_notification("- 09:00 standup", "--verbose note")
+        with patch("app.services.desktop_notify.subprocess.Popen", side_effect=fake_popen):
+            send_notification("- 09:00 standup", "--verbose note")
 
         argv = captured["argv"]
         assert argv[0] == "notify-send"
@@ -41,18 +41,18 @@ class TestNotificationArgv:
             captured["argv"] = argv  # never actually spawn anything
             return None
 
-        with patch("app.services.reminder_service.subprocess.Popen", side_effect=fake_popen):
-            ReminderService._send_notification("Write your journal", "Time!")
+        with patch("app.services.desktop_notify.subprocess.Popen", side_effect=fake_popen):
+            send_notification("Write your journal", "Time!")
 
         assert captured["argv"][:3] == ["notify-send", "-a", "LifeLogr"]
         assert captured["argv"][3] == "--"
 
     def test_missing_binary_is_not_fatal(self) -> None:
         with patch(
-            "app.services.reminder_service.subprocess.Popen",
+            "app.services.desktop_notify.subprocess.Popen",
             side_effect=FileNotFoundError("no notify-send"),
         ):
-            ReminderService._send_notification("Write your journal", "Time!")
+            send_notification("Write your journal", "Time!")
 
 
 class TestCronUnsupportedForms:

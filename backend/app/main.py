@@ -98,8 +98,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await check_data_integrity()
 
-    # Start backup scheduler, then schedule offline catch-up for missed
-    # reminders ~30s after boot, giving the DB and scheduler time to settle.
+    # Start backup scheduler, then schedule offline catch-up for missed event
+    # notifications ~30s after boot, giving the DB and scheduler time to settle.
     async def _start_scheduler() -> None:
         from app.services.scheduler_service import SchedulerService
 
@@ -111,9 +111,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             from apscheduler.triggers.date import DateTrigger
 
             sched.add_job(
-                SchedulerService.schedule_catchup,
+                SchedulerService.schedule_event_catchup,
                 trigger=DateTrigger(run_date=datetime.now() + timedelta(seconds=30)),
-                id="reminder_catchup",
+                id="event_notify_catchup",
                 replace_existing=True,
                 coalesce=True,
                 max_instances=1,
@@ -629,7 +629,6 @@ from app.routers.onedrive import router as onedrive_router  # noqa: E402
 from app.routers.prompts import router as prompts_router  # noqa: E402
 from app.routers.recordings import router as recordings_router  # noqa: E402
 from app.routers.events import router as events_router  # noqa: E402
-from app.routers.reminders import router as reminders_router  # noqa: E402
 from app.routers.search import router as search_router  # noqa: E402
 from app.routers.settings import router as settings_router  # noqa: E402
 from app.routers.context import router as context_router  # noqa: E402
@@ -658,7 +657,6 @@ app.include_router(encryption_router)
 app.include_router(encryption_global_router)
 app.include_router(encryption_notes_router)
 app.include_router(export_router)
-app.include_router(reminders_router)
 app.include_router(search_router)
 app.include_router(templates_router)
 app.include_router(video_router)

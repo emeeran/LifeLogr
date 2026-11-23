@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, String, func
 from sqlalchemy.orm import Mapped, mapped_column

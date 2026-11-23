@@ -89,6 +89,7 @@ class EventResponse(BaseModel):
     weekdays: str | None
     until: date | None
     notify_at: datetime | None
+    notified_at: datetime | None
     is_deleted: bool
     created_at: datetime
     updated_at: datetime

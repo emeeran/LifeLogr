@@ -4,9 +4,10 @@ import asyncio
 import logging
 import shutil
 import sqlite3
+import uuid
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -519,9 +520,12 @@ async def init_db() -> None:
     import app.models  # noqa: F401
 
     async with engine.begin() as conn:
+        # Removed-feature tables drop BEFORE create_all: a legacy table with a
+        # stale schema (e.g. the pre-2026 "tasks" feature) must not shadow the
+        # current ORM model's table — create_all would see the name and skip.
+        await _drop_removed_feature_tables(conn)
         await conn.run_sync(Base.metadata.create_all)
         await _migrate_schema(conn)
-        await _drop_removed_feature_tables(conn)
 
     # One-time: convert a legacy DB to incremental auto_vacuum so the scheduled
     # maintenance job can reclaim free pages. Desktop sidecar only — avoid a
@@ -633,12 +637,20 @@ _COLUMN_MIGRATIONS = [
         "parent_note_id",
         "ALTER TABLE notes ADD COLUMN parent_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL",
     ),
-    # One-shot event reminders: the single date the reminder fires on (NULL =
-    # legacy weekly recurrence). Fires once, then the row auto-pauses.
-    ("reminders", "event_date", "ALTER TABLE reminders ADD COLUMN event_date DATE"),
+    # One-shot event reminders (event_date) were removed with the reminders
+    # module — active rows migrate into `events` via
+    # _migrate_reminders_to_events below, which then drops the table.
 ]
 
 _INDEX_MIGRATIONS = [
+    (
+        "ix_events_window",
+        "CREATE INDEX IF NOT EXISTS ix_events_window ON events (start_at, until)",
+    ),
+    (
+        "ix_events_deleted",
+        "CREATE INDEX IF NOT EXISTS ix_events_deleted ON events (is_deleted)",
+    ),
     (
         "ix_entries_uuid",
         "CREATE INDEX IF NOT EXISTS ix_entries_uuid ON entries (uuid)",
@@ -747,6 +759,10 @@ async def _drop_removed_feature_tables(conn: Any) -> None:
         "schedule_events",
         "google_sync_account",
         # Older legacy tables — no ORM model, no active code path (verified unused)
+        # "reminders": normally dropped by _migrate_reminders_to_events (which
+        # migrates its data first); this is the safety net for a table whose
+        # migration already ran on another data dir, or a partially-created one.
+        "reminders",
         "alembic_version",
         "digests",
         "entry_revisions",
@@ -758,6 +774,97 @@ async def _drop_removed_feature_tables(conn: Any) -> None:
         # teardown list above, never from user input. Don't copy this pattern
         # for anything interpolated from data.
         await conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+
+async def _migrate_reminders_to_events(conn: Any) -> None:
+    """Convert active reminder rows into calendar events, then drop the table.
+
+    Calendar & Tasks plan (docs/Calendar_Tasks_add_plan.md, D7):
+    - one-shot reminders (``event_date`` set) → one-time events whose
+      ``notify_at`` re-arms the desktop notification;
+    - weekly recurring reminders → recurring events (``recurrence='weekly'``
+      + ``weekdays``), anchored at the next upcoming listed weekday;
+    - deactivated reminders are dropped (they were already invisible).
+    Idempotent: skipped whenever the ``reminders`` table is absent.
+    """
+    tables = {
+        row[0]
+        for row in (await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))).fetchall()
+    }
+    if "reminders" not in tables:
+        return
+
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT title, message, reminder_time, days_of_week, event_date, is_active "
+                "FROM reminders"
+            )
+        )
+    ).fetchall()
+
+    def _parse_time(value: Any) -> time:
+        # Raw-text queries bypass SQLAlchemy's Time type: SQLite hands back
+        # "HH:MM:SS" / "HH:MM:SS.SSSSSS" strings (or a time on fresh binds).
+        if isinstance(value, time):
+            return value
+        parts = str(value).split(":")
+        return time(int(parts[0]), int(parts[1]))
+
+    migrated = 0
+    for row in rows:
+        if not row.is_active:
+            continue  # deactivated reminders are dropped, not migrated (plan D7)
+        t = _parse_time(row.reminder_time)
+        if row.event_date is not None:
+            start = datetime.combine(
+                date.fromisoformat(str(row.event_date)[:10]), t
+            )
+            recurrence = None
+            weekdays = None
+            notify_at = start
+        else:
+            # Anchor the weekly series at its next upcoming listed weekday so
+            # the calendar opens on a sensible first occurrence.
+            days = {int(d) for d in str(row.days_of_week).split(",") if d.strip().isdigit()}
+            days = {d for d in days if 0 <= d <= 6} or set(range(7))
+            today = date.today()
+            anchor = next(
+                today + timedelta(days=off)
+                for off in range(8)
+                if (today + timedelta(days=off)).weekday() in days
+            )
+            start = datetime.combine(anchor, t)
+            recurrence = "weekly"
+            weekdays = ",".join(str(d) for d in sorted(days))
+            notify_at = None  # v1: one-shot notifications only
+        await conn.execute(
+            text(
+                "INSERT INTO events (uuid, title, description, start_at, end_at, all_day,"
+                " color, recurrence, interval, weekdays, until, notify_at, is_deleted,"
+                " created_at, updated_at)"
+                " VALUES (:uuid, :title, :description, :start_at, NULL, 0, NULL,"
+                " :recurrence, 1, :weekdays, NULL, :notify_at, 0, :now, :now)"
+            ),
+            {
+                "uuid": uuid.uuid4().hex,
+                "title": row.title,
+                "description": row.message,
+                "start_at": start.strftime("%Y-%m-%d %H:%M:%S.%f"),
+                "recurrence": recurrence,
+                "weekdays": weekdays,
+                "notify_at": (
+                    notify_at.strftime("%Y-%m-%d %H:%M:%S.%f") if notify_at else None
+                ),
+                "now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"),
+            },
+        )
+        migrated += 1
+
+    await conn.execute(text("DROP TABLE reminders"))
+    logger.info(
+        "Migrated %d active reminder(s) into events; reminders table dropped", migrated
+    )
 
 
 async def _migrate_schema(conn: Any) -> None:
@@ -789,6 +896,12 @@ async def _migrate_schema(conn: Any) -> None:
         await conn.execute(text("ALTER TABLE entries ADD COLUMN template_id INTEGER NULL"))
         await _backfill_entry_templates(conn)
 
+    # Reminders module removal (Calendar & Tasks plan T1.5): active reminder
+    # rows become `events` (one-shot → one-time events, weekly recurring →
+    # recurring events), then the table drops. No-op on fresh DBs that never
+    # had the reminders table.
+    await _migrate_reminders_to_events(conn)
+
     # Sync identity (mobile sync, docs/plans/sync-protocol.md §2): uuid on
     # every synced table + timestamps on tags (the pull cursor needs them;
     # tags never had either). The column may already exist via create_all
@@ -806,7 +919,6 @@ async def _migrate_schema(conn: Any) -> None:
         "note_media",
         "media",
         "voice_recordings",
-        "reminders",
         "templates",
     ):
         cols = {
@@ -879,7 +991,7 @@ async def _migrate_schema(conn: Any) -> None:
 # migration run, so a partial/crashed run stays detectable on the next startup
 # (the previous, lower stamp remains; the idempotent migrations then re-run and
 # heal). NOTE: ``PRAGMA user_version`` is reserved for FTS-index rebuild tracking.
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 
 
 async def _stamp_schema_version(conn: Any) -> None:

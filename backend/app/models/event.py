@@ -52,6 +52,9 @@ class Event(Base):
     # Absorbs the reminder notification (T1.6): when set, the scheduler arms a
     # one-shot desktop notification at this time.
     notify_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set when the notification actually fired (or was skipped as stale by the
+    # catch-up sweep) — prevents re-arming the job and repeat catch-up fires.
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Soft delete is restorable trash (AGENTS.md convention), same pair as
     # entries/notes so the trash sweep treats events uniformly.
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
