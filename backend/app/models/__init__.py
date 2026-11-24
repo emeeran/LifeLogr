@@ -22,6 +22,7 @@ from app.models.reflection_prompt import EntryPrompt
 from app.models.sentiment import EntrySentiment
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
+from app.models.task import Task
 from app.models.template import Template
 from app.models.video_note import VideoNote
 
@@ -45,6 +46,7 @@ __all__ = [
     "NotePage",
     "NoteTag",
     "Tag",
+    "Task",
     "Template",
     "VideoNote",
     "VoiceRecording",

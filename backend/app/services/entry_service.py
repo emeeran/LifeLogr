@@ -466,10 +466,19 @@ class EntryService:
         from app.models.media import Media
         from app.models.recording import VoiceRecording
         from app.models.tag import EntryTag
+        from app.models.task import Task
 
         await self.db.execute(delete(VoiceRecording).where(VoiceRecording.entry_id.in_(entry_ids)))
         await self.db.execute(delete(Media).where(Media.entry_id.in_(entry_ids)))
         await self.db.execute(delete(EntryTag).where(EntryTag.entry_id.in_(entry_ids)))
+        # Tasks link to entries polymorphically (no DB FK, plan D6) — clear
+        # the soft links so no task points at a purged entry. Links to notes
+        # need no hook: notes have no hard-delete path today.
+        await self.db.execute(
+            update(Task)
+            .where(Task.linked_entity_type == "entry", Task.linked_entity_id.in_(entry_ids))  # type: ignore[arg-type]
+            .values(linked_entity_type=None, linked_entity_id=None)
+        )
 
     async def empty_trash(self) -> int:
         """Purge every soft-deleted entry now (the trash view's "Empty trash").

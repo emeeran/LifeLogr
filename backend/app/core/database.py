@@ -652,6 +652,22 @@ _INDEX_MIGRATIONS = [
         "CREATE INDEX IF NOT EXISTS ix_events_deleted ON events (is_deleted)",
     ),
     (
+        "ix_tasks_parent",
+        "CREATE INDEX IF NOT EXISTS ix_tasks_parent ON tasks (parent_id)",
+    ),
+    (
+        "ix_tasks_status",
+        "CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks (status)",
+    ),
+    (
+        "ix_tasks_deleted",
+        "CREATE INDEX IF NOT EXISTS ix_tasks_deleted ON tasks (is_deleted)",
+    ),
+    (
+        "ix_tasks_due",
+        "CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks (due_date)",
+    ),
+    (
         "ix_entries_uuid",
         "CREATE INDEX IF NOT EXISTS ix_entries_uuid ON entries (uuid)",
     ),

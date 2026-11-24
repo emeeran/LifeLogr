@@ -633,6 +633,7 @@ from app.routers.search import router as search_router  # noqa: E402
 from app.routers.settings import router as settings_router  # noqa: E402
 from app.routers.context import router as context_router  # noqa: E402
 from app.routers.system import router as system_router  # noqa: E402
+from app.routers.tasks import router as tasks_router  # noqa: E402
 from app.routers.tags import router as tags_router  # noqa: E402
 from app.routers.templates import router as templates_router  # noqa: E402
 from app.routers.tts import router as tts_router  # noqa: E402
@@ -643,6 +644,7 @@ app.include_router(entries_router)
 app.include_router(events_router)
 app.include_router(notes_router)
 app.include_router(tags_router)
+app.include_router(tasks_router)
 app.include_router(tts_router)
 app.include_router(media_router)
 app.include_router(recordings_router)
