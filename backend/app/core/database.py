@@ -642,6 +642,25 @@ _COLUMN_MIGRATIONS = [
     # _migrate_reminders_to_events below, which then drops the table.
 ]
 
+# Tables that get a hard-delete tombstone trigger (mobile sync FR-21). Maps
+# table → the row-key column referenced as OLD.<col> in the trigger. Most
+# tables have an ``id`` PK, but the junction tables are composite-keyed
+# (entry_tags: entry_id+tag_id, note_tags: note_id+tag_id) — using OLD.id
+# there made every DELETE on the table fail with "no such column: OLD.id",
+# which took down tag removal, Empty Trash, and the retention sweep wherever
+# the migration had run.
+_TOMBSTONE_TABLES: dict[str, str] = {
+    "media": "id",
+    "voice_recordings": "id",
+    "tags": "id",
+    "entry_tags": "entry_id",
+    "note_tags": "note_id",
+    "note_media": "id",
+    "entries": "id",
+    "notes": "id",
+    "note_folders": "id",
+}
+
 _INDEX_MIGRATIONS = [
     (
         "ix_events_window",
@@ -883,6 +902,30 @@ async def _migrate_reminders_to_events(conn: Any) -> None:
     )
 
 
+async def _create_sync_tombstone_triggers(conn: Any) -> None:
+    """(Re)create the hard-delete tombstone triggers over ``_TOMBSTONE_TABLES``.
+
+    Idempotent — DROP + CREATE per call, so every boot re-heals the trigger
+    bodies on existing databases (a pre-fix database carries an ``OLD.id``
+    trigger on the composite-key junction tables, which made any DELETE on
+    them fail).
+    """
+    for table, key_col in _TOMBSTONE_TABLES.items():
+        await conn.execute(text(f"DROP TRIGGER IF EXISTS sync_tombstone_{table}"))  # noqa: S608
+        await conn.execute(
+            text(
+                f"""
+                CREATE TRIGGER sync_tombstone_{table}
+                AFTER DELETE ON {table}
+                BEGIN
+                    INSERT OR REPLACE INTO sync_tombstones (entity, entity_id, uuid)
+                    VALUES ('{table}', OLD.{key_col}, OLD.uuid);
+                END
+            """  # noqa: S608
+            )
+        )
+
+
 async def _migrate_schema(conn: Any) -> None:
     """Add missing columns and indexes to existing tables (idempotent).
 
@@ -972,20 +1015,7 @@ async def _migrate_schema(conn: Any) -> None:
     # Idempotent: DROP+CREATE per run. Also covers purge endpoints (they go
     # through these tables' DELETEs); entry/note purge deletes those parents,
     # cascading to media/recordings → triggers fire for the attachments.
-    for table in ("media", "voice_recordings", "tags", "entry_tags", "note_tags", "note_media", "entries", "notes", "note_folders"):
-        await conn.execute(text(f"DROP TRIGGER IF EXISTS sync_tombstone_{table}"))  # noqa: S608
-        await conn.execute(
-            text(
-                f"""
-                CREATE TRIGGER sync_tombstone_{table}
-                AFTER DELETE ON {table}
-                BEGIN
-                    INSERT OR REPLACE INTO sync_tombstones (entity, entity_id, uuid)
-                    VALUES ('{table}', OLD.id, OLD.uuid);
-                END
-            """  # noqa: S608
-            )
-        )
+    await _create_sync_tombstone_triggers(conn)
 
     # Ensure performance indexes exist
     existing_indexes = {
