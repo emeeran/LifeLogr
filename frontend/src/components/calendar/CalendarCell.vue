@@ -122,17 +122,14 @@ const hasContent = computed(() =>
       <button
         v-for="occ in visibleEvents"
         :key="occ.event_id + occ.occurrence_start"
-        class="flex items-center gap-1 w-full text-left px-1 py-px rounded-sm text-[9px] leading-snug cursor-pointer transition-colors"
-        :class="occ.all_day ? 'bg-accent/20 text-accent' : 'bg-surface-hover text-text-primary hover:bg-accent/20'"
+        class="flex items-center gap-1 w-full text-left px-1 py-px rounded-sm text-[9px] leading-snug cursor-pointer transition-colors text-white hover:brightness-110"
+        :style="{ backgroundColor: occ.color ?? '#3b82f6' }"
         :title="occ.title"
         @click.stop="emit('openEvent', occ.event_id)"
       >
-        <span
-          class="w-1.5 h-1.5 rounded-full shrink-0"
-          :style="{ backgroundColor: occ.color ?? '#3b82f6' }"
-        />
+        <span class="w-1.5 h-1.5 rounded-full shrink-0 bg-white/80" />
         <span class="truncate">{{ occ.title }}</span>
-        <span v-if="!occ.all_day" class="text-text-muted shrink-0">
+        <span v-if="!occ.all_day" class="text-white/80 shrink-0">
           {{ occ.occurrence_start.slice(11, 16) }}
         </span>
       </button>
