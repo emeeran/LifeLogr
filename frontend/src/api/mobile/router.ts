@@ -86,19 +86,9 @@ const listNoteMedia: Handler = async ({ params }) =>
   invoke('notes_media_list', { noteId: num(params.id) })
 
 // ---------------------------------------------------------------------------
-// Handlers — reminders + app lock (P3)
+// Handlers — app lock (P3). Reminders routes were removed with the reminders
+// module (Calendar & Tasks plan T1.5) — the backend now serves events/tasks.
 // ---------------------------------------------------------------------------
-
-const listReminders: Handler = async () => invoke('reminders_list')
-
-const createReminder: Handler = async ({ body }) =>
-  invoke('reminders_create', { payload: body ?? {} })
-
-const updateReminder: Handler = async ({ params, body }) =>
-  invoke('reminders_update', { id: num(params.id), payload: body ?? {} })
-
-const deleteReminder: Handler = async ({ params }) =>
-  invoke('reminders_delete', { id: num(params.id) })
 
 const applockIsSet: Handler = async () => invoke('applock_is_set')
 
@@ -378,10 +368,6 @@ const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/notes\/(?<id>\d+)\/media$/, handler: uploadNoteMedia },
   { method: 'GET', pattern: /^\/notes\/(?<id>\d+)\/media$/, handler: listNoteMedia },
 
-  { method: 'GET', pattern: /^\/reminders$/, handler: listReminders },
-  { method: 'POST', pattern: /^\/reminders$/, handler: createReminder },
-  { method: 'PATCH', pattern: /^\/reminders\/(?<id>\d+)$/, handler: updateReminder },
-  { method: 'DELETE', pattern: /^\/reminders\/(?<id>\d+)$/, handler: deleteReminder },
 
   { method: 'GET', pattern: /^\/applock$/, handler: applockIsSet },
   { method: 'PUT', pattern: /^\/applock$/, handler: applockSet },

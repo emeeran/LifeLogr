@@ -59,7 +59,25 @@ lifelogr/
 - Each PR must include updated tests and passing lint.
 - SQLite uses WAL mode + FK enforcement automatically (see `database.py` event listener).
 - **Schema migrations are inline**, not Alembic: `database.py:_migrate_schema` (`_COLUMN_MIGRATIONS` + `_INDEX_MIGRATIONS`) is the canonical, idempotent desktop migration path. Add new columns/indexes there. (Alembic was removed to avoid drift between two competing systems.)
-- **Reminders are APScheduler-driven:** `SchedulerService.sync_reminders()` reconciles per-reminder cron jobs with the DB on startup and after every reminder CRUD op; `schedule_catchup` fires any reminder whose time passed while offline. Never schedule reminders manually — always go through `ReminderService` so jobs stay in sync.
+- **Reminders are gone — Calendar events absorbed them:** the reminders
+  module was removed for Calendar & Tasks (plan doc:
+  `docs/Calendar_Tasks_add_plan.md`; EPIM REA source: `docs/epim/`). Events
+  live in `models/event.py` / `services/event_service.py`; recurring events
+  (daily/weekly/monthly/yearly + interval + weekdays + until) are expanded
+  per query window by `EventService.expand_occurrences`. Desktop
+  notifications fire via APScheduler DateTrigger jobs (`event_notify_{id}`,
+  `SchedulerService.sync_event_jobs` + `schedule_event_catchup`, 24h grace)
+  sending through `services/desktop_notify.py`. Legacy reminder rows were
+  migrated to events at boot (`database.py:_migrate_reminders_to_events`).
+- **Tasks are a tree:** `models/task.py` — self-FK `parent_id` (acyclic guard
+  in `TaskService`, NoteFolder pattern), fractional `position` for sibling
+  order, Kanban status stages (`todo`/`in_progress`/`done`; `completed_at` is
+  service-managed on status transitions). Delete/restore operate on the whole
+  subtree; restore never resurrects sibling branches deleted separately.
+  `tasks.linked_entity_type/id` are polymorphic links with **no DB FK** —
+  entry purge paths must clear them (`EntryService._bulk_delete_children`).
+  Batch reorder (`POST /tasks/reorder`) is all-or-nothing and cycle-checked
+  against the batch's own edges plus the stored tree.
 - **FTS5 setup runs in all builds** (including PyInstaller): the `pysqlite3` swap in `app/main.py` fixes the qualified-column bug that previously forced skipping FTS in frozen builds.
 - **Tags are split by entity:** **journal entries carry explicit tags** — the
   chip row at the bottom of `EntryEditor` is the tag editor, sent as `tag_ids`

@@ -31,6 +31,12 @@ async def list_event_occurrences(
     return await EventService(db).list_occurrences(frm, to)
 
 
+@router.get("/trash", response_model=list[EventResponse])
+async def list_deleted_events(db: AsyncSession = Depends(get_db)) -> Any:
+    """Soft-deleted events (restorable trash), newest deletion first."""
+    return await EventService(db).list_deleted()
+
+
 @router.post("/import.ics", response_model=dict)
 async def import_ics(
     content: str = Body(..., media_type="text/plain"),

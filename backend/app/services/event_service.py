@@ -113,6 +113,15 @@ class EventService:
         await self.db.refresh(event)
         return event
 
+    async def list_deleted(self) -> list[Event]:
+        """Soft-deleted events (trash view), newest deletion first."""
+        result = await self.db.execute(
+            select(Event)
+            .where(Event.is_deleted == True)  # noqa: E712
+            .order_by(Event.deleted_at.desc())
+        )
+        return list(result.scalars().all())
+
     async def purge_expired_trash(self) -> int:
         """Hard-delete events soft-deleted past ``TRASH_RETENTION_DAYS``.
 

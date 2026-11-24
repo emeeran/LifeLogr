@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, Calendar } from 'lucide-vue-next'
+import { useLocalStorage } from '@vueuse/core'
 
 defineProps<{ label: string }>()
 const emit = defineEmits<{ prev: []; next: []; today: []; goto: [] }>()
+
+// Layer toggle (plan D1): the grid renders entries, events, or both.
+// Persisted like the other view prefs.
+const layer = useLocalStorage<'entries' | 'events' | 'both'>('lifelogr-cal-layer', 'both')
+defineExpose({ layer })
 </script>
 
 <template>
@@ -11,6 +17,26 @@ const emit = defineEmits<{ prev: []; next: []; today: []; goto: [] }>()
   >
     <h2 class="text-lg font-semibold text-text-primary">{{ label }}</h2>
     <div class="flex items-center gap-1">
+      <!-- Entries / Events / Both toggle -->
+      <div class="flex mr-2 rounded-md border border-border overflow-hidden">
+        <button
+          v-for="opt in [
+            { v: 'entries', label: 'Entries' },
+            { v: 'events', label: 'Events' },
+            { v: 'both', label: 'Both' },
+          ]"
+          :key="opt.v"
+          class="px-2 py-1 text-[10px] font-medium cursor-pointer transition-colors"
+          :class="
+            layer === opt.v
+              ? 'bg-accent text-white'
+              : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+          "
+          @click="layer = opt.v as 'entries' | 'events' | 'both'"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
       <button
         class="p-1.5 rounded hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer transition-colors"
         @click="emit('today')"

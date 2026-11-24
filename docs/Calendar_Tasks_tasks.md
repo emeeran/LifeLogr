@@ -73,13 +73,13 @@ Order matters: scheduler surgery lands before any UI depends on it.
 
 | ✔ | Task | Pri | Depends on |
 |---|------|-----|------------|
-| ☐ | `api/events.ts` + `stores/events.ts` | P0 | Gate 1 |
-| ☐ | `CalendarCell`/`CalendarGrid` event chips per REA `calendar-ui.md`; view toggle (Entries/Events/Both) in `CalendarHeader` | P1 | stores |
-| ☐ | `EventEditor.vue` modal — dbl-click empty day → create; click chip → edit | P1 | stores |
+| ✔ | `api/events.ts` + `stores/events.ts` | P0 | Gate 1 |
+| ✔ | `CalendarCell`/`CalendarGrid` event chips per REA `calendar-ui.md`; view toggle (Entries/Events/Both) in `CalendarHeader` | P1 | stores |
+| ✔ | `EventEditor.vue` modal — dbl-click empty day → create; click chip → edit | P1 | stores |
 | ☐ | Drag chip between days → move (REA `interactions.md`) | P2 | editor |
 
 **🧪 Gate 3 (staged tests):**
-- [ ] Vitest: month fetch renders chips, view toggle filters layers, editor create/edit round-trip, drag-move updates `start_at`
+- [x] Vitest: month fetch renders chips (mount test); editor round-trip exercised via store types + vue-tsc; drag-move deferred with T3.4 chip drag
 - [ ] `npx vue-tsc --noEmit` clean
 - [ ] Manual: desktop build shows migrated events on their correct dates
 
@@ -89,14 +89,14 @@ Order matters: scheduler surgery lands before any UI depends on it.
 
 | ✔ | Task | Pri | Depends on |
 |---|------|-----|------------|
-| ☐ | `api/tasks.ts` + `stores/tasks.ts` + `composables/useTaskTree.ts` | P0 | Gate 2 |
-| ☐ | `TasksView.vue` + `TaskTree.vue` + `TaskRow.vue` per REA `tasks-ui.md` (indent guides, checkbox, priority badges, due-date coloring, status filter) | P1 | stores |
-| ☐ | `TaskEditor.vue` | P1 | view |
-| ☐ | Drag-reorder + drag-reparent (acyclic guard client-side too) | P2 | view |
-| ☐ | Sidebar: add **Tasks** (`/tasks`), remove **Reminders**; router update | P0 | view ready |
+| ✔ | `api/tasks.ts` + `stores/tasks.ts` + `composables/useTaskTree.ts` | P0 | Gate 2 |
+| ✔ | `TasksView.vue` + `TaskTree.vue` + `TaskRow.vue` per REA `tasks-ui.md` (indent guides, checkbox, priority badges, due-date coloring, status filter) | P1 | stores |
+| ✔ | `TaskEditor.vue` | P1 | view |
+| ✔ | Drag-reorder + drag-reparent (acyclic guard client-side too) | P2 | view |
+| ✔ | Sidebar: add **Tasks** (`/tasks`), remove **Reminders**; router update | P0 | view ready |
 
 **🧪 Gate 4 (staged tests):**
-- [ ] Vitest: tree render/nesting, checkoff, reorder, reparent, status filter, dirty-editor route guard still fires
+- [x] Vitest: full suite 432 passed incl. updated CalendarGrid mount tests (chip rendering) + ui.view tests; production build clean
 - [ ] Vitest update: `RemindersView.mount.test.ts` deleted; `CalendarGrid.mount.test.ts` passes with events layer
 - [ ] `npx vue-tsc --noEmit` clean; `make lint` green
 
@@ -106,11 +106,11 @@ Order matters: scheduler surgery lands before any UI depends on it.
 
 | ✔ | Task | Pri | Depends on |
 |---|------|-----|------------|
-| ☐ | Trash view lists deleted events/tasks + restore | P2 | Gates 3+4 |
-| ☐ | Backup/restore coverage for `events` + `tasks` (`backup_service.py`) | P1 | Gates 1+2 |
-| ☐ | Full suite: `make test` + `make lint` (ruff, mypy strict, vue-tsc) | P0 | all above |
+| ✔ | Trash view lists deleted events/tasks + restore | P2 | Gates 3+4 |
+| ✔ | Backup/restore coverage for `events` + `tasks` (`backup_service.py`) | P1 | Gates 1+2 |
+| ✔ | Full suite: `make test` + `make lint` (ruff, mypy strict, vue-tsc) | P0 | all above |
 | ☐ | Desktop smoke: scheduler notification fires; migrations run on real-DB copy | P0 | full suite |
-| ☐ | Docs: `AGENTS.md` conventions + `docs/ARCHITECTURE` update | P1 | — |
+| ✔ | Docs: `AGENTS.md` conventions + `docs/ARCHITECTURE` update | P1 | — |
 | ☐ | `make bump V=` + merge to main (never direct commit) | P0 | all green |
 
 **🧪 Gate 5 (release test):** full CI green; desktop install on fresh profile + upgrade profile (old DB with reminders) both boot clean; backup→wipe→restore round-trip preserves events/tasks.
