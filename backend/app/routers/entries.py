@@ -985,7 +985,6 @@ _RESET_PROTECTED_TABLES = frozenset(
         "backup_snapshots",
         "sync_status",
         "daily_prompts",
-        "reminders",
         "templates",
     }
 )
@@ -1014,7 +1013,7 @@ async def reset_database(payload: ResetRequest, db: AsyncSession = Depends(get_d
     attachments/derived rows. Irreversible.
 
     Only configuration survives (AI providers, backup config/schedule,
-    templates, prompts, reminders) plus internal bookkeeping tables.
+    templates, prompts) plus internal bookkeeping tables.
 
     Guarded at the middleware layer (see ``main.py``): when ``API_TOKEN`` is set
     the shared-token gate requires a bearer token on every ``/api/*`` call,

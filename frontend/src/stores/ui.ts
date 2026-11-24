@@ -8,7 +8,7 @@ export type ViewType =
   | 'calendar'
   | 'timeline'
   | 'notes'
-  | 'reminders'
+  | 'tasks'
   | 'media'
   | 'stats'
   | 'trash'

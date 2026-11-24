@@ -27,6 +27,16 @@ vi.mock('../../api/tags', () => ({
   },
 }))
 
+vi.mock('../../api/events', () => ({
+  createEvent: vi.fn(),
+  listEventOccurrences: vi.fn(async () => []),
+  getEvent: vi.fn(),
+  updateEvent: vi.fn(),
+  deleteEvent: vi.fn(),
+  restoreEvent: vi.fn(),
+  listDeletedEvents: vi.fn(async () => []),
+}))
+
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.stubGlobal(
@@ -90,6 +100,35 @@ describe('CalendarGrid mount', () => {
 
     expect(wrapper.vm).toBeTruthy()
     expect(wrapper.text()).toContain('Beach day')
+    wrapper.unmount()
+  })
+
+  it('renders event chips in their cells', async () => {
+    const { listEventOccurrences } = await import('../../api/events')
+    const now = new Date()
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-10`
+    vi.mocked(listEventOccurrences).mockResolvedValue([
+      {
+        event_id: 1,
+        title: 'Quarterly Review',
+        color: '#22c55e',
+        all_day: false,
+        occurrence_start: `${day}T10:00:00`,
+        occurrence_end: `${day}T11:00:00`,
+      },
+    ])
+
+    const { default: CalendarGrid } = await import('./CalendarGrid.vue')
+    const wrapper = mount(CalendarGrid, {
+      global: {
+        plugins: [createPinia()],
+        stubs: { GoToDateModal: true, Teleport: true },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.vm).toBeTruthy()
+    expect(wrapper.text()).toContain('Quarterly Review')
     wrapper.unmount()
   })
 })

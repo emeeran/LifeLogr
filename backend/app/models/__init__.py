@@ -12,16 +12,17 @@ from app.models.ai_provider import AIProvider
 from app.models.backup import BackupConfig, BackupSchedule, BackupSnapshot
 from app.models.embedding import EntryEmbedding, NoteEmbedding
 from app.models.entry import Entry
+from app.models.event import Event
 from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
 from app.models.prompt import DailyPrompt
 from app.models.recording import VoiceRecording
 from app.models.reflection_prompt import EntryPrompt
-from app.models.reminder import Reminder
 from app.models.sentiment import EntrySentiment
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
+from app.models.task import Task
 from app.models.template import Template
 from app.models.video_note import VideoNote
 
@@ -36,6 +37,7 @@ __all__ = [
     "EntryPrompt",
     "EntrySentiment",
     "EntryTag",
+    "Event",
     "Media",
     "Note",
     "NoteEmbedding",
@@ -43,8 +45,8 @@ __all__ = [
     "NoteMedia",
     "NotePage",
     "NoteTag",
-    "Reminder",
     "Tag",
+    "Task",
     "Template",
     "VideoNote",
     "VoiceRecording",

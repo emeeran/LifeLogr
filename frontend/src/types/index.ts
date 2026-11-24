@@ -415,40 +415,6 @@ export interface GlobalSearchResponse {
   limit: number
 }
 
-// ── Reminders ────────────────────────────────────────────────────────
-
-export interface ReminderResponse {
-  id: number
-  title: string
-  message: string | null
-  reminder_time: string
-  days_of_week: string
-  /** One-shot event date (fires once, then pauses); null = weekly recurring. */
-  event_date: string | null
-  is_active: boolean
-  last_fired_at: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface ReminderCreate {
-  title: string
-  message?: string | null
-  reminder_time: string
-  days_of_week?: string
-  event_date?: string | null
-  is_active?: boolean
-}
-
-export interface ReminderUpdate {
-  title?: string | null
-  message?: string | null
-  reminder_time?: string | null
-  days_of_week?: string | null
-  event_date?: string | null
-  is_active?: boolean | null
-}
-
 // ── Templates ──────────────────────────────────────────────────────────
 
 export interface TemplateResponse {
@@ -468,4 +434,123 @@ export interface TemplateCreate {
 export interface TemplateUpdate {
   name?: string | null
   body?: string | null
+}
+
+// ── Calendar events ───────────────────────────────────────────────────
+
+export type RecurrenceUnit = 'daily' | 'weekly' | 'monthly' | 'yearly'
+
+export interface EventResponse {
+  id: number
+  uuid: string | null
+  title: string
+  description: string | null
+  start_at: string
+  end_at: string | null
+  all_day: boolean
+  color: string | null
+  recurrence: RecurrenceUnit | null
+  interval: number
+  weekdays: string | null
+  until: string | null
+  notify_at: string | null
+  notified_at: string | null
+  is_deleted: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface EventCreate {
+  title: string
+  description?: string | null
+  start_at: string
+  end_at?: string | null
+  all_day?: boolean
+  color?: string | null
+  recurrence?: RecurrenceUnit | null
+  interval?: number
+  weekdays?: string | null
+  until?: string | null
+  notify_at?: string | null
+}
+
+export interface EventUpdate {
+  title?: string | null
+  description?: string | null
+  start_at?: string | null
+  end_at?: string | null
+  all_day?: boolean | null
+  color?: string | null
+  recurrence?: RecurrenceUnit | null
+  interval?: number | null
+  weekdays?: string | null
+  until?: string | null
+  notify_at?: string | null
+}
+
+export interface EventOccurrence {
+  event_id: number
+  title: string
+  color: string | null
+  all_day: boolean
+  occurrence_start: string
+  occurrence_end: string | null
+}
+
+// ── Tasks ─────────────────────────────────────────────────────────────
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done'
+export type TaskPriority = 'low' | 'normal' | 'high' | 'highest'
+
+export interface TaskResponse {
+  id: number
+  uuid: string | null
+  title: string
+  notes: string | null
+  status: TaskStatus
+  priority: TaskPriority
+  start_date: string | null
+  due_date: string | null
+  completed_at: string | null
+  progress: number | null
+  parent_id: number | null
+  position: number
+  linked_entity_type: 'entry' | 'note' | null
+  linked_entity_id: number | null
+  is_deleted: boolean
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TaskCreate {
+  title: string
+  notes?: string | null
+  status?: TaskStatus
+  priority?: TaskPriority
+  start_date?: string | null
+  due_date?: string | null
+  progress?: number | null
+  parent_id?: number | null
+  linked_entity_type?: 'entry' | 'note' | null
+  linked_entity_id?: number | null
+}
+
+export interface TaskUpdate {
+  title?: string | null
+  notes?: string | null
+  status?: TaskStatus | null
+  priority?: TaskPriority | null
+  start_date?: string | null
+  due_date?: string | null
+  progress?: number | null
+  parent_id?: number | null
+  linked_entity_type?: 'entry' | 'note' | null
+  linked_entity_id?: number | null
+}
+
+export interface TaskReorderItem {
+  id: number
+  parent_id: number | null
+  position: number
 }

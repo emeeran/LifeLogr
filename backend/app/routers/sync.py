@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+import hashlib
 import hmac as hmac_mod
 
 from app.services import sync_service

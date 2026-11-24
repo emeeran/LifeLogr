@@ -25,7 +25,7 @@ app.use(router)
 // the `/` redirect all land on the right sidebar highlight. (The forward
 // direction — sidebar clicks and programmatic jumps — pushes the route from
 // `ui.setView`.) Route names not in ViewType don't exist today; ignore them.
-const VIEW_NAMES: readonly string[] = ['calendar', 'timeline', 'notes', 'reminders', 'media', 'settings']
+const VIEW_NAMES: readonly string[] = ['calendar', 'timeline', 'notes', 'tasks', 'media', 'settings']
 router.afterEach((to) => {
   const name = to.name
   if (typeof name !== 'string' || !VIEW_NAMES.includes(name)) return

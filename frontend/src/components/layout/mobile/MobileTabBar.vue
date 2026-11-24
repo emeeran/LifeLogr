@@ -1,10 +1,16 @@
 <script setup lang="ts">
-// Mobile bottom tab bar (PRD §8): Journal · Notes · Search · Reminders ·
+// Mobile bottom tab bar (PRD §8): Journal · Notes · Search · Tasks ·
 // Settings. Same router/stores as the desktop Sidebar — a layout profile,
 // not a fork. Search is an action (opens the global palette overlay) rather
 // than a route, matching the desktop's mod+k behavior.
 import { useUiStore, type ViewType } from '../../../stores/ui'
-import { BookOpen, NotebookPen, Search, Bell, Settings } from 'lucide-vue-next'
+import {
+  BookOpen,
+  NotebookPen,
+  Search,
+  ListChecks,
+  Settings,
+} from 'lucide-vue-next'
 import type { Component } from 'vue'
 
 const ui = useUiStore()
@@ -20,7 +26,7 @@ const tabs: Tab[] = [
   { id: 'journal', view: 'timeline', icon: BookOpen, label: 'Journal' },
   { id: 'notes', view: 'notes', icon: NotebookPen, label: 'Notes' },
   { id: 'search', view: null, icon: Search, label: 'Search' },
-  { id: 'reminders', view: 'reminders', icon: Bell, label: 'Reminders' },
+  { id: 'tasks', view: 'tasks', icon: ListChecks, label: 'Tasks' },
   { id: 'settings', view: 'settings', icon: Settings, label: 'Settings' },
 ]
 

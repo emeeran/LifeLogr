@@ -70,7 +70,8 @@ function openResult(item: SearchResultEntry) {
     return
   }
   if (item.type === 'reminder') {
-    router.push('/reminders')
+    // Legacy results (pre-0.14 reminders) land on Tasks — reminders became events.
+    router.push('/tasks')
     ui.closeSearchPalette()
     return
   }
@@ -153,7 +154,7 @@ const showHistory = computed(
           ref="inputRef"
           v-model="query"
           class="flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted"
-          placeholder="Search journals, notes & reminders… (Ctrl+K)"
+          placeholder="Search journals & notes… (Ctrl+K)"
           @keydown="onKeydown"
         />
         <!-- Search mode toggle -->
@@ -235,7 +236,7 @@ const showHistory = computed(
           v-else-if="!query && !showHistory"
           class="px-4 py-6 text-center text-text-muted text-xs"
         >
-          Type to search across journals, notes & reminders
+          Type to search across journals & notes
         </div>
 
         <div

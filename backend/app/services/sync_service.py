@@ -40,7 +40,6 @@ from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
 from app.models.recording import VoiceRecording
-from app.models.reminder import Reminder
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
 from app.models.template import Template
@@ -294,7 +293,6 @@ _SYNC_TABLES = {
     "note_media": NoteMedia,
     "media": Media,
     "voice_recordings": VoiceRecording,
-    "reminders": Reminder,
     "templates": Template,
 }
 

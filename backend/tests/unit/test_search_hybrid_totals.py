@@ -71,17 +71,13 @@ class TestHybridTotals:
 
 
 class TestModeSemantics:
-    async def test_semantic_mode_skips_notes_and_reminders(self, db_session: AsyncSession):
-        """Notes/reminders have no embeddings — semantic mode is entries-only."""
-        from datetime import time
-
+    async def test_semantic_mode_skips_notes(self, db_session: AsyncSession):
+        """Notes have no embeddings — semantic mode is entries-only."""
         from app.models.note import Note
-        from app.models.reminder import Reminder
 
         entry = (await _entries(db_session, 1, body="uniquekeyword entry body"))[0]
         db_session.add(EntryEmbedding(entry_id=entry.id, embedding=json.dumps([1.0, 0.0])))
         db_session.add(Note(title="n", body="uniquekeyword note body"))
-        db_session.add(Reminder(title="uniquekeyword reminder", reminder_time=time(9, 0)))
         await db_session.commit()
 
         svc = SearchService(db_session)
@@ -94,19 +90,15 @@ class TestModeSemantics:
         assert {i.type for i in items} == {"entry"}
         assert total == 1
 
-    async def test_keyword_mode_still_includes_notes_and_reminders(self, db_session: AsyncSession):
-        from datetime import time
-
+    async def test_keyword_mode_still_includes_notes(self, db_session: AsyncSession):
         from app.models.note import Note
-        from app.models.reminder import Reminder
 
         db_session.add(Note(title="standup note", body="keywordmode"))
-        db_session.add(Reminder(title="keywordmode standup", reminder_time=time(9, 0)))
         await db_session.commit()
 
         svc = SearchService(db_session)
         items, _total = await svc.search("keywordmode", mode="keyword")
-        assert {i.type for i in items} == {"note", "reminder"}
+        assert {i.type for i in items} == {"note"}
 
 
 class TestSearchEndpointIntegration:

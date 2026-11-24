@@ -1,23 +1,35 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, watch, computed, ref } from 'vue'
+import type { EventOccurrence } from '../../types'
 import { useCalendar } from '../../composables/useCalendar'
 import { useEntriesStore } from '../../stores/entries'
+import { useEventsStore } from '../../stores/events'
 import { useUiStore } from '../../stores/ui'
 import { useTagsStore } from '../../stores/tags'
 import { todayIsoKey } from '../../composables/useFormat'
 import CalendarHeader from './CalendarHeader.vue'
 import CalendarCell from './CalendarCell.vue'
+import EventEditor from './EventEditor.vue'
 import GoToDateModal from '../common/GoToDateModal.vue'
 import { Tag, X } from 'lucide-vue-next'
 
 const cal = useCalendar()
 const entries = useEntriesStore()
+const events = useEventsStore()
 const ui = useUiStore()
 const tagsStore = useTagsStore()
 const filterTagId = ref<number | null>(null)
 const showTagMenu = ref(false)
 const selectedDate = ref<string | null>(null)
 const showGoToDate = ref(false)
+// Event editor: null = closed; {date} = new on that day; {eventId} = edit.
+const editor = ref<{ date?: string; eventId?: number } | null>(null)
+// Layer toggle lives in the header (persisted); grid reads it via template
+// ref — the header exposes `layer`.
+const header = ref<InstanceType<typeof CalendarHeader> | null>(null)
+const layer = computed(
+  () => header.value?.layer ?? ('both' as 'entries' | 'events' | 'both'),
+)
 
 onMounted(() => tagsStore.fetchTree())
 
@@ -29,6 +41,7 @@ const activeTagName = computed(() => {
 const todayStr = computed(() => todayIsoKey())
 
 const entryMap = computed(() => {
+  if (layer.value === 'events') return {}
   const map: Record<string, typeof entries.calendarEntries> = {}
   for (const e of entries.calendarEntries) {
     if (filterTagId.value !== null) {
@@ -40,8 +53,27 @@ const entryMap = computed(() => {
   return map
 })
 
+/** The rendered grid may span 6 weeks — bleed ±7 days around the month. */
+const eventMap = computed<Record<string, EventOccurrence[]>>(() => {
+  if (layer.value === 'entries') return {}
+  const map: Record<string, EventOccurrence[]> = {}
+  for (const day of cal.grid.value) {
+    map[day.dateStr] = events.occurrencesByDate[day.dateStr] ?? []
+  }
+  return map
+})
+
 function loadMonth() {
   entries.fetchCalendarMonth(cal.year.value, cal.month.value)
+  // [from, to) covers the rendered grid's first/last cell (may bleed into
+  // adjacent months for 6-week layouts).
+  const first = cal.grid.value[0]?.dateStr
+  const last = cal.grid.value[cal.grid.value.length - 1]?.dateStr
+  if (first && last) {
+    const to = new Date(last + 'T00:00:00')
+    to.setDate(to.getDate() + 1)
+    void events.fetchWindow(first, to.toISOString().slice(0, 19))
+  }
 }
 
 onMounted(loadMonth)
@@ -53,6 +85,15 @@ watch(() => entries.lastUpdated, () => {
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = setTimeout(loadMonth, 800)
 })
+// Events change only through the editor (create/update/delete) — refetch
+// immediately, it's one request per explicit action.
+watch(
+  () => events.lastUpdated,
+  () => {
+    if (!events.windowStart || !events.windowEnd) return
+    void events.fetchWindow(events.windowStart, events.windowEnd)
+  },
+)
 onUnmounted(() => {
   if (refreshTimer) clearTimeout(refreshTimer)
 })
@@ -70,6 +111,16 @@ function openEntry(entryId: number) {
 function openNewEntry(dateStr: string) {
   selectedDate.value = dateStr
   ui.requestNewEntry(dateStr)
+}
+
+function openEvent(eventId: number) {
+  selectedDate.value = null
+  editor.value = { eventId }
+}
+
+function newEvent(dateStr: string) {
+  selectedDate.value = dateStr
+  editor.value = { date: dateStr }
 }
 
 // Go-to-Date both navigates the grid AND opens the picked date — same
@@ -98,6 +149,7 @@ async function onGoToDate(dateStr: string) {
 <template>
   <div class="flex flex-col h-full">
     <CalendarHeader
+      ref="header"
       :label="cal.monthLabel.value"
       @prev="cal.prevMonth"
       @next="cal.nextMonth"
@@ -182,15 +234,26 @@ async function onGoToDate(dateStr: string) {
           :date-str="day.dateStr"
           :is-current-month="day.isCurrentMonth"
           :entries="entryMap[day.dateStr] ?? []"
+          :events="eventMap[day.dateStr] ?? []"
+          :show-entries="layer !== 'events'"
+          :show-events="layer !== 'entries'"
           :is-today="day.dateStr === todayStr"
           :is-selected="day.dateStr === selectedDate"
           @select-date="selectDate"
           @open-entry="openEntry"
           @open-new-entry="openNewEntry"
+          @open-event="openEvent"
+          @new-event="newEvent"
         />
       </div>
     </div>
 
     <GoToDateModal v-model="showGoToDate" @select="onGoToDate" />
+    <EventEditor
+      v-if="editor"
+      :date="editor.date ?? null"
+      :event-id="editor.eventId ?? null"
+      @close="editor = null"
+    />
   </div>
 </template>

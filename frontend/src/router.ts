@@ -24,9 +24,9 @@ const router = createRouter({
       component: () => import('./components/notes/NotesView.vue'),
     },
     {
-      path: '/reminders',
-      name: 'reminders',
-      component: () => import('./components/reminders/RemindersView.vue'),
+      path: '/tasks',
+      name: 'tasks',
+      component: () => import('./components/tasks/TasksView.vue'),
     },
     {
       path: '/media',
@@ -48,6 +48,7 @@ const router = createRouter({
       name: 'settings',
       component: () => import('./components/settings/SettingsView.vue'),
     },
+    { path: '/reminders', redirect: '/tasks' },
     { path: '/:pathMatch(.*)*', redirect: '/calendar' },
   ],
 })
