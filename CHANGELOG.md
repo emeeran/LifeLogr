@@ -9,6 +9,22 @@ offline at any time.
 
 ---
 
+## [0.21.1] — 2026-11-24
+
+### Fixed
+- **Sync tombstone triggers broke deletes on tagged rows:** the boot migration
+  installed `OLD.id`-based tombstone triggers on the composite-key junction
+  tables (`entry_tags`, `note_tags`), so after migrating, *any* delete on them
+  failed — Empty Trash, the retention sweep, and tag removal all errored on
+  migrated databases. Triggers now use each table's real key column and are
+  re-healed on every boot (databases self-repair at next launch, no manual
+  step).
+- Calendar header (month navigator ‹ ›) overflowed into the editor pane at
+  narrow widths; controls now wrap into rows inside the calendar pane.
+- Event editor field labels render white in dark theme.
+- Strict-mypy clean across the sync module; docs version references match the
+  release.
+
 ## [0.18.0] — 2026-11-18
 
 *(No changelog entries were recorded for the 0.17.0–0.17.7 releases; this
