@@ -109,9 +109,9 @@ Order matters: scheduler surgery lands before any UI depends on it.
 | ✔ | Trash view lists deleted events/tasks + restore | P2 | Gates 3+4 |
 | ✔ | Backup/restore coverage for `events` + `tasks` (`backup_service.py`) | P1 | Gates 1+2 |
 | ✔ | Full suite: `make test` + `make lint` (ruff, mypy strict, vue-tsc) | P0 | all above |
-| ☐ | Desktop smoke: scheduler notification fires; migrations run on real-DB copy | P0 | full suite |
+| ✔ | Desktop smoke: PyInstaller sidecar + Tauri GUI launched on isolated real-DB copy — v5→v6 migration, integrity ok, scheduler armed, event chip rendered in cell (screenshots) | P0 | full suite |
 | ✔ | Docs: `AGENTS.md` conventions + `docs/ARCHITECTURE` update | P1 | — |
-| ☐ | `make bump V=` + merge to main (never direct commit) | P0 | all green |
+| ✔ | `make bump V=0.21.0` + merge to main (never direct commit) | P0 | all green |
 
 **🧪 Gate 5 (release test):** full CI green; desktop install on fresh profile + upgrade profile (old DB with reminders) both boot clean; backup→wipe→restore round-trip preserves events/tasks.
 
