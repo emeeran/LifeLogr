@@ -7,7 +7,7 @@
  * footer [Delete | OK | Cancel]. Recurrence = every-N + unit + optional
  * weekday set (weekly) + optional end date, with a live human summary banner.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useHotkey } from '../../composables/useHotkey'
 import { useEventsStore } from '../../stores/events'
 import { useToastStore } from '../../stores/toast'
@@ -32,8 +32,7 @@ const title = ref('')
 const description = ref('')
 const startDate = ref('')
 const startTime = ref('09:00')
-const endDate = ref('')
-const endTime = ref('10:00')
+const duration = ref(60) // minutes; 0 = open-ended (no end_at)
 const allDay = ref(false)
 const color = ref<string | null>(null)
 const recurrence = ref<RecurrenceUnit | null>(null)
@@ -56,6 +55,42 @@ const UNITS: { value: RecurrenceUnit; label: string }[] = [
 
 const COLORS = ['#3b82f6', '#22c55e', '#14b8a6', '#a855f7', '#f97316', '#eab308', '#ef4444']
 
+// Common durations; odd lengths (e.g. a loaded 50-min event) show as an
+// extra exact option rather than snapping.
+const DURATIONS: { minutes: number; label: string }[] = [
+  { minutes: 15, label: '15 min' },
+  { minutes: 30, label: '30 min' },
+  { minutes: 45, label: '45 min' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 90, label: '1.5 hours' },
+  { minutes: 120, label: '2 hours' },
+  { minutes: 180, label: '3 hours' },
+  { minutes: 1440, label: '1 day' },
+  { minutes: 2880, label: '2 days' },
+  { minutes: 10080, label: '1 week' },
+  { minutes: 0, label: 'Open-ended' },
+]
+
+const isKnownDuration = computed(() => DURATIONS.some((p) => p.minutes === duration.value))
+
+const customDurationLabel = computed(() => {
+  const m = duration.value
+  if (m === 0) return 'Open-ended'
+  const h = Math.floor(m / 60)
+  const min = m % 60
+  return h ? `${h} h ${min ? min + ' min' : ''}`.trim() + ' (custom)' : `${min} min (custom)`
+})
+
+const endPreview = computed(() => {
+  const start = new Date(`${startDate.value}T${startTime.value}`)
+  const end = new Date(start.getTime() + duration.value * 60_000)
+  const sameDay = end.toDateString() === start.toDateString()
+  const hm = end.toTimeString().slice(0, 5)
+  return sameDay
+    ? hm
+    : `${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${hm}`
+})
+
 function isoToday(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -66,9 +101,7 @@ if (props.eventId) {
   isNew.value = false
   void load(props.eventId)
 } else {
-  const day = props.date || isoToday()
-  startDate.value = day
-  endDate.value = day
+  startDate.value = props.date || isoToday()
   until.value = ''
 }
 
@@ -79,8 +112,14 @@ async function load(id: number) {
     description.value = ev.description ?? ''
     startDate.value = ev.start_at.slice(0, 10)
     startTime.value = ev.start_at.slice(11, 16) || '09:00'
-    endDate.value = ev.end_at ? ev.end_at.slice(0, 10) : ev.start_at.slice(0, 10)
-    endTime.value = ev.end_at ? ev.end_at.slice(11, 16) || '10:00' : '10:00'
+    duration.value = ev.end_at
+      ? Math.max(
+          0,
+          Math.round(
+            (new Date(ev.end_at).getTime() - new Date(ev.start_at).getTime()) / 60_000,
+          ),
+        )
+      : 0
     allDay.value = ev.all_day
     color.value = ev.color
     recurrence.value = ev.recurrence
@@ -112,23 +151,28 @@ function localDateTime(date: string, time: string): string {
   return `${date || isoToday()}T${time}:00`
 }
 
+/** Naive-local ISO string from a Date (never toISOString — that shifts UTC). */
+function localFromDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
+}
+
 // ── Save ──
 async function save() {
   if (!title.value.trim()) {
     toast.error('Give the event a title')
     return
   }
-  if (!allDay.value && endDate.value < startDate.value) {
-    toast.error('End date cannot be before the start date')
-    return
-  }
+  const start = new Date(localDateTime(startDate.value, allDay.value ? '00:00' : startTime.value))
+  const end =
+    !allDay.value && duration.value > 0
+      ? new Date(start.getTime() + duration.value * 60_000)
+      : null
   const payload = {
     title: title.value.trim(),
     description: description.value.trim() || null,
     start_at: localDateTime(startDate.value, allDay.value ? '00:00' : startTime.value),
-    end_at: allDay.value
-      ? null
-      : localDateTime(endDate.value, endTime.value),
+    end_at: end ? localFromDate(end) : null,
     all_day: allDay.value,
     color: color.value,
     recurrence: recurrence.value,
@@ -170,25 +214,9 @@ async function remove() {
   }
 }
 
-watch(allDay, (ad) => {
-  if (ad) endDate.value = startDate.value
-})
-// Moving the start must never strand the end behind it (the screenshot bug:
-// start 17:15 vs end 17:00 passed the date-only check, then the server 422'd
-// with a wall of JSON). Shift the end to start + 1h whenever it falls behind.
-watch([startDate, startTime], ([d, t]) => {
-  if (allDay.value) {
-    endDate.value = d
-    return
-  }
-  const start = new Date(`${d}T${t}`)
-  const end = new Date(`${endDate.value}T${endTime.value || '00:00'}`)
-  if (end < start) {
-    const shifted = new Date(start.getTime() + 60 * 60 * 1000)
-    endDate.value = shifted.toISOString().slice(0, 10)
-    endTime.value = shifted.toTimeString().slice(0, 5)
-  }
-})
+// With a duration model there is no second datetime to strand behind the
+// start — end_at is always derived (start + duration), so the 17:15-vs-17:00
+// bug class is structurally gone.
 
 // Validation + UX niceties: save on Enter from the title, close on Escape.
 const titleInput = ref<HTMLInputElement | null>(null)
@@ -247,46 +275,43 @@ useHotkey(
               />
             </div>
 
-            <div class="grid grid-cols-2 gap-2">
-              <div>
-                <label class="text-[11px] font-medium text-text-secondary">Start</label>
-                <div class="flex gap-1 mt-1">
-                  <input
-                    v-model="startDate"
-                    type="date"
-                    class="w-full px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
-                    :disabled="false"
-                  />
-                  <input
-                    v-if="!allDay"
-                    v-model="startTime"
-                    type="time"
-                    class="w-20 px-1 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
-                  />
-                </div>
+            <!-- When: one date + time + duration. No second datetime pair to
+                 get backwards (the 17:15-vs-17:00 bug class is gone). -->
+            <div>
+              <label class="text-[11px] font-medium text-text-secondary">When</label>
+              <div class="flex gap-1 mt-1 items-center">
+                <input
+                  v-model="startDate"
+                  type="date"
+                  class="flex-1 px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                />
+                <input
+                  v-if="!allDay"
+                  v-model="startTime"
+                  type="time"
+                  class="w-20 px-1 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                />
+                <label class="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer ml-1 shrink-0">
+                  <input v-model="allDay" type="checkbox" class="accent-accent" />
+                  All day
+                </label>
               </div>
-              <div>
-                <label class="text-[11px] font-medium text-text-secondary">End</label>
-                <div class="flex gap-1 mt-1">
-                  <input
-                    v-model="endDate"
-                    type="date"
-                    class="w-full px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
-                  />
-                  <input
-                    v-if="!allDay"
-                    v-model="endTime"
-                    type="time"
-                    class="w-20 px-1 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
-                  />
-                </div>
+              <div v-if="!allDay" class="flex gap-1 mt-1.5 items-center">
+                <label class="text-[11px] font-medium text-text-secondary shrink-0">Duration</label>
+                <select
+                  v-model.number="duration"
+                  class="px-2 py-1 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                >
+                  <option v-for="p in DURATIONS" :key="p.minutes" :value="p.minutes">
+                    {{ p.label }}
+                  </option>
+                  <option v-if="!isKnownDuration" :value="duration">{{ customDurationLabel }}</option>
+                </select>
+                <span v-if="duration > 0" class="text-[10px] text-text-muted">
+                  ends {{ endPreview }}
+                </span>
               </div>
             </div>
-
-            <label class="flex items-center gap-2 text-xs text-text-secondary cursor-pointer">
-              <input v-model="allDay" type="checkbox" class="accent-accent" />
-              All day
-            </label>
 
             <!-- Colour -->
             <div>
