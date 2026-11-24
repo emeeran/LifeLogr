@@ -78,6 +78,7 @@ class TaskResponse(BaseModel):
     linked_entity_type: LinkedEntityType | None
     linked_entity_id: int | None
     is_deleted: bool
+    deleted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -518,6 +518,7 @@ export interface TaskResponse {
   linked_entity_type: 'entry' | 'note' | null
   linked_entity_id: number | null
   is_deleted: boolean
+  deleted_at: string | null
   created_at: string
   updated_at: string
 }

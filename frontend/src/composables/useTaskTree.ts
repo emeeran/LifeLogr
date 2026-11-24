@@ -71,7 +71,7 @@ export function useTaskTree(tasks: () => TaskResponse[]) {
       ids.push(node.task.id)
       for (const c of node.children) walk(c)
     }
-    const node = nodes_.get(id)
+    const node = nodes_.value.get(id)
     if (node) walk(node)
     return ids
   }

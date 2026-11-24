@@ -39,7 +39,11 @@ const { rows, expanded, toggleExpand, childCount, indent, outdent } =
 const viewMode = ref<'tree' | 'kanban'>('tree')
 const statusFilter = ref<TaskStatus | 'all'>('all')
 const selectedId = ref<number | null>(null)
-const editor = ref<{ task?: TaskResponse; parent?: TaskResponse } | null>(null)
+const editor = ref<{
+  task?: TaskResponse
+  parent?: TaskResponse
+  stage?: TaskStatus
+} | null>(null)
 const confirmDelete = ref(false)
 
 onMounted(() => tasks.fetchAll())

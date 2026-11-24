@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, watch, computed, ref } from 'vue'
+import type { EventOccurrence } from '../../types'
 import { useCalendar } from '../../composables/useCalendar'
 import { useEntriesStore } from '../../stores/entries'
 import { useEventsStore } from '../../stores/events'
@@ -53,9 +54,9 @@ const entryMap = computed(() => {
 })
 
 /** The rendered grid may span 6 weeks — bleed ±7 days around the month. */
-const eventMap = computed(() => {
+const eventMap = computed<Record<string, EventOccurrence[]>>(() => {
   if (layer.value === 'entries') return {}
-  const map: Record<string, typeof events.occurrencesByDate> = {}
+  const map: Record<string, EventOccurrence[]> = {}
   for (const day of cal.grid.value) {
     map[day.dateStr] = events.occurrencesByDate[day.dateStr] ?? []
   }
