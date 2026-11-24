@@ -213,7 +213,7 @@ useHotkey(
           <!-- Left: fields -->
           <div class="space-y-3">
             <div>
-              <label class="text-[11px] font-medium text-text-secondary">Title</label>
+              <label class="text-[11px] font-medium text-text-secondary dark:text-white">Title</label>
               <input
                 ref="titleInput"
                 v-model="title"
@@ -225,7 +225,7 @@ useHotkey(
 
             <!-- When: a single date & time (plus all-day). No end, no duration. -->
             <div>
-              <label class="text-[11px] font-medium text-text-secondary">When</label>
+              <label class="text-[11px] font-medium text-text-secondary dark:text-white">When</label>
               <div class="flex gap-1 mt-1 items-center">
                 <input
                   v-model="startDate"
@@ -247,7 +247,7 @@ useHotkey(
 
             <!-- Colour -->
             <div>
-              <label class="text-[11px] font-medium text-text-secondary">Colour</label>
+              <label class="text-[11px] font-medium text-text-secondary dark:text-white">Colour</label>
               <div class="flex gap-1.5 mt-1.5 items-center">
                 <button
                   v-for="c in COLORS"
@@ -370,7 +370,7 @@ useHotkey(
 
           <!-- Right: description -->
           <div class="flex flex-col">
-            <label class="text-[11px] font-medium text-text-secondary">Description</label>
+            <label class="text-[11px] font-medium text-text-secondary dark:text-white">Description</label>
             <textarea
               v-model="description"
               class="flex-1 min-h-[180px] mt-1 px-2.5 py-2 text-sm bg-sidebar border border-border rounded-md text-white placeholder:text-text-muted resize-none focus:outline-none focus:ring-1 focus:ring-accent"

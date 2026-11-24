@@ -15,10 +15,10 @@ defineExpose({ layer, mode })
 
 <template>
   <div
-    class="flex items-center justify-between px-4 py-3 border-b border-border"
+    class="flex flex-wrap items-center justify-between gap-y-1 px-4 py-3 border-b border-border"
   >
     <h2 class="text-lg font-semibold text-text-primary">{{ label }}</h2>
-    <div class="flex items-center gap-1">
+    <div class="flex flex-wrap items-center gap-1">
       <!-- Grid / Agenda view switch -->
       <div class="flex mr-2 rounded-md border border-border overflow-hidden">
         <button
