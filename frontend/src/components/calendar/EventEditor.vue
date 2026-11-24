@@ -12,7 +12,7 @@ import { useEventsStore } from '../../stores/events'
 import { useToastStore } from '../../stores/toast'
 import { errorMessage } from '../../utils/errorMessage'
 import type { EventResponse, RecurrenceUnit } from '../../types'
-import { X, Trash2, CalendarDays } from 'lucide-vue-next'
+import { X, Trash2, CalendarDays, Check, Pipette } from 'lucide-vue-next'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
 
 const props = defineProps<{
@@ -265,15 +265,42 @@ watch(startDate, (d) => {
             <!-- Colour -->
             <div>
               <label class="text-[11px] font-medium text-text-secondary">Colour</label>
-              <div class="flex gap-1.5 mt-1.5">
+              <div class="flex gap-1.5 mt-1.5 items-center">
                 <button
                   v-for="c in COLORS"
                   :key="c"
-                  class="w-5 h-5 rounded-full border-2 cursor-pointer transition-transform"
-                  :class="color === c ? 'border-text-primary scale-110' : 'border-transparent'"
+                  class="relative w-5 h-5 rounded-full border-2 cursor-pointer transition-transform shrink-0"
+                  :class="color === c ? 'scale-110 border-white ring-1 ring-accent' : 'border-transparent'"
                   :style="{ backgroundColor: c }"
+                  :title="c"
                   @click="color = color === c ? null : c"
-                />
+                >
+                  <Check
+                    v-if="color === c"
+                    :size="11"
+                    class="absolute inset-0 m-auto text-white drop-shadow"
+                  />
+                </button>
+                <!-- Custom colour: native picker, keeps its own swatch in sync -->
+                <label
+                  class="relative w-5 h-5 rounded-full border-2 cursor-pointer shrink-0 overflow-hidden flex items-center justify-center"
+                  :class="color && !COLORS.includes(color) ? 'border-white ring-1 ring-accent' : 'border-border'"
+                  :style="{ backgroundColor: color && !COLORS.includes(color) ? color : 'transparent' }"
+                  title="Custom colour"
+                >
+                  <input
+                    type="color"
+                    class="absolute inset-0 opacity-0 cursor-pointer"
+                    :value="color && !COLORS.includes(color) ? color : '#888888'"
+                    @input="color = ($event.target as HTMLInputElement).value"
+                  />
+                  <Pipette v-if="!(color && !COLORS.includes(color))" :size="11" class="text-text-muted pointer-events-none" />
+                  <Check
+                    v-else
+                    :size="11"
+                    class="text-white drop-shadow pointer-events-none"
+                  />
+                </label>
               </div>
             </div>
 
@@ -363,7 +390,7 @@ watch(startDate, (d) => {
             <label class="text-[11px] font-medium text-text-secondary">Description</label>
             <textarea
               v-model="description"
-              class="flex-1 min-h-[180px] mt-1 px-2.5 py-2 text-sm bg-sidebar border border-border rounded-md text-text-primary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
+              class="flex-1 min-h-[180px] mt-1 px-2.5 py-2 text-sm bg-sidebar border border-border rounded-md text-white placeholder:text-text-muted resize-none focus:outline-none focus:ring-1 focus:ring-accent"
               placeholder="Notes for this event…"
             />
           </div>
