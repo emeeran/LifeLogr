@@ -25,7 +25,7 @@ const emit = defineEmits<{
 
 const showPicker = ref(false)
 
-const MAX_CHIPS = 3
+const MAX_CHIPS = 8
 const visibleEvents = computed(() => props.events.slice(0, MAX_CHIPS))
 const hiddenEventCount = computed(() =>
   Math.max(0, props.events.length - MAX_CHIPS),
@@ -117,28 +117,40 @@ const hasContent = computed(() =>
       {{ entries.length }}
     </div>
 
-    <!-- Event chips (EPIM-style: colour swatch + truncated title) -->
-    <div v-if="showEvents && events.length" class="mt-0.5 space-y-0.5">
-      <button
+    <!-- Event dots: one coloured dot per event; hover reveals the title -->
+    <div v-if="showEvents && events.length" class="mt-1 flex flex-wrap items-center gap-1">
+      <span
         v-for="occ in visibleEvents"
         :key="occ.event_id + occ.occurrence_start"
-        class="flex items-center gap-1 w-full text-left px-1 py-px rounded-sm text-[9px] leading-snug cursor-pointer transition-colors text-white hover:brightness-110"
-        :style="{ backgroundColor: occ.color ?? '#3b82f6' }"
-        :title="occ.title"
-        @click.stop="emit('openEvent', occ.event_id)"
+        class="relative group"
       >
-        <span class="w-1.5 h-1.5 rounded-full shrink-0 bg-white/80" />
-        <span class="truncate">{{ occ.title }}</span>
-        <span v-if="!occ.all_day" class="text-white/80 shrink-0">
-          {{ occ.occurrence_start.slice(11, 16) }}
+        <button
+          class="block w-2.5 h-2.5 rounded-full cursor-pointer transition-transform hover:scale-125"
+          :style="{ backgroundColor: occ.color ?? '#3b82f6' }"
+          :title="occ.title"
+          :aria-label="occ.title"
+          @click.stop="emit('openEvent', occ.event_id)"
+        />
+        <!-- Hover tooltip: title (+ time for timed events) -->
+        <span
+          class="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 z-30 hidden group-hover:flex items-center gap-1.5 whitespace-nowrap px-2 py-1 rounded-md bg-surface border border-border shadow-xl"
+        >
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :style="{ backgroundColor: occ.color ?? '#3b82f6' }"
+          />
+          <span class="text-[10px] font-medium text-text-primary">{{ occ.title }}</span>
+          <span v-if="!occ.all_day" class="text-[10px] text-text-muted">
+            {{ occ.occurrence_start.slice(11, 16) }}
+          </span>
         </span>
-      </button>
+      </span>
       <span
         v-if="hiddenEventCount > 0"
-        class="block text-[9px] text-text-muted"
+        class="text-[9px] text-text-muted leading-none"
         title="More events on this day"
       >
-        +{{ hiddenEventCount }} more
+        +{{ hiddenEventCount }}
       </span>
     </div>
 
