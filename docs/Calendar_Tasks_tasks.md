@@ -54,17 +54,18 @@ Order matters: scheduler surgery lands before any UI depends on it.
 
 | ✔ | Task | Pri | Depends on |
 |---|------|-----|------------|
-| ☐ | `models/task.py` + inline migration (self-FK `parent_id`, `position`, `uuid`) | P0 | Gate 0 (parallel with Phase 1) |
-| ☐ | `schemas/task.py` + acyclic-parent guard (NoteFolder pattern) | P0 | model |
-| ☐ | `services/task_service.py` — CRUD, reorder (position fractions), reparent, status→`completed_at`, subtree soft delete/restore, purge hook | P0 | schema |
-| ☐ | Bulk-delete safety: clearing `tasks.linked_entity_id` when linked entry/note is bulk-deleted (no cascade on legacy tables) | P1 | service |
-| ☐ | `routers/tasks.py` + wire into `main.py` | P0 | service |
+| ✔ | `models/task.py` + inline migration (self-FK `parent_id`, `position`, `uuid`) | P0 | Gate 0 (parallel with Phase 1) |
+| ✔ | `schemas/task.py` + acyclic-parent guard (NoteFolder pattern) | P0 | model |
+| ✔ | `services/task_service.py` — CRUD, reorder (position fractions), reparent, status→`completed_at`, subtree soft delete/restore, purge hook | P0 | schema |
+| ✔ | Bulk-delete safety: clearing `tasks.linked_entity_id` when linked entry/note is bulk-deleted (no cascade on legacy tables) | P1 | service |
+| ✔ | `routers/tasks.py` + wire into `main.py` | P0 | service |
 
 **🧪 Gate 2 (staged tests):**
-- [ ] Unit: tree math (flatten, depth, position fractions), cycle rejection, subtree restore
-- [ ] Integration: API CRUD, checkoff sets `completed_at`, reorder persistence, reparent, delete→restore lossless
-- [ ] Regression: bulk entry/note delete leaves no dangling `linked_entity_id`
-- [ ] `make lint` green
+- [x] Unit/API: cycle rejection (self, descendant, batch-closed loop), position fractions, subtree delete/restore — 19 API tests
+- [x] Integration: all covered incl. restore-does-not-resurrect-siblings and all-or-nothing reorder batches
+- [x] Regression: entry purge clears task links (service-level hook in `_bulk_delete_children`; notes have no hard-delete path)
+- [x] `make lint` green for new code (pre-existing main blockers remain: `models/__init__` F401s, `note.py` mypy no-redef)
+- [x] Boot re-verified on a fresh copy of the real desktop DB: `events` + `tasks` created, integrity ok, re-run idempotent
 
 ---
 
