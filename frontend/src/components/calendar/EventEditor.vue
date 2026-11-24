@@ -143,8 +143,10 @@ async function save() {
       toast.success('Event updated')
     }
     emit('close')
-  } catch (e) {
-    toast.error('Could not save event: ' + errorMessage(e))
+  } catch {
+    // No toast here: the events store's failStoreError already surfaced it
+    // (a second one just stacked the duplicate seen in the 422 screenshot).
+    // The modal stays open so the user can fix the input.
   } finally {
     saving.value = false
   }

@@ -81,15 +81,17 @@ class EventService:
 
     async def update(self, event_id: int, data: EventUpdate) -> Event:
         event = await self.get(event_id)
-        fields = ("title", "description", "start_at", "end_at", "all_day",
-                  "color", "interval", "notify_at")
-        for name in fields:
+        # Non-nullable fields: present-and-non-null wins.
+        for name in ("title", "start_at", "all_day", "interval"):
             value = getattr(data, name)
             if value is not None:
                 setattr(event, name, value)
-        # Optional-with-explicit-null fields: "absent" (leave as-is) must stay
-        # distinct from "explicit null" (clear it), same as Reminder.event_date.
-        for name in ("recurrence", "weekdays", "until"):
+        # Nullable fields: "absent" (leave as-is) must stay distinct from
+        # "explicit null" (clear it), same as Reminder.event_date. Without
+        # this gate, a PATCH sending end_at: null (single-point events) or
+        # an emptied description/colour could never take effect.
+        for name in ("description", "end_at", "color", "notify_at",
+                     "recurrence", "weekdays", "until"):
             if name in data.model_fields_set:
                 setattr(event, name, getattr(data, name))
         if event.end_at is not None and event.end_at < event.start_at:
