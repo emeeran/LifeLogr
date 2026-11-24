@@ -7,7 +7,8 @@
  * footer [Delete | OK | Cancel]. Recurrence = every-N + unit + optional
  * weekday set (weekly) + optional end date, with a live human summary banner.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useHotkey } from '../../composables/useHotkey'
 import { useEventsStore } from '../../stores/events'
 import { useToastStore } from '../../stores/toast'
 import { errorMessage } from '../../utils/errorMessage'
@@ -172,10 +173,33 @@ async function remove() {
 watch(allDay, (ad) => {
   if (ad) endDate.value = startDate.value
 })
-watch(startDate, (d) => {
-  if (allDay.value) endDate.value = d
-  else if (endDate.value < d) endDate.value = d
+// Moving the start must never strand the end behind it (the screenshot bug:
+// start 17:15 vs end 17:00 passed the date-only check, then the server 422'd
+// with a wall of JSON). Shift the end to start + 1h whenever it falls behind.
+watch([startDate, startTime], ([d, t]) => {
+  if (allDay.value) {
+    endDate.value = d
+    return
+  }
+  const start = new Date(`${d}T${t}`)
+  const end = new Date(`${endDate.value}T${endTime.value || '00:00'}`)
+  if (end < start) {
+    const shifted = new Date(start.getTime() + 60 * 60 * 1000)
+    endDate.value = shifted.toISOString().slice(0, 10)
+    endTime.value = shifted.toTimeString().slice(0, 5)
+  }
 })
+
+// Validation + UX niceties: save on Enter from the title, close on Escape.
+const titleInput = ref<HTMLInputElement | null>(null)
+onMounted(() => titleInput.value?.focus())
+useHotkey(
+  'escape',
+  () => {
+    if (!confirmDelete.value) emit('close') // Esc on the confirm closes only it
+  },
+  { scope: 'modal', allowInInput: true },
+)
 </script>
 
 <template>
@@ -215,9 +239,11 @@ watch(startDate, (d) => {
             <div>
               <label class="text-[11px] font-medium text-text-secondary">Title</label>
               <input
+                ref="titleInput"
                 v-model="title"
-                class="w-full mt-1 px-2.5 py-1.5 text-sm bg-sidebar border border-border rounded-md text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
+                class="w-full mt-1 px-2.5 py-1.5 text-sm bg-sidebar border border-border rounded-md text-white focus:outline-none focus:ring-1 focus:ring-accent"
                 placeholder="Event title"
+                @keydown.enter="save"
               />
             </div>
 

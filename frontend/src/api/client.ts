@@ -86,10 +86,31 @@ export class ApiError extends Error {
   readonly status: number
   readonly detail: string
   constructor(status: number, detail: string) {
-    super(detail || `Request failed (${status})`)
+    super(ApiError.humanize(detail, status))
     this.name = 'ApiError'
     this.status = status
     this.detail = detail
+  }
+
+  /** FastAPI 422 bodies arrive as a JSON array of validation objects — show
+   *  just the human `msg` parts ("end_at must not be before start_at"),
+   *  not the whole JSON wall. Non-validation shapes pass through untouched. */
+  private static humanize(detail: string, status: number): string {
+    if (!detail || detail[0] !== '[') return detail || `Request failed (${status})`
+    try {
+      const parsed: unknown = JSON.parse(detail)
+      if (!Array.isArray(parsed)) return detail
+      const msgs = parsed
+        .map((item) =>
+          typeof item === 'object' && item !== null && typeof (item as { msg?: unknown }).msg === 'string'
+            ? (item as { msg: string }).msg.replace(/^Value error,\s*/i, '')
+            : null,
+        )
+        .filter((m): m is string => m !== null)
+      return msgs.length ? msgs.join('; ') : detail
+    } catch {
+      return detail
+    }
   }
 }
 
