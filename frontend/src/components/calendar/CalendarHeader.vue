@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, Calendar } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Calendar, List } from 'lucide-vue-next'
 import { useLocalStorage } from '@vueuse/core'
 
 defineProps<{ label: string }>()
 const emit = defineEmits<{ prev: []; next: []; today: []; goto: [] }>()
 
 // Layer toggle (plan D1): the grid renders entries, events, or both.
-// Persisted like the other view prefs.
+// Persisted like the other view prefs. `mode` switches the month grid for
+// the Agenda list (EPIM's agenda-style view).
 const layer = useLocalStorage<'entries' | 'events' | 'both'>('lifelogr-cal-layer', 'both')
-defineExpose({ layer })
+const mode = useLocalStorage<'grid' | 'agenda'>('lifelogr-cal-mode', 'grid')
+defineExpose({ layer, mode })
 </script>
 
 <template>
@@ -17,6 +19,35 @@ defineExpose({ layer })
   >
     <h2 class="text-lg font-semibold text-text-primary">{{ label }}</h2>
     <div class="flex items-center gap-1">
+      <!-- Grid / Agenda view switch -->
+      <div class="flex mr-2 rounded-md border border-border overflow-hidden">
+        <button
+          class="flex items-center gap-1 px-2 py-1 text-[10px] font-medium cursor-pointer transition-colors"
+          :class="
+            mode === 'grid'
+              ? 'bg-accent text-white'
+              : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+          "
+          title="Month grid"
+          @click="mode = 'grid'"
+        >
+          <Calendar :size="11" />
+          Grid
+        </button>
+        <button
+          class="flex items-center gap-1 px-2 py-1 text-[10px] font-medium cursor-pointer transition-colors"
+          :class="
+            mode === 'agenda'
+              ? 'bg-accent text-white'
+              : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+          "
+          title="Upcoming events list"
+          @click="mode = 'agenda'"
+        >
+          <List :size="11" />
+          Agenda
+        </button>
+      </div>
       <!-- Entries / Events / Both toggle -->
       <div class="flex mr-2 rounded-md border border-border overflow-hidden">
         <button

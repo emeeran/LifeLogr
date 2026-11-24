@@ -32,7 +32,6 @@ const title = ref('')
 const description = ref('')
 const startDate = ref('')
 const startTime = ref('09:00')
-const duration = ref(60) // minutes; 0 = open-ended (no end_at)
 const allDay = ref(false)
 const color = ref<string | null>(null)
 const recurrence = ref<RecurrenceUnit | null>(null)
@@ -55,42 +54,6 @@ const UNITS: { value: RecurrenceUnit; label: string }[] = [
 
 const COLORS = ['#3b82f6', '#22c55e', '#14b8a6', '#a855f7', '#f97316', '#eab308', '#ef4444']
 
-// Common durations; odd lengths (e.g. a loaded 50-min event) show as an
-// extra exact option rather than snapping.
-const DURATIONS: { minutes: number; label: string }[] = [
-  { minutes: 15, label: '15 min' },
-  { minutes: 30, label: '30 min' },
-  { minutes: 45, label: '45 min' },
-  { minutes: 60, label: '1 hour' },
-  { minutes: 90, label: '1.5 hours' },
-  { minutes: 120, label: '2 hours' },
-  { minutes: 180, label: '3 hours' },
-  { minutes: 1440, label: '1 day' },
-  { minutes: 2880, label: '2 days' },
-  { minutes: 10080, label: '1 week' },
-  { minutes: 0, label: 'Open-ended' },
-]
-
-const isKnownDuration = computed(() => DURATIONS.some((p) => p.minutes === duration.value))
-
-const customDurationLabel = computed(() => {
-  const m = duration.value
-  if (m === 0) return 'Open-ended'
-  const h = Math.floor(m / 60)
-  const min = m % 60
-  return h ? `${h} h ${min ? min + ' min' : ''}`.trim() + ' (custom)' : `${min} min (custom)`
-})
-
-const endPreview = computed(() => {
-  const start = new Date(`${startDate.value}T${startTime.value}`)
-  const end = new Date(start.getTime() + duration.value * 60_000)
-  const sameDay = end.toDateString() === start.toDateString()
-  const hm = end.toTimeString().slice(0, 5)
-  return sameDay
-    ? hm
-    : `${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${hm}`
-})
-
 function isoToday(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -112,14 +75,6 @@ async function load(id: number) {
     description.value = ev.description ?? ''
     startDate.value = ev.start_at.slice(0, 10)
     startTime.value = ev.start_at.slice(11, 16) || '09:00'
-    duration.value = ev.end_at
-      ? Math.max(
-          0,
-          Math.round(
-            (new Date(ev.end_at).getTime() - new Date(ev.start_at).getTime()) / 60_000,
-          ),
-        )
-      : 0
     allDay.value = ev.all_day
     color.value = ev.color
     recurrence.value = ev.recurrence
@@ -151,28 +106,19 @@ function localDateTime(date: string, time: string): string {
   return `${date || isoToday()}T${time}:00`
 }
 
-/** Naive-local ISO string from a Date (never toISOString — that shifts UTC). */
-function localFromDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
-}
-
 // ── Save ──
 async function save() {
   if (!title.value.trim()) {
     toast.error('Give the event a title')
     return
   }
-  const start = new Date(localDateTime(startDate.value, allDay.value ? '00:00' : startTime.value))
-  const end =
-    !allDay.value && duration.value > 0
-      ? new Date(start.getTime() + duration.value * 60_000)
-      : null
   const payload = {
     title: title.value.trim(),
     description: description.value.trim() || null,
     start_at: localDateTime(startDate.value, allDay.value ? '00:00' : startTime.value),
-    end_at: end ? localFromDate(end) : null,
+    // Single point-in-time events: no end_at (the occurrence model renders
+    // them fine, and the agenda lists them by start).
+    end_at: null,
     all_day: allDay.value,
     color: color.value,
     recurrence: recurrence.value,
@@ -214,9 +160,9 @@ async function remove() {
   }
 }
 
-// With a duration model there is no second datetime to strand behind the
-// start — end_at is always derived (start + duration), so the 17:15-vs-17:00
-// bug class is structurally gone.
+// Events are single points in time (date + time, no end) — there is nothing
+// to strand behind the start, so the 17:15-vs-17:00 bug class is structurally
+// gone.
 
 // Validation + UX niceties: save on Enter from the title, close on Escape.
 const titleInput = ref<HTMLInputElement | null>(null)
@@ -275,8 +221,7 @@ useHotkey(
               />
             </div>
 
-            <!-- When: one date + time + duration. No second datetime pair to
-                 get backwards (the 17:15-vs-17:00 bug class is gone). -->
+            <!-- When: a single date & time (plus all-day). No end, no duration. -->
             <div>
               <label class="text-[11px] font-medium text-text-secondary">When</label>
               <div class="flex gap-1 mt-1 items-center">
@@ -295,21 +240,6 @@ useHotkey(
                   <input v-model="allDay" type="checkbox" class="accent-accent" />
                   All day
                 </label>
-              </div>
-              <div v-if="!allDay" class="flex gap-1 mt-1.5 items-center">
-                <label class="text-[11px] font-medium text-text-secondary shrink-0">Duration</label>
-                <select
-                  v-model.number="duration"
-                  class="px-2 py-1 text-xs bg-sidebar border border-border rounded-md text-text-primary"
-                >
-                  <option v-for="p in DURATIONS" :key="p.minutes" :value="p.minutes">
-                    {{ p.label }}
-                  </option>
-                  <option v-if="!isKnownDuration" :value="duration">{{ customDurationLabel }}</option>
-                </select>
-                <span v-if="duration > 0" class="text-[10px] text-text-muted">
-                  ends {{ endPreview }}
-                </span>
               </div>
             </div>
 

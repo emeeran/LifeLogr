@@ -10,6 +10,7 @@ import { todayIsoKey } from '../../composables/useFormat'
 import CalendarHeader from './CalendarHeader.vue'
 import CalendarCell from './CalendarCell.vue'
 import EventEditor from './EventEditor.vue'
+import EventAgenda from './EventAgenda.vue'
 import GoToDateModal from '../common/GoToDateModal.vue'
 import { Tag, X } from 'lucide-vue-next'
 
@@ -24,12 +25,13 @@ const selectedDate = ref<string | null>(null)
 const showGoToDate = ref(false)
 // Event editor: null = closed; {date} = new on that day; {eventId} = edit.
 const editor = ref<{ date?: string; eventId?: number } | null>(null)
-// Layer toggle lives in the header (persisted); grid reads it via template
-// ref — the header exposes `layer`.
+// Layer + view mode live in the header (persisted); grid reads via template
+// ref — the header exposes `layer` and `mode`.
 const header = ref<InstanceType<typeof CalendarHeader> | null>(null)
 const layer = computed(
   () => header.value?.layer ?? ('both' as 'entries' | 'events' | 'both'),
 )
+const mode = computed(() => header.value?.mode ?? ('grid' as 'grid' | 'agenda'))
 
 onMounted(() => tagsStore.fetchTree())
 
@@ -213,7 +215,12 @@ async function onGoToDate(dateStr: string) {
       </div>
     </div>
 
-    <div class="flex-1 p-3 overflow-auto">
+    <!-- Agenda mode: chronological upcoming-events list instead of the grid -->
+    <EventAgenda
+      v-if="mode === 'agenda'"
+      @open-event="openEvent"
+    />
+    <div v-else class="flex-1 p-3 overflow-auto">
       <!-- Day name headers -->
       <div class="grid grid-cols-7 mb-0.5">
         <div
