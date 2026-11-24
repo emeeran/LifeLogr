@@ -26,6 +26,7 @@ import secrets
 import time
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -88,7 +89,7 @@ def hkdf_session_key(secret: bytes, client_nonce: bytes, server_nonce: bytes) ->
     return hk.derive(secret)
 
 
-def seal(session_key: bytes, aad: str, payload: dict) -> dict:
+def seal(session_key: bytes, aad: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Encrypt a JSON payload into the wire envelope."""
     nonce = secrets.token_bytes(12)
     ct = AESGCM(session_key).encrypt(nonce, json.dumps(payload).encode(), aad.encode())
@@ -99,7 +100,7 @@ def seal(session_key: bytes, aad: str, payload: dict) -> dict:
     }
 
 
-def open_envelope(session_key: bytes, aad: str, envelope: dict) -> dict:
+def open_envelope(session_key: bytes, aad: str, envelope: dict[str, Any]) -> dict[str, Any]:
     """Decrypt + verify an envelope; raise SyncError on tamper/replay shape."""
     try:
         nonce = base64.b64decode(envelope["nonce"])
@@ -112,15 +113,15 @@ def open_envelope(session_key: bytes, aad: str, envelope: dict) -> dict:
         pt = AESGCM(session_key).decrypt(nonce, ct, aad.encode())
     except InvalidTag as e:
         raise SyncError(401, "envelope authentication failed") from e
-    return json.loads(pt)
+    return cast(dict[str, Any], json.loads(pt))
 
 
 # ---------------------------------------------------------------------------
 # In-memory session store (single-process desktop; sessions die with it)
 # ---------------------------------------------------------------------------
 
-_sessions: dict[str, dict] = {}
-_pairing_state: dict[str, dict] = {}
+_sessions: dict[str, dict[str, Any]] = {}
+_pairing_state: dict[str, dict[str, Any]] = {}
 _pairing_attempts: dict[str, list[float]] = defaultdict(list)
 
 
@@ -143,7 +144,7 @@ def _new_pairing_salt() -> str:
 # ---------------------------------------------------------------------------
 
 
-async def pair_init(db: AsyncSession, device_name: str) -> dict:
+async def pair_init(db: AsyncSession, device_name: str) -> dict[str, Any]:
     """Desktop displays the code + QR; this opens the pairing window."""
     pairing_id = secrets.token_hex(8)
     salt = _new_pairing_salt()
@@ -155,7 +156,7 @@ async def pair_init(db: AsyncSession, device_name: str) -> dict:
     return {"pairing_id": pairing_id, "salt": salt}
 
 
-async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str) -> dict:
+async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str) -> dict[str, Any]:
     """Phone proved knowledge of the code → store the device (verifier only)."""
     entry = _pairing_state.pop(pairing_id, None)
     if entry is None or time.monotonic() - entry["created"] > 300:
@@ -181,7 +182,7 @@ async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str)
     return {"device_id": device.id, "kdf_confirmation": proof_of(secret, "confirmed")}
 
 
-async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, proof: str) -> dict:
+async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, proof: str) -> dict[str, Any]:
     device = (await db.execute(select(SyncDevice).where(SyncDevice.id == device_id))).scalar_one_or_none()
     if device is None or device.revoked_at is not None:
         raise SyncError(401, "unknown or revoked device")
@@ -213,7 +214,7 @@ async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, 
     }
 
 
-async def _session(db: AsyncSession, session_id: str, envelope: dict) -> tuple[dict, SyncDevice, str]:
+async def _session(db: AsyncSession, session_id: str, envelope: dict[str, Any]) -> tuple[dict[str, Any], SyncDevice, str]:
     """Validate session + counter, open the envelope → (payload, device, aad)."""
     sess = _sessions.get(session_id)
     if sess is None or time.monotonic() > sess["expires"]:
@@ -241,7 +242,7 @@ async def _session(db: AsyncSession, session_id: str, envelope: dict) -> tuple[d
     return payload, device, aad
 
 
-def seal_response(session_id: str, payload: dict) -> dict:
+def seal_response(session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Envelope a response body; AAD namespace keeps request/reply distinct."""
     sess = _sessions[session_id]
     sess["resp_counter"] += 1
@@ -259,7 +260,7 @@ async def revoke_device(db: AsyncSession, device_id: int) -> None:
         _sessions.pop(sid, None)
 
 
-async def list_devices(db: AsyncSession) -> list[dict]:
+async def list_devices(db: AsyncSession) -> list[dict[str, Any]]:
     rows = (await db.execute(select(SyncDevice).order_by(SyncDevice.paired_at))).scalars().all()
     return [
         {
@@ -282,7 +283,7 @@ def media_secret_key() -> str:
 # Pull: changes since cursor
 # ---------------------------------------------------------------------------
 
-_SYNC_TABLES = {
+_SYNC_TABLES: dict[str, Any] = {
     "entries": Entry,
     "tags": Tag,
     "entry_tags": EntryTag,
@@ -297,11 +298,11 @@ _SYNC_TABLES = {
 }
 
 
-def _row_to_dict(row, model) -> dict:
+def _row_to_dict(row: Any, model: Any) -> dict[str, Any]:
     return {c.name: getattr(row, c.name) for c in model.__table__.columns}
 
 
-async def changes(db: AsyncSession, cursor: str, entity: str) -> dict:
+async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
     """All rows of `entity` with updated_at > cursor + tombstones since."""
     model = _SYNC_TABLES.get(entity)
     if model is None:
@@ -345,7 +346,7 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict:
             "tombstone_cursor": str(tomb_new) if page_cursor == cursor else ""}
 
 
-async def media_manifest(db: AsyncSession) -> list[dict]:
+async def media_manifest(db: AsyncSession) -> list[dict[str, Any]]:
     rows = (
         await db.execute(
             select(Media.id, Media.uuid, Media.storage_path, Media.file_size, Media.media_type).where(
@@ -383,7 +384,7 @@ _FIELD_GROUPS = {
 }
 
 
-async def push(db: AsyncSession, changes_in: list[dict]) -> list[dict]:
+async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Apply phone-side changes; per-field-group LWW with merge markers.
 
     v1 push covers entries + notes (the user-authored entities with soft
@@ -437,7 +438,7 @@ async def push(db: AsyncSession, changes_in: list[dict]) -> list[dict]:
                 }
             )
             continue
-        allowed = set(_FIELD_GROUPS[entity].get(field_group, ()))
+        allowed = set(_FIELD_GROUPS[entity].get(field_group or "", ()))
         for k, v in data.items():
             if k in allowed:
                 # JSON carries dates as ISO strings — coerce for Date columns.
@@ -455,7 +456,7 @@ async def push(db: AsyncSession, changes_in: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-async def bootstrap_manifest(db: AsyncSession) -> dict:
+async def bootstrap_manifest(db: AsyncSession) -> dict[str, Any]:
     counts = {}
     for entity, model in _SYNC_TABLES.items():
         counts[entity] = (
@@ -467,7 +468,7 @@ async def bootstrap_manifest(db: AsyncSession) -> dict:
     return {"entities": counts, "cursor": cursor}
 
 
-async def bootstrap_entity(db: AsyncSession, entity: str, offset: int, limit: int) -> dict:
+async def bootstrap_entity(db: AsyncSession, entity: str, offset: int, limit: int) -> dict[str, Any]:
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")

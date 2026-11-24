@@ -476,7 +476,7 @@ class EntryService:
         # need no hook: notes have no hard-delete path today.
         await self.db.execute(
             update(Task)
-            .where(Task.linked_entity_type == "entry", Task.linked_entity_id.in_(entry_ids))  # type: ignore[arg-type]
+            .where(Task.linked_entity_type == "entry", Task.linked_entity_id.in_(entry_ids))
             .values(linked_entity_type=None, linked_entity_id=None)
         )
 

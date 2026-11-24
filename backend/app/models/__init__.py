@@ -45,6 +45,8 @@ __all__ = [
     "NoteMedia",
     "NotePage",
     "NoteTag",
+    "SyncDevice",
+    "SyncTombstone",
     "Tag",
     "Task",
     "Template",

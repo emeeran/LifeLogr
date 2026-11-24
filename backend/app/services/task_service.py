@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -164,7 +164,7 @@ class TaskService:
         expired = set(result.scalars().all())
         if not expired:
             return 0
-        await self.db.execute(Task.__table__.delete().where(Task.id.in_(expired)))
+        await self.db.execute(delete(Task).where(Task.id.in_(expired)))
         await self.db.commit()
         logger.info("Purged %d expired task(s) from trash", len(expired))
         return len(expired)
@@ -251,7 +251,7 @@ class TaskService:
     async def _next_position(self, parent_id: int | None) -> float:
         """One past the current max sibling position (append at the end)."""
         q = select(func.coalesce(func.max(Task.position), 0)).where(
-            Task.parent_id == parent_id  # type: ignore[arg-type]
+            Task.parent_id == parent_id
         )
         return float((await self.db.execute(q)).scalar_one()) + 1.0
 
@@ -269,7 +269,7 @@ class TaskService:
         while frontier:
             rows = (
                 await self.db.execute(
-                    select(Task.id).where(Task.parent_id.in_(frontier))  # type: ignore[arg-type]
+                    select(Task.id).where(Task.parent_id.in_(frontier))
                 )
             ).scalars().all()
             new = {r for r in rows if r not in ids}

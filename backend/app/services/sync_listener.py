@@ -12,8 +12,10 @@ import threading
 
 import logging
 
+from collections.abc import Awaitable, Callable
+
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 
 from app.core.config import settings
 from app.routers.sync import router as sync_router
@@ -29,7 +31,9 @@ def _build_app() -> FastAPI:
     app = FastAPI(title="LifeLogr Sync", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
-    async def _log_requests(request, call_next):
+    async def _log_requests(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         import time as _time
 
         t0 = _time.monotonic()
@@ -91,7 +95,7 @@ class SyncListener:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(("10.255.255.255", 1))  # no packets leave; routing table only
-            return s.getsockname()[0]
+            return str(s.getsockname()[0])
         except OSError:
             return None
         finally:

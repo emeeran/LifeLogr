@@ -88,7 +88,6 @@ class TestReorder:
             ]},
         )
         assert resp.status_code == 200
-        got_a = (await client.get(f"/api/v1/tasks/{a['id']}")).json()
         got_b = (await client.get(f"/api/v1/tasks/{b['id']}")).json()
         assert got_b["parent_id"] == a["id"]
         assert got_b["position"] == 1.0

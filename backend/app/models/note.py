@@ -166,9 +166,6 @@ class NotePage(Base):
     uuid: Mapped[str | None] = mapped_column(
         String(36), default=lambda: uuid4().hex, unique=True, nullable=True
     )
-    uuid: Mapped[str | None] = mapped_column(
-        String(36), default=lambda: uuid4().hex, unique=True, nullable=True
-    )
     note_id: Mapped[int] = mapped_column(ForeignKey("notes.id", ondelete="CASCADE"), nullable=False)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     body: Mapped[str] = mapped_column(String, nullable=False, default="")

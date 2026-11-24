@@ -357,7 +357,7 @@ async def update_storage_path(
 
 
 @router.put("/device-sync")
-async def set_device_sync(data: dict) -> dict[str, object]:
+async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     """Toggle the device-sync LAN listener (D4, default off).
 
     The change applies immediately; it is session-scoped until the runtime

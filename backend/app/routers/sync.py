@@ -7,6 +7,8 @@ listener serves only this router, so nothing leaks unencrypted (FR-24).
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +33,7 @@ def _sync_error(e: SyncError) -> HTTPException:
 
 
 @router.post("/pair/init")
-async def pair_init(payload: dict, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
+async def pair_init(payload: dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Generate a pairing code. Only reachable from loopback — the desktop's
     own settings UI calls this; a LAN caller must never see the code."""
     host = (request.client.host if request.client else "") or ""
@@ -45,7 +47,7 @@ async def pair_init(payload: dict, request: Request, db: AsyncSession = Depends(
 
 
 @router.post("/pair/confirm")
-async def pair_confirm(payload: dict, db: AsyncSession = Depends(get_db)) -> dict:
+async def pair_confirm(payload: dict[str, Any], db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     try:
         return await sync_service.pair_confirm(
             db,
@@ -58,7 +60,7 @@ async def pair_confirm(payload: dict, db: AsyncSession = Depends(get_db)) -> dic
 
 
 @router.post("/session/open")
-async def session_open(payload: dict, db: AsyncSession = Depends(get_db)) -> dict:
+async def session_open(payload: dict[str, Any], db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     try:
         return await sync_service.session_open(
             db,
@@ -77,7 +79,7 @@ async def _open_session_payload(
     request: Request,
     x_sync_session: str,
     db: AsyncSession,
-) -> tuple[str, dict]:
+) -> tuple[str, dict[str, Any]]:
     body = await request.json()
     try:
         payload, _device, _aad = await sync_service._session(
@@ -89,13 +91,13 @@ async def _open_session_payload(
 
 
 @router.post("/secret/media")
-async def secret_media(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict:
+async def secret_media(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)
     return sync_service.seal_response(session_id, {"secret_key": sync_service.media_secret_key()})
 
 
 @router.post("/changes")
-async def changes(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict:
+async def changes(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
         result = await sync_service.changes(db, str(payload.get("cursor", "")), str(payload.get("entity", "")))
@@ -105,26 +107,26 @@ async def changes(request: Request, x_sync_session: str = Header(default=""), db
 
 
 @router.post("/push")
-async def push(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict:
+async def push(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     results = await sync_service.push(db, payload.get("changes", []))
     return sync_service.seal_response(session_id, {"results": results})
 
 
 @router.post("/media/manifest")
-async def media_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict:
+async def media_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)
     return sync_service.seal_response(session_id, {"items": await sync_service.media_manifest(db)})
 
 
 @router.post("/bootstrap/manifest")
-async def bootstrap_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict:
+async def bootstrap_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)
     return sync_service.seal_response(session_id, await sync_service.bootstrap_manifest(db))
 
 
 @router.post("/bootstrap/{entity}")
-async def bootstrap_entity(entity: str, request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict:
+async def bootstrap_entity(entity: str, request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
         result = await sync_service.bootstrap_entity(
@@ -136,13 +138,13 @@ async def bootstrap_entity(entity: str, request: Request, x_sync_session: str = 
 
 
 @router.get("/devices")
-async def devices(db: AsyncSession = Depends(get_db)) -> list[dict]:
+async def devices(db: AsyncSession = Depends(get_db)) -> list[dict[str, Any]]:
     # Desktop-local management UI (Settings → Devices) — loopback use.
     return await sync_service.list_devices(db)
 
 
 @router.post("/devices/{device_id}/revoke")
-async def revoke(device_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+async def revoke(device_id: int, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     try:
         await sync_service.revoke_device(db, device_id)
     except SyncError as e:
