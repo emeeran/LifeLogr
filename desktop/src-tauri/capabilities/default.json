@@ -16,12 +16,12 @@
     "dialog:allow-save",
     {
       "identifier": "fs:allow-read-file",
-      "allow": [{ "path": "$HOME/**" }, { "path": "$TEMP/**" }],
+      "description": "Read files the user picked in a dialog this session — the dialog plugin adds each picked path to the runtime fs scope. No static paths: the webview cannot read anything the user did not explicitly choose.",
       "require_literal_leading_dot": false
     },
     {
       "identifier": "fs:allow-write-file",
-      "allow": [{ "path": "$HOME/**" }, { "path": "$TEMP/**" }],
+      "description": "Write files the user picked in a Save dialog this session (runtime-scoped the same way). Large transfers stream through the Rust shell's save_url_as/upload_file_as instead.",
       "require_literal_leading_dot": false
     },
     "clipboard-manager:allow-read-image",

@@ -5,6 +5,13 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Cancel superseded runs, but never cancel in-flight work on main — that run is
+# the record other workflows gate on. (Tags cancel a superseded build of the
+# same re-pushed tag, which is what we want.)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 # contents: write — build-linux creates the GitHub Release + tag on version tags.
 # actions: write — actions/upload-artifact@v4 needs it on every job.
 permissions:
@@ -26,6 +33,11 @@ jobs:
     # Pinned: the deb targets Ubuntu 24.04 and the snip feature needs
     # libpipewire-0.3-dev, whose pkg-config name drifted on newer runners.
     runs-on: ubuntu-24.04
+    env:
+      # Presence flag for the release-signing secret: `secrets` cannot be
+      # referenced directly in a step `if:`, so map it to a plain env var here
+      # and let the signing steps below test env.HAS_GPG_KEY == 'true'.
+      HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +67,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev \
-            libgbm-dev upx-ucl
+            libgbm-dev
 
       - name: Build frontend
         run: |
@@ -115,12 +127,53 @@ jobs:
           name: linux-checksums
           path: checksums.txt
 
+      # ── Detached GPG signature for checksums.txt ──
+      # Pairs with the sha256 list: a detached ASCII-armored signature lets
+      # anyone verify checksums.txt out-of-band before trusting an installer.
+      #
+      # Two repo secrets drive this (Settings → Secrets and variables →
+      # Actions):
+      #   GPG_PRIVATE_KEY — ASCII-armored private key used to sign releases:
+      #       gpg --armor --export-secret-keys <keyid>
+      #   GPG_PASSPHRASE  — that key's passphrase. Leave unset for an
+      #       unprotected key; the loopback pinentry handles both cases.
+      #
+      # When GPG_PRIVATE_KEY is absent (forks, first runs) the release is
+      # published unsigned — that is the notice below, not a failure.
+      - name: Sign checksums.txt (detached GPG)
+        if: env.HAS_GPG_KEY == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase "$GPG_PASSPHRASE" \
+            --detach-sign --armor --output checksums.txt.asc checksums.txt
+          # Fail here rather than shipping a signature nobody can verify.
+          gpg --verify checksums.txt.asc checksums.txt
+
+      - name: Notice — checksums published unsigned (no GPG key configured)
+        if: env.HAS_GPG_KEY != 'true'
+        run: |
+          echo "::notice::GPG_PRIVATE_KEY secret is not set — checksums.txt will be published without a signature."
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_GPG_KEY == 'true'
+        with:
+          name: linux-checksums-signature
+          path: checksums.txt.asc
+
       - name: Attach checksums.txt to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: checksums.txt
+          # checksums.txt.asc only exists when the signing step ran; unmatched
+          # entries in this list are skipped (fail_on_unmatched_files is off).
+          files: |
+            checksums.txt
+            checksums.txt.asc
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -128,4 +181,80 @@ jobs:
       # would go here — docker/build-push-action@v6 against ghcr.io/<owner>/
       # lifelogr, tagged with the version and `latest`, pushing the same
       # checksum treatment (cosign sign / digest export) for the image.
+
+  # ── Install smoke (deb + AppImage) ──
+  # A green build only proves the bundlers ran; this proves the artifacts a
+  # user downloads actually install and boot. It runs in the distro the deb
+  # targets (ubuntu:24.04) rather than on the runner, so dpkg behaves like it
+  # does on a user machine. The Tauri GUI needs a display, so the smoke
+  # launches the packaged backend sidecar directly — that binary IS the
+  # /health server the shell spawns (scripts/sidecar-health-smoke.sh, which
+  # mirrors spawn_sidecar's args + env).
+  install-smoke:
+    needs: [build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ubuntu:24.04
+    steps:
+      # The stock ubuntu image ships neither curl nor git (checkout needs it),
+      # and pgrep (procps) backs the smoke's orphan assertion.
+      - name: Install container tooling
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            curl ca-certificates procps git
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: packages
+
+      - name: Install the desktop .deb
+        run: |
+          DEB="$(find packages -type f -name '*.deb' | head -n1)"
+          [ -n "$DEB" ] || { echo "no .deb found in the linux-packages artifact" >&2; exit 1; }
+          echo "Installing $DEB"
+          # Pre-install the deb's Depends (tauri.conf.json
+          # bundle.linux.deb.depends: libportaudio2, the gstreamer plugin set,
+          # tesseract-ocr + eng, lsof), then run the README's documented user
+          # flow: dpkg -i, `apt-get install -f` for anything still missing.
+          apt-get install -y --no-install-recommends \
+            libportaudio2 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav \
+            tesseract-ocr tesseract-ocr-eng lsof
+          dpkg -i "$DEB"
+          apt-get -f install -y
+          # Assert the install, not just dpkg's exit code: "install ok
+          # installed" and a dependency-clean dpkg state.
+          dpkg -s lifelogr
+          dpkg -s lifelogr | grep -q '^Status: install ok installed'
+          apt-get check
+          # Tauri places the shell and the externalBin sidecar side by side in
+          # /usr/bin, stripping the target triple from the sidecar's name
+          # (lifelogr-backend-x86_64-unknown-linux-gnu → lifelogr-backend).
+          test -x /usr/bin/lifelogr
+          test -x /usr/bin/lifelogr-backend
+
+      - name: Smoke the .deb — packaged sidecar /health + clean shutdown
+        run: timeout 240 bash scripts/sidecar-health-smoke.sh /usr/bin/lifelogr-backend 18765
+
+      - name: Smoke the AppImage — packaged sidecar /health + clean shutdown
+        run: |
+          APPIMAGE="$(find packages -type f -name '*.AppImage' | head -n1)"
+          [ -n "$APPIMAGE" ] || { echo "no .AppImage found in the linux-packages artifact" >&2; exit 1; }
+          # Containers have no FUSE, so extract instead of mounting
+          # (--appimage-extract needs no FUSE). Running the AppImage itself
+          # would launch the GUI (no display here), but the sidecar bundled in
+          # squashfs-root/usr/bin is the exact binary the deb test ran, so
+          # launch it directly with the same smoke.
+          chmod +x "$APPIMAGE"
+          "$APPIMAGE" --appimage-extract >/dev/null
+          BIN="$(find squashfs-root -type f -name 'lifelogr-backend' | head -n1)"
+          [ -n "$BIN" ] || { echo "no lifelogr-backend inside the extracted AppImage" >&2; exit 1; }
+          timeout 240 bash scripts/sidecar-health-smoke.sh "$BIN" 18765
 

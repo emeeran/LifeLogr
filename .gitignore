@@ -70,6 +70,9 @@ node_modules/
 #Ignore vscode AI rules
 .github/instructions/codacy.instructions.md
 
+# Claude Code local rules (internal agent tooling, not product)
+.claude/
+
 # Local model artifacts (never commit)
 backend/models/
 

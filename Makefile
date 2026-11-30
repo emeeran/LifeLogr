@@ -30,8 +30,18 @@ setup:
 	cd $(BACKEND) && $(UV) sync --frozen
 	cd $(FE) && npm ci
 
+# The SPA catch-all tests need frontend/dist to exist — CI stubs a minimal
+# dist in the backend job (see "Stub frontend dist for SPA tests" in
+# .github/workflows/ci.yml), so mirror the exact same stub here before pytest.
+# Guarded on index.html: idempotent, and a real `make fe-build` dist is never
+# clobbered.
 test:
-	cd $(BACKEND) && $(UV) run pytest tests/ -v --tb=short
+	cd $(BACKEND) && \
+	  if [ ! -f ../frontend/dist/index.html ]; then \
+	    mkdir -p ../frontend/dist/assets; \
+	    printf '<!doctype html><html></html>' > ../frontend/dist/index.html; \
+	  fi && \
+	  $(UV) run pytest tests/ -v --tb=short
 
 lint:
 	cd $(BACKEND) && $(UV) run ruff check . && $(UV) run mypy app/
@@ -42,8 +52,9 @@ fe-test:
 fe-typecheck:
 	cd $(FE) && ./node_modules/.bin/vue-tsc -b
 
+# Mirrors frontend/package.json's `lint` script (and CI): lint src AND tests.
 fe-lint:
-	cd $(FE) && if [ -x ./node_modules/.bin/eslint ]; then ./node_modules/.bin/eslint src; else echo "eslint not installed — run: cd frontend && npm install -D eslint eslint-plugin-vue"; fi
+	cd $(FE) && if [ -x ./node_modules/.bin/eslint ]; then ./node_modules/.bin/eslint src tests; else echo "eslint not installed — run: cd frontend && npm install -D eslint eslint-plugin-vue"; fi
 
 fe-build:
 	cd $(FE) && npm run build

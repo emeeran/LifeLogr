@@ -5,6 +5,13 @@ on:
   push:
     branches: [main, master]
   workflow_call: # lets Build & Release gate installer builds on these tests
+  workflow_dispatch: # manual trigger — also enables the full web-deb build job
+
+# Cancel superseded runs (PRs, non-default branches); an in-flight run on main
+# is never cancelled — it is the record Build & Release gates releases on.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   backend:
@@ -82,7 +89,9 @@ jobs:
       - name: Build
         run: npm run build
 
-  e2e-settings:
+  e2e:
+    # All 6 Playwright specs (frontend/tests/*.spec.ts): settings, entries,
+    # recordings, media-resize, trash-and-shell, blank-screen.
     # Playwright has no chromium build for ubuntu 26.04 (current ubuntu-latest);
     # pin to 24.04 until it ships one.
     runs-on: ubuntu-24.04
@@ -132,9 +141,11 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright e2e tests
-        # settings = UI smoke; entries = create→search round-trip; recordings =
-        # type → autosave → recorder arms — all through the real backend, so a
-        # dead/wrong backend fails the suite.
+        # All 6 specs run against the real backend, so a dead/wrong backend
+        # fails the suite: blank-screen = the SPA actually mounts; entries =
+        # create→search round-trip; media-resize = attachment/thumbnail flow;
+        # recordings = type → autosave → recorder arms; settings = UI smoke;
+        # trash-and-shell = soft-delete restore + SPA shell routes.
         run: npm run test:e2e -- --reporter=line
 
   # Version is duplicated in 4 source files (see `make bump`); fail the build on
@@ -143,8 +154,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # `make docs-check` reads the version with node (frontend/package.json is
+      # the source of truth) — same Node version the frontend jobs pin.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - name: All five version sources must agree
         run: python scripts/check_version.py
+      - name: Docs reference the release version
+        run: make docs-check
 
   # Compile the Tauri/Rust shell on every PR — a Rust break otherwise only
   # surfaces at tag time in Build & Release.
@@ -170,4 +188,88 @@ jobs:
           touch lifelogr-backend-x86_64-unknown-linux-gnu
           cargo check
 
+  # ── Web .deb (community-supported packaging) ──
+  # Keep scripts/build-web-deb.sh from bitrotting silently. The full build
+  # needs npm ci + a Vite build + uv's locked export (network-heavy), so it is
+  # gated behind a manual workflow_dispatch; the cheap checks run on every
+  # push and PR.
+  web-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: bash syntax check
+        run: |
+          bash -n scripts/build-web-deb.sh
+          bash -n scripts/sidecar-health-smoke.sh
+
+      # shellcheck is preinstalled on ubuntu runners (0.9 on 24.04, 0.11 on
+      # 26.04). No suppressions are needed: both scripts pass clean.
+      - name: shellcheck
+        run: |
+          shellcheck scripts/build-web-deb.sh
+          shellcheck scripts/sidecar-health-smoke.sh
+
+  # Full web-deb build + dpkg-deb metadata validation. Manual only
+  # (Actions tab → CI → Run workflow) so routine pushes don't pay for the
+  # npm/uv bundling.
+  web-deb-build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Build the web .deb
+        run: bash scripts/build-web-deb.sh
+
+      - name: Validate the package metadata
+        run: |
+          DEB="$(find dist -maxdepth 1 -type f -name 'lifelogr-web_*.deb' | head -n1)"
+          [ -n "$DEB" ] || { echo "no web .deb produced" >&2; exit 1; }
+          dpkg-deb --info "$DEB"
+          # What the package's own postinst and launcher rely on: the
+          # launcher, the venv-setup helper, the bundled uv, the backend
+          # payload, and the built SPA. Assert each entry by name so a
+          # missing file fails with its name in the log.
+          LISTING="$(dpkg-deb --contents "$DEB")"
+          for path in \
+            opt/lifelogr/bin/lifelogr \
+            opt/lifelogr/bin/lifelogr-setup \
+            opt/lifelogr/bin/uv \
+            opt/lifelogr/backend/requirements.txt \
+            opt/lifelogr/backend/app/main.py \
+            opt/lifelogr/frontend/dist/index.html; do
+            if ! echo "$LISTING" | grep -q "\./${path}\$"; then
+              echo "web .deb is missing: $path" >&2
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-deb
+          path: dist/lifelogr-web_*.deb
+          retention-days: 7
+
+  # Validate the Dockerfile path (the docker-compose deploy story) — build
+  # only, never push. The Dockerfile needs no build args or secrets: it COPYs
+  # only tracked files (backend/.env is deliberately never copied in) and
+  # pins its base images by tag. No other heavy job in this workflow is
+  # branch-gated, so this one isn't either.
+  docker-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build (no push)
+        run: docker build -t lifelogr-ci .
 
