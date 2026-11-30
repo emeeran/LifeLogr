@@ -25,6 +25,9 @@ class NoteMedia(Base):
     __table_args__ = (
         CheckConstraint("file_size <= 26214400", name="max_note_media_size"),
         Index("ix_note_media_note_id", "note_id"),
+        # Keyset-pull ordering: the incremental pull walks (updated_at, id) —
+        # keep it an index walk, not a scan+sort per page.
+        Index("ix_note_media_updated", "updated_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -41,6 +44,13 @@ class NoteMedia(Base):
     caption: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
+    )
+    # Mobile-sync pull cursor: without updated_at every pull re-sent the first
+    # 50 rows by id and the cursor never advanced, so attachments past id 50
+    # never reached the phone. Legacy rows are backfilled from created_at by
+    # the boot migration.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     note: Mapped["Note"] = relationship(back_populates="media")  # noqa: F821

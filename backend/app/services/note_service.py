@@ -164,7 +164,12 @@ class NoteService:
     async def update(self, note_id: int, data: NoteUpdate) -> Note:
         """Update note fields and/or tags of an existing note."""
         note = await self.get(note_id)
-        if data.title is not None:
+        # Absent-vs-null PATCH semantics (mood's contract in the entry
+        # service, spec §9 ED10): a field the client SENDS as null clears it
+        # (``null to clear`` per the schema), an absent field stays
+        # untouched. body keeps the `is not None` gate — its column is NOT
+        # NULL, and the tag re-derivation + re-embed hooks below key off it.
+        if "title" in data.model_fields_set:
             note.title = data.title
         if data.body is not None:
             note.body = data.body
@@ -214,8 +219,9 @@ class NoteService:
         await self.db.refresh(note)
         # Re-embed only when the embedded text (title/body) actually changed —
         # a stale vector is worse than none, but re-embedding on a pin/folder
-        # toggle just burns a local-model call.
-        if data.body is not None or data.title is not None:
+        # toggle just burns a local-model call. Title uses fields_set, not a
+        # null check, so an explicit title clear re-embeds too.
+        if data.body is not None or "title" in data.model_fields_set:
             self._schedule_embedding(note)
         return note
 
@@ -623,3 +629,82 @@ class NoteService:
         if not folder:
             raise NotFoundError(f"Note folder {folder_id} not found")
         return folder
+
+    async def purge_expired_trash(self) -> int:
+        """Hard-delete notes soft-deleted past ``TRASH_RETENTION_DAYS``.
+
+        Same contract as the entry/task/event sweeps (wired into the scheduler's
+        daily trash purge): retention 0 disables the sweep entirely, notes
+        deleted inside the window stay restorable. Set-based — one query for
+        the expired ids, explicit child deletes, one commit, then the file
+        sweep. FTS needs no manual fixup: the ``fts_note_ad`` trigger removes
+        the row from ``notes_fts`` on the hard delete itself (soft delete
+        already dropped it via ``fts_note_soft_del``).
+        """
+        from datetime import timedelta
+
+        from sqlalchemy import delete
+
+        from app.core.config import settings
+        from app.models.embedding import NoteEmbedding
+        from app.models.note_media import NoteMedia
+        from app.models.task import Task
+
+        if settings.TRASH_RETENTION_DAYS <= 0:
+            return 0
+        cutoff = datetime.now(timezone.utc) - timedelta(days=settings.TRASH_RETENTION_DAYS)
+        result = await self.db.execute(
+            select(Note.id).where(Note.is_deleted == True, Note.deleted_at < cutoff)  # noqa: E712
+        )
+        expired_ids = set(result.scalars().all())
+        if not expired_ids:
+            return 0
+
+        # Attachment paths must be collected before the rows go — the file
+        # sweep runs after the commit, when the rows are already gone.
+        media_list = (
+            (await self.db.execute(select(NoteMedia).where(NoteMedia.note_id.in_(expired_ids))))
+            .scalars()
+            .all()
+        )
+        # Explicit child deletes rather than trusting CASCADE: note_tags /
+        # note_pages / note_media / note_embeddings carry CASCADE in the
+        # current models, but inline migrations never rebuild tables, so an
+        # older schema generation may lack the clause — the exact drift
+        # ``EntryService._bulk_delete_children`` defends against. Deleting
+        # first is a no-op when the FK does cascade.
+        await self.db.execute(delete(NoteTag).where(NoteTag.note_id.in_(expired_ids)))
+        await self.db.execute(delete(NotePage).where(NotePage.note_id.in_(expired_ids)))
+        await self.db.execute(delete(NoteMedia).where(NoteMedia.note_id.in_(expired_ids)))
+        await self.db.execute(delete(NoteEmbedding).where(NoteEmbedding.note_id.in_(expired_ids)))
+        # Tasks link to notes polymorphically with no DB FK (plan D6) — clear
+        # the soft links so no task points at a purged note. This hook didn't
+        # exist before because notes had no hard-delete path at all.
+        await self.db.execute(
+            update(Task)
+            .where(Task.linked_entity_type == "note", Task.linked_entity_id.in_(expired_ids))
+            .values(linked_entity_type=None, linked_entity_id=None)
+        )
+        await self.db.execute(delete(Note).where(Note.id.in_(expired_ids)))
+        await self.db.commit()
+
+        # Files are unlinked only AFTER the commit succeeds (the ordering rule
+        # every purge path follows): a failed commit must never leave live
+        # rows pointing at missing files. Failures log, never raise.
+        from app.services.media_service import unlink_media_file
+
+        for media in media_list:
+            unlink_media_file(settings.MEDIA_DIR / media.storage_path, context="note media")
+        for note_id in expired_ids:
+            # Best-effort vector-cache drop (same as soft_delete; the cache
+            # self-heals on any divergence, so a miss here is not fatal).
+            try:
+                from app.services.semantic_cache import get_note_semantic_cache
+
+                get_note_semantic_cache().remove_entry(note_id)
+            except Exception:
+                logger.warning(
+                    "Failed to drop note %d from semantic cache", note_id, exc_info=True
+                )
+        logger.info("Purged %d expired trash notes", len(expired_ids))
+        return len(expired_ids)

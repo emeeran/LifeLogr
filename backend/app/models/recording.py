@@ -21,6 +21,9 @@ class VoiceRecording(Base):
     __table_args__ = (
         Index("ix_voice_recordings_entry_id", "entry_id"),
         Index("ix_voice_recordings_media_id", "media_id"),
+        # Keyset-pull ordering: the incremental pull walks (updated_at, id) —
+        # keep it an index walk, not a scan+sort per page.
+        Index("ix_voice_recordings_updated", "updated_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -48,6 +51,13 @@ class VoiceRecording(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
+    )
+    # Mobile-sync pull cursor: without updated_at every pull re-sent the first
+    # 50 rows by id and the cursor never advanced, so clips past id 50 never
+    # reached the phone. Legacy rows are backfilled from created_at by the
+    # boot migration.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     entry: Mapped["Entry"] = relationship(back_populates="recordings")  # noqa: F821

@@ -44,6 +44,7 @@ from app.models.recording import VoiceRecording
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
 from app.models.template import Template
+from app.services.entry_service import _word_count
 
 logger = logging.getLogger(__name__)
 
@@ -214,8 +215,15 @@ async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, 
     }
 
 
-async def _session(db: AsyncSession, session_id: str, envelope: dict[str, Any]) -> tuple[dict[str, Any], SyncDevice, str]:
-    """Validate session + counter, open the envelope → (payload, device, aad)."""
+async def open_session_envelope(
+    db: AsyncSession, session_id: str, envelope: dict[str, Any]
+) -> tuple[dict[str, Any], SyncDevice, str]:
+    """Validate session + counter, open the envelope → (payload, device, aad).
+
+    Public because the router calls it for every session-scoped route (the
+    sync protocol's one request-decryption entry point); ``session_open``
+    above is the *creation* side of the same handshake.
+    """
     sess = _sessions.get(session_id)
     if sess is None or time.monotonic() > sess["expires"]:
         raise SyncError(401, "session expired — reopen")
@@ -302,32 +310,125 @@ def _row_to_dict(row: Any, model: Any) -> dict[str, Any]:
     return {c.name: getattr(row, c.name) for c in model.__table__.columns}
 
 
+# Pull page size: the phone pages with the returned cursor until an empty
+# page, so this only bounds per-request work.
+_PAGE_SIZE = 50
+
+# Tombstone pulls share the 500-row cap the trash listings use: a purge-heavy
+# week (mass entry purge, tag cleanup) can write thousands of tombstones, and
+# the pull must not drag them all into one response. Oldest-first + the
+# returned ``tombstone_cursor`` let the phone page through the backlog exactly
+# the way it pages entity rows.
+_TOMBSTONE_CAP = 500
+
+# Keyset tiebreaker per entity: ``id`` where the table has one; the two
+# composite-keyed junctions have no ``id`` column at all (the pre-fix code
+# ordered by a nonexistent "entry_tags.id") — their (parent, tag) pair is the
+# unique key the cursor can resume from.
+_KEYSET_KEYS: dict[str, tuple[str, ...]] = {
+    "entry_tags": ("entry_id", "tag_id"),
+    "note_tags": ("note_id", "tag_id"),
+}
+
+# Entities pulled with a raw query instead of the ORM: note_tags' updated_at
+# arrives via the boot migration only, and its ORM mapping in models/note.py
+# does not declare the column — the ORM entity cannot select it.
+_RAW_PULL_TABLES = frozenset({"note_tags"})
+
+
+def _parse_pull_cursor(cursor: str, width: int) -> tuple[str, list[int]]:
+    """Split a pull cursor into ``(timestamp, last-keyset-key)``.
+
+    Keyset cursors are ``"<timestamp>|<key[,key…]>"``. v1 cursors were a bare
+    timestamp; they parse as the timestamp with an all-zero key — the whole
+    boundary timestamp group is then re-pulled once (LWW-skipped downstream,
+    which the protocol already assumes for shared timestamps) instead of
+    rows being skipped. An unparseable tail degrades the same way.
+    """
+    ts, sep, key = cursor.rpartition("|")
+    if sep and key:
+        parts = key.split(",")
+        if all(p.isdigit() for p in parts):
+            return ts, [int(p) for p in parts]
+    return cursor, [0] * width
+
+
+def _keyset_condition(entity: str, keys: tuple[str, ...]) -> str:
+    """``(updated_at, keys…) > (:cur, :k0, …)`` as a lexicographic SQL predicate.
+
+    Composed from the whitelisted ``entity``/``keys`` registry — never from
+    request data — matching the text() style the rest of this module uses.
+    """
+    terms = []
+    for i, col in enumerate(keys):
+        equals = " AND ".join(f"{entity}.{keys[j]} = :k{j}" for j in range(i))
+        terms.append(f"({equals} AND {entity}.{col} > :k{i})" if equals else f"({entity}.{col} > :k{i})")
+    return f"({entity}.updated_at > :cur) OR ({entity}.updated_at = :cur AND {' OR '.join(terms)})"
+
+
 async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
-    """All rows of `entity` with updated_at > cursor + tombstones since."""
+    """All rows of `entity` after the cursor's (updated_at, key) + tombstones.
+
+    Keyset pagination: order by ``(updated_at, tiebreaker)`` and resume
+    strictly after the page's last row. The previous scheme ordered by ``id``
+    while advancing the cursor to the page's max ``updated_at`` — any row
+    with a higher id whose updated_at fell between the old cursor and that
+    max was never sent, permanently stranding it phone-side.
+    """
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")
-    cols = [c.name for c in model.__table__.columns]
-    if "updated_at" in cols:
-        stmt = select(model).where(
-            text(f"{entity}.updated_at > :cur"), text(f"{entity}.uuid IS NOT NULL")
-        )
+    keys = _KEYSET_KEYS.get(entity, ("id",))
+    cur, last_key = _parse_pull_cursor(cursor, len(keys))
+    params: dict[str, Any] = {"cur": cur, **{f"k{i}": v for i, v in enumerate(last_key)}}
+    condition = _keyset_condition(entity, keys)
+    order_cols = [f"{entity}.updated_at", *(f"{entity}.{k}" for k in keys)]
+
+    items: list[dict[str, Any]] = []
+    # The cursor's timestamp must byte-match the STORED updated_at text:
+    # SQLite holds both "…SS" (CURRENT_TIMESTAMP) and "…SS.ffffff" (ORM
+    # binds) and the keyset comparison is a string comparison, so the raw
+    # column is selected instead of re-formatting the parsed datetime —
+    # isoformat drops zero microseconds, which would make the boundary row
+    # re-match `> :cur` on every page forever.
+    last_updated: str | None = None
+    if entity in _RAW_PULL_TABLES:
+        rows = (
+            await db.execute(
+                text(
+                    f"SELECT * FROM {entity} WHERE {entity}.uuid IS NOT NULL AND {condition} "
+                    f"ORDER BY {', '.join(order_cols)} LIMIT :lim"
+                ),  # noqa: S608 — entity/condition come from the whitelist above
+                {**params, "lim": _PAGE_SIZE},
+            )
+        ).mappings().all()
+        # Raw values need none of the ORM type conversion: the junction has
+        # only int/string columns and DATETIME comes back as the ISO text the
+        # envelope wants anyway.
+        items = [dict(r) for r in rows]
+        if items:
+            last_updated = items[-1].get("updated_at")
     else:
-        # No updated_at (none left after the tags migration) — full dump.
-        stmt = select(model).where(text(f"{entity}.uuid IS NOT NULL"))
-    stmt = stmt.limit(50).order_by(text(f"{entity}.id")).params({"cur": cursor})
-    rows = (await db.execute(stmt)).scalars().all()
-    items = []
-    for r in rows:
-        d = _row_to_dict(r, model)
-        for k, v in d.items():
-            if isinstance(v, (datetime, date)):
-                d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
-        items.append(d)
+        stmt = (
+            select(model, text(f"{entity}.updated_at"))
+            .where(text(f"{entity}.uuid IS NOT NULL"), text(condition))
+            .order_by(*(text(c) for c in order_cols))
+            .limit(_PAGE_SIZE)
+            .params(params)
+        )
+        for obj, raw_updated in (await db.execute(stmt)).all():
+            d = _row_to_dict(obj, model)
+            for k, v in d.items():
+                if isinstance(v, (datetime, date)):
+                    d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
+            items.append(d)
+            last_updated = raw_updated
     tomb = (
         await db.execute(
             select(SyncTombstone)
             .where(text("sync_tombstones.deleted_at > :cur"))
+            .order_by(SyncTombstone.deleted_at)
+            .limit(_TOMBSTONE_CAP)
             .params({"cur": cursor})
         )
     ).scalars().all()
@@ -335,12 +436,13 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
         {"entity": t.entity, "uuid": t.uuid, "deleted_at": t.deleted_at.isoformat(sep=" ")}
         for t in tomb
     ]
-    # Cursor = the page's own max — the phone pages until an empty page, so
-    # the window advances with what it actually processed (rows sharing the
-    # boundary timestamp are re-pulled next run and LWW-skipped; harmless).
-    page_cursor = max(
-        (i["updated_at"] for i in items if i.get("updated_at")), default=cursor
-    )
+    # Cursor = the page's LAST row in (updated_at, key) order, so the next
+    # page resumes strictly after it — no row between the old cursor and the
+    # page max can be stranded, and rows sharing the boundary timestamp are
+    # covered by their key instead of being re-sent forever.
+    page_cursor = cursor
+    if items and last_updated:
+        page_cursor = f"{last_updated}|" + ",".join(str(items[-1][k]) for k in keys)
     tomb_new = max((t["deleted_at"] for t in tomb_items), default="")
     return {"cursor": str(page_cursor), "items": items, "tombstones": tomb_items,
             "tombstone_cursor": str(tomb_new) if page_cursor == cursor else ""}
@@ -417,6 +519,12 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 }
                 row = model(**coerced)
                 row.uuid = uuid_
+                # Phone-created entries go through no EntryService path —
+                # keep the denormalized word count in step with the body so
+                # the stats SUM (and calendar) stay exact for them too.
+                if entity == "entries":
+                    body = coerced.get("body")
+                    row.word_count = _word_count(body if isinstance(body, str) else None)
                 db.add(row)
                 await db.flush()
                 results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
@@ -434,7 +542,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 {
                     "uuid": uuid_,
                     "status": "conflict",
-                    "desktop": _row_to_dict(row) if False else {"id": row.id},
+                    "desktop": {"id": row.id},
                 }
             )
             continue
@@ -445,6 +553,11 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 if k == "entry_date" and isinstance(v, str):
                     v = datetime.strptime(v, "%Y-%m-%d").date()
                 setattr(row, k, v)
+        # Same word-count invariant as EntryService.update: re-derive whenever
+        # the body changed (push only carries plaintext entries — encryption
+        # is desktop-side and not a push field group).
+        if entity == "entries" and "body" in data:
+            row.word_count = _word_count(getattr(row, "body", None))
         await db.flush()
         results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
     await db.commit()

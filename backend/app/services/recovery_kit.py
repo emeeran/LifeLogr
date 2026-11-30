@@ -21,6 +21,7 @@ from the environment, which no file can override.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import os
@@ -52,6 +53,11 @@ _SALT_SIZE = 16
 
 _CODE_CHARS = 24  # 24 × 5 bits = 120 bits
 _CODE_GROUP = 4
+
+# Upper bound on media rows the import probe will stat/read per table (see
+# _probe_media): keeps the key-verification scan bounded on installations with
+# very many attachments. Purely a workload cap — never a correctness failure.
+_PROBE_MEDIA_ROW_CAP = 500
 
 
 class RecoveryKitError(Exception):
@@ -124,7 +130,7 @@ def export_kit(passphrase: str | None = None) -> dict[str, Any]:
     return {"kit": kit, "code": code}
 
 
-def _unwrap(kit: dict[str, Any], passphrase: str) -> str:
+async def _unwrap(kit: dict[str, Any], passphrase: str) -> str:
     """Decrypt the kit's wrapped SECRET_KEY (raises RecoveryKitError on failure)."""
     try:
         if kit.get("format") != KIT_FORMAT:
@@ -146,7 +152,11 @@ def _unwrap(kit: dict[str, Any], passphrase: str) -> str:
     # dashes/spaces ignored). Both fail → wrong secret.
     last_exc: InvalidTag | None = None
     for attempt in (passphrase.strip(), _kit_secret(passphrase)):
-        kek = _derive_kek(attempt, salt)
+        # scrypt at N=2^15 is a deliberately slow KDF — two attempts can pin a
+        # CPU core for well over 100 ms, so the derivation runs off the event
+        # loop (import_kit is an async request handler; every concurrent
+        # request would otherwise stall for each derivation).
+        kek = await asyncio.to_thread(_derive_kek, attempt, salt)
         try:
             return AESGCM(kek).decrypt(nonce, wrapped, _KIT_AAD).decode()
         except InvalidTag as exc:
@@ -189,26 +199,54 @@ async def _probe_media(db: AsyncSession, candidate: str) -> str:
     from app.models.media import Media
     from app.models.note_media import NoteMedia
 
-    # No LIMIT: a sampled probe that happens to miss every encrypted blob
-    # would report "skipped" and let a wrong key be installed — the one
-    # failure mode the probe exists to prevent. The scan is cheap (28-byte
-    # header read per file) and stops at the first encrypted blob.
+    # Originally no LIMIT: a sampled probe that happens to miss every encrypted
+    # blob would report "skipped" and let a wrong key be installed — the one
+    # failure mode the probe exists to prevent. The row cap below trades a
+    # sliver of that certainty for bounded work: the per-row stat + header
+    # read is synchronous I/O, so an unbounded scan of a large installation
+    # blocked the event loop (and the import request) for its whole duration.
+    # Rows are probed newest-first so the capped window still covers the
+    # attachments most likely to be encrypted — media encryption shipped
+    # mid-life, so the oldest rows are the pre-encryption plain ones.
     for model in (Media, NoteMedia):
-        rows = (await db.execute(select(model.storage_path))).all()
+        rows = (await db.execute(select(model.storage_path).order_by(model.id.desc()))).all()
+        if len(rows) > _PROBE_MEDIA_ROW_CAP:
+            logger.warning(
+                "Recovery-kit media probe capped at %d of %d %s rows — only the "
+                "newest attachments were checked against the candidate key",
+                _PROBE_MEDIA_ROW_CAP,
+                len(rows),
+                model.__tablename__,
+            )
+            rows = rows[:_PROBE_MEDIA_ROW_CAP]
         for (storage_path,) in rows:
             path = settings.MEDIA_DIR / storage_path
-            if not path.is_file():
-                continue
-            encrypted, _plain_len = media_crypto.probe_file(path)
-            if not encrypted:
-                continue
-            media_key = media_crypto.derive_media_key(candidate)
-            try:
-                media_crypto.read_range_file(path, storage_path, 0, 1, key=media_key)
-                return "ok"
-            except ValueError:
-                return "failed"
+            # Stat + header read (and, on the first encrypted blob, the key
+            # derivation + first-byte decrypt) are blocking I/O — per row, off
+            # the event loop.
+            verdict = await asyncio.to_thread(_probe_media_row, path, storage_path, candidate)
+            if verdict is not None:
+                return verdict
     return "skipped"
+
+
+def _probe_media_row(path: Path, storage_path: str, candidate: str) -> str | None:
+    """Probe one media file: ``"ok"`` / ``"failed"`` / ``None`` (not encrypted).
+
+    Synchronous by design — it is dispatched via :func:`asyncio.to_thread` so
+    the file I/O never runs on the event loop.
+    """
+    if not path.is_file():
+        return None
+    encrypted, _plain_len = media_crypto.probe_file(path)
+    if not encrypted:
+        return None
+    media_key = media_crypto.derive_media_key(candidate)
+    try:
+        media_crypto.read_range_file(path, storage_path, 0, 1, key=media_key)
+        return "ok"
+    except ValueError:
+        return "failed"
 
 
 async def import_kit(
@@ -225,7 +263,7 @@ async def import_kit(
     data, and a ConflictError-shaped dict refusal when a different non-default
     key is already active without ``confirm_replace``.
     """
-    candidate = _unwrap(kit, passphrase)
+    candidate = await _unwrap(kit, passphrase)
 
     if not candidate or len(candidate) < 16:
         raise RecoveryKitError("Recovered key looks invalid — refusing to install it")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any
@@ -43,7 +44,12 @@ async def upload_recording(
                 status_code=400,
                 detail="Recording is empty (0 bytes). The microphone may not have captured audio.",
             )
-        file_data = tmp_path.read_bytes()
+        # VoiceRecordingService.upload takes bytes (MediaService.upload's
+        # contract), so the spooled file must be materialised — but off the
+        # event loop: a full recording is MBs of disk I/O and read_bytes() on
+        # the loop would stall every concurrent request for the whole read
+        # (the same reason media_service pushes file I/O through to_thread).
+        file_data = await asyncio.to_thread(tmp_path.read_bytes)
     finally:
         tmp_path.unlink(missing_ok=True)
     return await svc.upload(entry_id, file.filename or "recording.mp3", file_data)

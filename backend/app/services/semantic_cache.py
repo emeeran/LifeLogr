@@ -38,8 +38,10 @@ with the database, in escalating order of trust:
    cache reloads itself before answering.
 
 (2) is what makes missed hooks self-heal instead of silently corrupting results.
-Encrypted entries keep their embeddings, so encryption needs no hook here; the
-cache simply includes them, matching the live query's ``~is_deleted`` filter.
+Encryption deletes the DB embedding row without a cache hook, so the cache can
+briefly still hold the vector — the count check drops it on the next reload,
+and the live candidate query in ``search_service`` filters ``~is_encrypted``
+too, so a stale vector can never rank.
 
 Concurrency model
 -----------------

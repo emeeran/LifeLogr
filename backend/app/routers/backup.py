@@ -47,9 +47,21 @@ async def list_backup_configs(db: AsyncSession = Depends(get_db)) -> Any:
 
 @router.post("/config/{config_id}/test")
 async def test_connection(config_id: int, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Test the cloud provider connection for a config."""
+    """Test the cloud provider connection for a config.
+
+    A provider/network failure is a *test result*, not a server error: the
+    service classifies it (same as restore) into ``BackupProviderError`` and
+    we return ``success=False`` with the provider's own message, so the
+    settings UI can show what actually went wrong instead of a blanket 500.
+    """
+    from app.services.backup_service import BackupProviderError
+
     svc = BackupService(db)
-    success = await svc.test_connection(config_id)
+    try:
+        success = await svc.test_connection(config_id)
+    except BackupProviderError as exc:
+        logger.warning("Backup config %s failed its connection test: %s", config_id, exc)
+        return {"success": False, "message": str(exc)}
     return {"success": success, "message": "Connection OK" if success else "Connection failed"}
 
 

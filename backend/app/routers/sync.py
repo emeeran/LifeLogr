@@ -7,6 +7,11 @@ listener serves only this router, so nothing leaks unencrypted (FR-24).
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import hmac as hmac_mod
+import mimetypes
+import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -15,8 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-import hashlib
-import hmac as hmac_mod
 
 from app.services import sync_service
 from app.models.sync import SyncDevice
@@ -37,7 +40,10 @@ async def pair_init(payload: dict[str, Any], request: Request, db: AsyncSession 
     """Generate a pairing code. Only reachable from loopback — the desktop's
     own settings UI calls this; a LAN caller must never see the code."""
     host = (request.client.host if request.client else "") or ""
-    code = f"{__import__('random').randint(0, 999999):06d}"
+    # secrets, never random: the 6-digit code is the root of the sync trust
+    # chain (everything the phone stores is derived from it), so it must not
+    # be predictable the way an MTR-seeded random.randint is.
+    code = f"{secrets.randbelow(1_000_000):06d}"
     result = await sync_service.pair_init(db, str(payload.get("device_name", "phone")))
     # The code goes ONLY to loopback callers (the desktop's own settings UI);
     # a LAN caller gets the pairing window + salt but never the code.
@@ -82,7 +88,7 @@ async def _open_session_payload(
 ) -> tuple[str, dict[str, Any]]:
     body = await request.json()
     try:
-        payload, _device, _aad = await sync_service._session(
+        payload, _device, _aad = await sync_service.open_session_envelope(
             db, x_sync_session, body
         )
     except SyncError as e:
@@ -188,13 +194,18 @@ async def media_pull(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="media not found")
-    path = settings.DATA_DIR / row.storage_path
+    # Every other media reader resolves against MEDIA_DIR (DATA_DIR/media) —
+    # storage_path is relative to it; joining DATA_DIR made every pull 404.
+    path = settings.MEDIA_DIR / row.storage_path
     if not path.is_file():
         raise HTTPException(status_code=404, detail="media file missing")
-    data = path.read_bytes()
-    media_type = {"image": "image/*", "video": "video/*", "audio": "audio/*"}.get(
-        row.media_type, "application/octet-stream"
-    )
+    # Attachments run to tens of MB — read off the event loop so one pull
+    # can't stall every other sync client this listener serves.
+    data = await asyncio.to_thread(path.read_bytes)
+    # Real MIME from the filename (same helper video_notes uses); "image/*"
+    # and friends are not valid Content-Type values and phones key off the
+    # exact type when storing/decrypting the blob.
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return Response(
         content=data,
         media_type=media_type,

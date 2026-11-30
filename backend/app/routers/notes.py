@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
+from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -23,6 +24,7 @@ from pydantic import BaseModel, HttpUrl
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.exceptions import MediaSizeError
 from app.core.jobs import ProgressReporter
 from app.core.jobs import start_data_job as _start_data_job
 from app.models.note import Note
@@ -448,6 +450,27 @@ async def pin_note(note_id: int, body: _PinBody, db: AsyncSession = Depends(get_
 
 
 # ── Notes import / export ────────────────────────────────────────────────────
+
+
+async def _spool_upload(file: UploadFile, max_bytes: int) -> Path:
+    """Spool an import upload to a temp file, aborting past ``max_bytes`` with 413.
+
+    Same contract as the entries importer's helper: ``await file.read()``
+    materialises the whole body in RAM before any size check runs, so the
+    spooled path enforces ``MAX_IMPORT_SIZE_BYTES`` incrementally instead.
+    """
+
+    def _too_large(limit: int) -> Exception:
+        return HTTPException(
+            status_code=413,
+            detail=f"Import file exceeds the {limit}-byte limit.",
+        )
+
+    suffix = Path(file.filename or "import").suffix[:16] or ".bin"
+    path, _ = await spool_upload(file, max_bytes, suffix=suffix, on_overflow=_too_large)
+    return path
+
+
 @router.get("/export/markdown")
 async def export_notes_markdown(db: AsyncSession = Depends(get_db)) -> Response:
     """All notes as a ZIP of per-note Markdown files (with YAML frontmatter)."""
@@ -497,28 +520,42 @@ async def import_notes_file(
 
     Parsing happens synchronously; ``as_job=true`` runs the insert loop as a
     job (202 ``{job_id}``) — poll ``GET /api/v1/jobs/{job_id}`` for progress.
+    The upload is spooled to a temp file behind the shared import size cap
+    (``MAX_IMPORT_SIZE_BYTES``, 413 on overflow) instead of being read
+    wholesale into memory.
     """
-    content = await file.read()
+    upload_path = await _spool_upload(file, settings.MAX_IMPORT_SIZE_BYTES)
+    try:
+        # Off the loop: a 2 GiB spool read must not freeze /health polling
+        # (same rationale as the entries importer's to_thread parse).
+        content = await asyncio.to_thread(upload_path.read_bytes)
+    finally:
+        upload_path.unlink(missing_ok=True)
     svc = NotesExportService(db)
     name = (file.filename or "").lower()
     if name.endswith(".json"):
         items = svc.parse_json(content)
         kind = "json"
     elif name.endswith(".zip"):
-        items = svc.parse_markdown_zip(content)
+        try:
+            items = svc.parse_markdown_zip(content)
+        except MediaSizeError as e:
+            # Decompression-bomb member — same 413 contract as the entries
+            # importer's zip member cap (see ``_read_member`` there).
+            raise HTTPException(status_code=413, detail=str(e)) from e
         kind = "zip"
     else:
         raise HTTPException(status_code=400, detail="Unsupported file type. Use .json or .zip.")
 
     if not as_job:
-        return await svc._import_items(items)
+        return await svc.import_items(items)
 
     def _runner(report: ProgressReporter) -> Awaitable[str]:
         async def _run() -> str:
             from app.core.database import async_session
 
             async with async_session() as session:
-                result = await NotesExportService(session)._import_items(items, report=report)
+                result = await NotesExportService(session).import_items(items, report=report)
                 return f"Imported {result['imported']}, skipped {result['skipped']}"
 
         return _run()
@@ -530,6 +567,14 @@ async def import_notes_file(
 async def import_note_markdown(
     file: UploadFile = File(...), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
-    """Import a single Markdown (.md) file as a new note (frontmatter-aware)."""
-    content = await file.read()
+    """Import a single Markdown (.md) file as a new note (frontmatter-aware).
+
+    Spooled behind the same import size cap as the bulk endpoints so a huge
+    ``.md`` can't be materialised in RAM (413 on overflow).
+    """
+    upload_path = await _spool_upload(file, settings.MAX_IMPORT_SIZE_BYTES)
+    try:
+        content = await asyncio.to_thread(upload_path.read_bytes)
+    finally:
+        upload_path.unlink(missing_ok=True)
     return await NotesExportService(db).import_single_markdown(content)

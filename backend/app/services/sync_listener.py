@@ -71,10 +71,30 @@ class SyncListener:
             port=port or _DEFAULT_SYNC_PORT,
             log_level="warning",
         )
-        self._server = uvicorn.Server(config)
-        self._thread = threading.Thread(target=self._server.run, daemon=True, name="sync-listener")
+        server = uvicorn.Server(config)
+        self._server = server
+        self._thread = threading.Thread(
+            target=self._run_server, args=(server,), daemon=True, name="sync-listener"
+        )
         self._thread.start()
         logger.info("sync listener starting on %s:%s", config.host, config.port)
+
+    def _run_server(self, server: uvicorn.Server) -> None:
+        """Thread body — the daemon thread is the only place a bind failure lands.
+
+        uvicorn reports a bind error on its own logger and then leaves via
+        ``sys.exit(1)``; swallowing the SystemExit here turns that into a
+        warning on OUR logger (visible in the app log) so a failed start
+        degrades to "not running", never a crashed thread or caller.
+        """
+        try:
+            server.run()
+        except SystemExit:
+            logger.warning(
+                "sync listener failed to start on %s:%s (bind error logged by uvicorn)",
+                server.config.host,
+                server.config.port,
+            )
 
     def stop(self) -> None:
         if self._server is not None:

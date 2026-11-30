@@ -32,6 +32,12 @@ logger = logging.getLogger(__name__)
 
 ENCRYPTED_PLACEHOLDER = "[encrypted — body not exported]"
 
+# Per-zip-member uncompressed cap, mirroring the entries importer's
+# ``_MAX_IMPORT_MEMBER_BYTES``: ``ZipInfo.file_size`` is the declared
+# uncompressed size, so checking it before ``read()`` bounds the memory a
+# single member can consume (a decompression bomb otherwise expands in RAM).
+_MAX_IMPORT_MEMBER_BYTES = 64 * 1024 * 1024
+
 
 class NotesExportService:
     def __init__(self, db: AsyncSession) -> None:
@@ -199,23 +205,31 @@ class NotesExportService:
             for name in zf.namelist():
                 if name.endswith("manifest.json") or not name.endswith(".md"):
                     continue
+                # Refuse decompression-bomb members up front, before ``read()``
+                # expands them (see ``_MAX_IMPORT_MEMBER_BYTES``).
+                info = zf.getinfo(name)
+                if info.file_size > _MAX_IMPORT_MEMBER_BYTES:
+                    raise MediaSizeError(
+                        f"Archive member {name!r} is {info.file_size} bytes uncompressed, "
+                        f"above the {_MAX_IMPORT_MEMBER_BYTES}-byte limit."
+                    )
                 items.append(self._parse_md(zf.read(name).decode("utf-8", "ignore")))
         return items
 
     async def import_json(
         self, raw: bytes, report: ProgressReporter = noop_reporter
     ) -> dict[str, Any]:
-        return await self._import_items(self.parse_json(raw), report=report)
+        return await self.import_items(self.parse_json(raw), report=report)
 
     async def import_markdown_zip(
         self, raw: bytes, report: ProgressReporter = noop_reporter
     ) -> dict[str, Any]:
-        return await self._import_items(self.parse_markdown_zip(raw), report=report)
+        return await self.import_items(self.parse_markdown_zip(raw), report=report)
 
     async def import_single_markdown(self, raw: bytes) -> dict[str, Any]:
         """Import one Markdown file as one new note; returns its id on success."""
         item = self._parse_md(raw.decode("utf-8", "ignore"))
-        res = await self._import_items([item])
+        res = await self.import_items([item])
         ids = res.get("note_ids") or []
         return {
             "imported": res["imported"],
@@ -248,9 +262,15 @@ class NotesExportService:
             "color": meta.get("color") or None,
         }
 
-    async def _import_items(
+    async def import_items(
         self, items: list[dict[str, Any]], report: ProgressReporter = noop_reporter
     ) -> dict[str, Any]:
+        """Insert parsed note items (the shared core of every import path).
+
+        Public because the notes and entries routers call it directly — the
+        file-upload route hands it pre-parsed items, and the archive-restore
+        job re-runs it on a fresh session.
+        """
         from app.schemas.note import NoteCreate, NotePageCreate
         from app.services.note_service import NoteService
 

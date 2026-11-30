@@ -155,6 +155,9 @@ class EntryService:
             latitude=data.latitude,
             longitude=data.longitude,
             template_id=data.template_id,
+            # Denormalized word count (see models/entry.py): created entries
+            # are never encrypted yet (encryption happens post-create).
+            word_count=_word_count(data.body),
         )
         self.db.add(entry)
         await self.db.flush()
@@ -193,6 +196,7 @@ class EntryService:
                 latitude=data.latitude,
                 longitude=data.longitude,
                 template_id=data.template_id,
+                word_count=_word_count(data.body),
             )
             self.db.add(entry)
             await self.db.flush()
@@ -272,13 +276,21 @@ class EntryService:
         entry = await self.get(entry_id)
         if data.body is not None:
             entry.body = data.body
-        if data.title is not None:
+            # Keep the denormalized word count in step with the body. An
+            # encrypted entry's body column is ciphertext — store 0, exactly
+            # what every read path reports for it.
+            entry.word_count = 0 if entry.is_encrypted else _word_count(entry.body)
+        # Absent-vs-null PATCH semantics (same contract the mood line has
+        # always had, spec §9 ED10): a field the client SENDS as null clears
+        # it; an absent field stays untouched. The previous `is not None`
+        # gates made title/location impossible to clear.
+        if "title" in data.model_fields_set:
             entry.title = data.title
         if "mood" in data.model_fields_set:
             entry.mood = data.mood
-        if data.latitude is not None:
+        if "latitude" in data.model_fields_set:
             entry.latitude = data.latitude
-        if data.longitude is not None:
+        if "longitude" in data.model_fields_set:
             entry.longitude = data.longitude
         # Tags are explicit (the editor's chip row / importers send tag_ids);
         # body edits alone never re-derive tags — a #token in the body is
@@ -340,6 +352,7 @@ class EntryService:
         source_ids = [e.id for e in sources]
 
         survivor.body = "\n\n---\n\n".join(e.body for e in entries)
+        survivor.word_count = _word_count(survivor.body)
         survivor.title = next((e.title for e in entries if e.title), survivor.title)
         if survivor.mood is None:
             survivor.mood = next((e.mood for e in sources if e.mood), None)
@@ -405,41 +418,49 @@ class EntryService:
         """Permanently delete an entry and its media/video files (no recovery).
 
         Removing the entry row cascades media/recordings/events/embeddings via
-        FK; the files are unlinked AFTER the commit so a failed commit can
-        never leave live rows pointing at missing files (same ordering rule
-        the old soft-delete documented).
+        FK; :meth:`_purge_many` unlinks the files AFTER the commit so a failed
+        commit can never leave live rows pointing at missing files (same
+        ordering rule the old soft-delete documented).
         """
         entry = await get_entry_or_raise(self.db, entry_id, include_deleted=True)
-        await self._purge_entry_row(entry)
-        self._drop_from_semantic_cache(entry_id)
+        await self._purge_many({entry.id})
 
-    async def _purge_entry_row(self, entry: Entry) -> None:
-        """Delete one entry row, then unlink its media and video-note files.
+    async def _purge_many(self, entry_ids: set[int]) -> None:
+        """Hard-delete entries, then unlink their media and video-note files.
 
-        Mirrors ``VideoService.delete``'s cleanup for video notes (files only;
+        The ONE path the three entry purge routes (explicit purge, empty
+        trash, retention sweep) share, so the unlink-after-commit rule lives
+        here exactly once: attachment paths are collected first, the rows are
+        deleted and committed, and only then are files unlinked — a failed
+        commit must never leave live rows pointing at missing files. Video
+        notes are cleaned up like ``VideoService.delete`` does (files only;
         ``thumbnail_path`` is never populated today).
         """
-        from app.models.media import Media
         from app.models.video_note import VideoNote
 
-        media_result = await self.db.execute(select(Media).where(Media.entry_id == entry.id))
-        media_list = media_result.scalars().all()
-        video_result = await self.db.execute(
-            select(VideoNote).where(VideoNote.entry_id == entry.id)
+        media_list = (
+            (await self.db.execute(select(Media).where(Media.entry_id.in_(entry_ids))))
+            .scalars()
+            .all()
         )
-        video_list = video_result.scalars().all()
+        video_list = (
+            (await self.db.execute(select(VideoNote).where(VideoNote.entry_id.in_(entry_ids))))
+            .scalars()
+            .all()
+        )
         # Production tables pre-date CASCADE (same FK drift the bulk paths
         # handle) — purge relies on the same explicit child deletes or the
         # delete fails with "FOREIGN KEY constraint failed" on any entry that
         # has media or recordings.
-        await self._bulk_delete_children({entry.id})
-        await self.db.delete(entry)
+        await self._bulk_delete_children(entry_ids)
+        await self.db.execute(delete(Entry).where(Entry.id.in_(entry_ids)))
         await self.db.commit()
 
-        for file_path in [
-            *(settings.MEDIA_DIR / m.storage_path for m in media_list),
-            *(settings.MEDIA_DIR / v.storage_path for v in video_list),
-        ]:
+        # Media rows first, then video notes — the unlink order the three
+        # blocks this helper replaced always used.
+        attachments: list[Media | VideoNote] = [*media_list, *video_list]
+        for row in attachments:
+            file_path = settings.MEDIA_DIR / row.storage_path
             if file_path.exists():
                 try:
                     file_path.unlink()
@@ -447,9 +468,11 @@ class EntryService:
                     logger.warning(
                         "Could not remove file %s for purged entry %s",
                         file_path,
-                        entry.id,
+                        row.entry_id,
                         exc_info=True,
                     )
+        for entry_id in entry_ids:
+            self._drop_from_semantic_cache(entry_id)
 
     async def _bulk_delete_children(self, entry_ids: set[int]) -> None:
         """Bulk-delete the child rows whose FKs predate ``ondelete=CASCADE``.
@@ -484,38 +507,15 @@ class EntryService:
         """Purge every soft-deleted entry now (the trash view's "Empty trash").
 
         Same set-based path as the retention sweep, minus the cutoff: one
-        query for the ids, one cascading bulk delete, one commit, then the
-        file sweep. Files unlink only after the commit succeeds.
+        query for the ids, then the shared purge helper (child deletes, one
+        commit, file sweep, cache drop). Files unlink only after the commit
+        succeeds.
         """
         result = await self.db.execute(select(Entry.id).where(Entry.is_deleted == True))  # noqa: E712
         ids = set(result.scalars().all())
         if not ids:
             return 0
-        from app.models.media import Media
-        from app.models.video_note import VideoNote
-
-        media_list = (
-            (await self.db.execute(select(Media).where(Media.entry_id.in_(ids)))).scalars().all()
-        )
-        video_list = (
-            (await self.db.execute(select(VideoNote).where(VideoNote.entry_id.in_(ids))))
-            .scalars()
-            .all()
-        )
-        await self._bulk_delete_children(ids)
-        await self.db.execute(delete(Entry).where(Entry.id.in_(ids)))
-        await self.db.commit()
-        for file_path in [
-            *(settings.MEDIA_DIR / m.storage_path for m in media_list),
-            *(settings.MEDIA_DIR / v.storage_path for v in video_list),
-        ]:
-            if file_path.exists():
-                try:
-                    file_path.unlink()
-                except OSError:
-                    logger.warning("Could not remove trashed file %s", file_path, exc_info=True)
-        for entry_id in ids:
-            self._drop_from_semantic_cache(entry_id)
+        await self._purge_many(ids)
         logger.info("Emptied trash: purged %d entries", len(ids))
         return len(ids)
 
@@ -525,8 +525,8 @@ class EntryService:
         Returns the number purged. Runs daily from the scheduler; entries
         inside the retention window stay recoverable. ``TRASH_RETENTION_DAYS=0``
         disables the sweep entirely (trash lives until the next full reset).
-        Set-based: one query for the expired ids, one cascading bulk delete,
-        one commit, then the file sweep.
+        Set-based: one query for the expired ids, then the shared purge helper
+        (one bulk delete, one commit, then the file sweep).
         """
         if settings.TRASH_RETENTION_DAYS <= 0:
             return 0
@@ -537,35 +537,9 @@ class EntryService:
         expired_ids = set(result.scalars().all())
         if not expired_ids:
             return 0
-        from app.models.media import Media
-        from app.models.video_note import VideoNote
-
-        media_list = (
-            (await self.db.execute(select(Media).where(Media.entry_id.in_(expired_ids))))
-            .scalars()
-            .all()
-        )
-        video_list = (
-            (await self.db.execute(select(VideoNote).where(VideoNote.entry_id.in_(expired_ids))))
-            .scalars()
-            .all()
-        )
         # One bulk delete + one commit — a months-deep trash backlog sweeps in
         # a single transaction's time, not per-entry round-trips.
-        await self._bulk_delete_children(expired_ids)
-        await self.db.execute(delete(Entry).where(Entry.id.in_(expired_ids)))
-        await self.db.commit()
-        for file_path in [
-            *(settings.MEDIA_DIR / m.storage_path for m in media_list),
-            *(settings.MEDIA_DIR / v.storage_path for v in video_list),
-        ]:
-            if file_path.exists():
-                try:
-                    file_path.unlink()
-                except OSError:
-                    logger.warning("Could not remove trashed file %s", file_path, exc_info=True)
-        for entry_id in expired_ids:
-            self._drop_from_semantic_cache(entry_id)
+        await self._purge_many(expired_ids)
         logger.info("Purged %d expired trash entries", len(expired_ids))
         return len(expired_ids)
 
@@ -595,11 +569,11 @@ class EntryService:
         """Return lightweight entry projections for a calendar grid.
 
         Unlike a full-body month query, this **excludes the body from the
-        response** (which can be kilobytes per entry) and loads only the
-        fields the grid needs: id, entry_date, title, mood, tags (batched in
-        a second query to avoid N+1), and a server-side ``word_count`` for
-        the daily goal. For a month with many long entries this dramatically
-        reduces JSON payload and parse time.
+        query and response** (which can be kilobytes per entry) and loads only
+        the fields the grid needs: id, entry_date, title, mood, tags (batched
+        in a second query to avoid N+1), and the maintained ``word_count``
+        for the daily goal. For a month with many long entries this
+        dramatically reduces query cost and JSON payload.
         """
         start = date(year, month, 1)
         end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
@@ -611,7 +585,7 @@ class EntryService:
                 Entry.title,
                 Entry.mood,
                 Entry.is_encrypted,
-                Entry.body,
+                Entry.word_count,
             )
             .where(Entry.is_deleted == False, Entry.entry_date >= start, Entry.entry_date < end)  # noqa: E712
             .order_by(Entry.entry_date)
@@ -637,9 +611,11 @@ class EntryService:
                 title=r.title,
                 mood=r.mood,
                 is_encrypted=r.is_encrypted,
-                # Bodies are loaded server-side but never sent — only the count
-                # is; encrypted bodies are ciphertext, so count 0.
-                word_count=0 if r.is_encrypted else _word_count(r.body),
+                # Count comes from the maintained column — the body never
+                # leaves storage for the calendar. Encrypted bodies are
+                # ciphertext, so count 0; NULL covers rows written by
+                # out-of-band SQL before the boot backfill healed them.
+                word_count=0 if r.is_encrypted else (r.word_count or 0),
                 tags=tags_map.get(r.id, []),
             )
             for r in rows
@@ -648,9 +624,11 @@ class EntryService:
     async def get_stats(self, weeks: int = 12) -> JournalStatsResponse:
         """Journal aggregates for the stats dashboard, cached in memory.
 
-        One query pass per component (dates, bodies, moods, media). Total
-        words reuses :func:`_word_count` so it matches the daily goal and the
-        calendar's counts; bodies are read but never leave the server.
+        One query pass per component (dates, words, moods, media). Total words
+        SUMs the maintained ``word_count`` column instead of loading every
+        body; rows whose count is still NULL (pre-column rows or out-of-band
+        SQL writes, healed by the boot backfill) fall back to the old
+        body-scan path so totals never silently drop.
         """
         bind = self.db.get_bind()
         # A Connection exposes .engine; an Engine is already what we want. The
@@ -680,13 +658,38 @@ class EntryService:
         )
         total_entries = total_entries_result.scalar_one()
 
-        words_result = await self.db.execute(
-            select(Entry.body).where(
+        # Encrypted entries are excluded, exactly as before: their body is
+        # ciphertext, so neither the maintained count nor the fallback scan
+        # can say anything truthful about their words.
+        uncounted_result = await self.db.execute(
+            select(func.count())
+            .select_from(Entry)
+            .where(
                 Entry.is_deleted == False,  # noqa: E712
                 Entry.is_encrypted == False,  # noqa: E712
+                Entry.word_count.is_(None),
             )
         )
-        total_words = sum(_word_count(body) for (body,) in words_result.all())
+        if uncounted_result.scalar_one():
+            words_result = await self.db.execute(
+                select(Entry.body).where(
+                    Entry.is_deleted == False,  # noqa: E712
+                    Entry.is_encrypted == False,  # noqa: E712
+                )
+            )
+            total_words = sum(_word_count(body) for (body,) in words_result.all())
+        else:
+            total_words = int(
+                (
+                    await self.db.execute(
+                        select(func.sum(Entry.word_count)).where(
+                            Entry.is_deleted == False,  # noqa: E712
+                            Entry.is_encrypted == False,  # noqa: E712
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
 
         mood_result = await self.db.execute(
             select(Entry.mood, func.count())

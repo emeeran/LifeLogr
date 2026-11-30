@@ -391,7 +391,7 @@ async def _run_note_archive_import(db: AsyncSession, items: list[dict[str, Any]]
     """Restore the notes carried in a native archive (v2) after the entries."""
     from app.services.notes_export_service import NotesExportService
 
-    result = await NotesExportService(db)._import_items(items)
+    result = await NotesExportService(db).import_items(items)
     logger.info(
         "Archive notes import: %d imported, %d skipped",
         result["imported"],
@@ -1475,7 +1475,10 @@ async def _attach_imported_media(
         stored_name = f"{uuid.uuid4()}{ext}"
         dest = settings.MEDIA_DIR / f"{media_type}s" / stored_name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+        # Off the event loop: a multi-MB attachment write would stall every
+        # concurrent request for the duration of the disk I/O (the same reason
+        # media_service routes its writes through to_thread).
+        await asyncio.to_thread(dest.write_bytes, data)
         row = Media(
             entry_id=entry_row.id,
             filename=filename,
@@ -1994,9 +1997,11 @@ async def _entry_media_hashes(db: AsyncSession, entry_id: int) -> Counter[str]:
     digests: Counter[str] = Counter()
     for storage_path in paths:
         try:
-            digests[
-                hashlib.sha256((Path(settings.MEDIA_DIR) / storage_path).read_bytes()).hexdigest()
-            ] += 1
+            # Off the event loop: hashing reads every stored attachment in
+            # full, and a merge against an entry with many/large photos would
+            # otherwise stall all concurrent requests for the whole read.
+            data = await asyncio.to_thread((Path(settings.MEDIA_DIR) / storage_path).read_bytes)
+            digests[hashlib.sha256(data).hexdigest()] += 1
         except OSError:
             logger.warning("Imported media missing on disk, cannot fingerprint: %s", storage_path)
     return digests

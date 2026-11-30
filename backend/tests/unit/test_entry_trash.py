@@ -110,6 +110,9 @@ class TestEmptyTrash:
     # tables — so the live FKs have no CASCADE clause. The set-based bulk
     # deletes (empty trash, retention sweep) are DB-level and must therefore
     # not rely on the database to cascade into these children.
+    # updated_at is included because the boot migration stamps it onto these
+    # tables before any request runs — a production DB without it no longer
+    # exists (the ORM refresh after INSERT selects it).
     _LEGACY_DDL = [
         """CREATE TABLE media (
 	id INTEGER NOT NULL,
@@ -122,6 +125,7 @@ class TestEmptyTrash:
 	is_inline BOOLEAN NOT NULL,
 	uuid VARCHAR(36),
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	updated_at DATETIME,
 	PRIMARY KEY (id),
 	CONSTRAINT max_media_size CHECK (file_size <= 26214400),
 	FOREIGN KEY(entry_id) REFERENCES entries (id)
@@ -131,6 +135,7 @@ class TestEmptyTrash:
 	entry_id INTEGER NOT NULL,
 	tag_id INTEGER NOT NULL, tracking_value VARCHAR(500),
 	uuid VARCHAR(36),
+	updated_at DATETIME,
 	PRIMARY KEY (entry_id, tag_id),
 	UNIQUE (entry_id, tag_id),
 	FOREIGN KEY(entry_id) REFERENCES entries (id),
@@ -147,6 +152,7 @@ class TestEmptyTrash:
 	is_transcribed BOOLEAN NOT NULL,
 	uuid VARCHAR(36),
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	updated_at DATETIME,
 	PRIMARY KEY (id),
 	FOREIGN KEY(entry_id) REFERENCES entries (id),
 	FOREIGN KEY(media_id) REFERENCES media (id)

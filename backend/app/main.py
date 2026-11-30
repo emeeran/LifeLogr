@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -595,6 +596,50 @@ app.add_exception_handler(
     DefaultSecretKeyError,
     lambda r, e: JSONResponse(status_code=400, content={"detail": str(e)}),
 )
+
+
+def httpx_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Map an escaped upstream (httpx) failure to a humanized 502.
+
+    Only restore and the AI provider routes classify provider failures today,
+    so an httpx error escaping any *other* path surfaced as a bare 500
+    "Internal server error" — indistinguishable from our own bugs. This is the
+    global net for that class; routes with richer per-provider detail (ai.py's
+    ``_provider_http_error``, backup's ``BackupProviderError`` classification)
+    keep their own mapping because they never let the raw error propagate.
+
+    The ``exc`` parameter is typed ``Exception`` (not ``httpx.HTTPError``) so
+    the registration below satisfies Starlette's handler signature; only
+    httpx errors ever reach it because that is the class it is registered for.
+    """
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        logger.warning(
+            "[%s] Upstream HTTP %s on %s %s",
+            _request_id.get(),
+            exc.response.status_code,
+            request.method,
+            request.url.path,
+        )
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Upstream provider returned HTTP {exc.response.status_code}"},
+        )
+    reason = str(exc).strip()
+    logger.warning(
+        "[%s] Upstream provider unreachable on %s %s: %r",
+        _request_id.get(),
+        request.method,
+        request.url.path,
+        exc,
+    )
+    if reason:
+        detail = f"Upstream provider unreachable: {reason}"
+    else:
+        detail = "Upstream provider unreachable"
+    return JSONResponse(status_code=502, content={"detail": detail})
+
+
+app.add_exception_handler(httpx.HTTPError, httpx_error_handler)
 
 
 # Global exception handler for unhandled errors

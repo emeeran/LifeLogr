@@ -4,6 +4,11 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# Base payload for POST /ai/providers/models lives with the other provider
+# schemas; this module only extends it with the remote-confirmation gate
+# (see ProviderModelsRequest below).
+from app.schemas.ai_provider import ProviderModelsRequest as ProviderModelsRequestBase
+
 
 class GrammarCheckRequest(BaseModel):
     text: str = Field(
@@ -278,3 +283,21 @@ class PullModelStatusResponse(BaseModel):
     )
     started_at: datetime
     finished_at: datetime | None = None
+
+
+# ── Provider model browsing (Add form, pre-save) ───────────────────────
+
+
+class ProviderModelsRequest(ProviderModelsRequestBase):
+    """``POST /ai/providers/models`` payload — arbitrary endpoint + key.
+
+    Extends the shared provider payload in ``schemas/ai_provider.py`` (same
+    base_url normalization / key stripping as create/update) with the
+    non-loopback confirmation gate: model listing sends the supplied API key
+    to *any* base_url, so a drive-by request must not be able to probe an
+    arbitrary remote host without an explicit ``confirm_remote: true`` — the
+    same gate ``create_provider``/``update_provider`` enforce.
+    """
+
+    # Required for a non-loopback base_url: the API key is sent there.
+    confirm_remote: bool = Field(default=False)

@@ -388,7 +388,11 @@ async def speak_entry(
 
 
 class SpeakRequest(BaseModel):
-    text: str
+    # Same cap as the AI tool schemas (schemas/ai.py): synthesis cost scales
+    # with input length, so an unbounded body is an unbounded work/CPU request.
+    # min_length=1 keeps the historical contract that the route never sees a
+    # truly empty payload (whitespace-only still cleans to "" → {"key": ""}).
+    text: str = Field(min_length=1, max_length=50_000)
     voice: str = DEFAULT_VOICE
     rate: float = Field(1.0, ge=0.5, le=2.0)
     volume: int = Field(100, ge=0, le=100)
@@ -427,8 +431,10 @@ async def speak_file(key: str) -> Response:
 
 
 class PrewarmRequest(BaseModel):
+    # Same bound as SpeakRequest.text: prewarm is fire-and-forget, so an
+    # oversized payload would silently queue a huge background synthesis.
+    text: str | None = Field(default=None, min_length=1, max_length=50_000)
     entry_id: int | None = None
-    text: str | None = None
     voice: str = DEFAULT_VOICE
     rate: float = Field(1.0, ge=0.5, le=2.0)
     volume: int = Field(100, ge=0, le=100)
@@ -457,7 +463,12 @@ async def prewarm(req: PrewarmRequest, db: AsyncSession = Depends(get_db)) -> di
     if _cache_path(key).is_file():
         return {"cached": True}
 
-    _prewarm_tasks.add(
-        asyncio.create_task(_bg_prewarm(clean, req.voice, req.rate, req.volume, req.pitch))
-    )
+    task = asyncio.create_task(_bg_prewarm(clean, req.voice, req.rate, req.volume, req.pitch))
+    # Strong ref so the task can't be GC'd before it starts, plus a done
+    # callback that discards it: without the discard, every completed prewarm
+    # Task object stays in the set for the life of the process — "prewarm on
+    # open + save" would leak one Task per journal action, forever (same
+    # pattern ai.py documents for _PULL_TASKS).
+    _prewarm_tasks.add(task)
+    task.add_done_callback(_prewarm_tasks.discard)
     return {"cached": False}

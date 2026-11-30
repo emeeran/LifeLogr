@@ -21,6 +21,9 @@ class Media(Base):
     __table_args__ = (
         CheckConstraint("file_size <= 26214400", name="max_media_size"),
         Index("ix_media_entry_id", "entry_id"),
+        # Keyset-pull ordering: the incremental pull walks (updated_at, id) —
+        # keep it an index walk, not a scan+sort per page.
+        Index("ix_media_updated", "updated_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -40,6 +43,13 @@ class Media(Base):
     is_inline: Mapped[bool] = mapped_column(default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
+    )
+    # Mobile-sync pull cursor: without updated_at every pull re-sent the first
+    # 50 rows by id and the cursor never advanced, so attachments past id 50
+    # never reached the phone. Legacy rows are backfilled from created_at by
+    # the boot migration.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     entry: Mapped["Entry"] = relationship(back_populates="media")  # noqa: F821

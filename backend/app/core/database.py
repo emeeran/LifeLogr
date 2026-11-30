@@ -521,8 +521,8 @@ async def init_db() -> None:
 
     async with engine.begin() as conn:
         # Removed-feature tables drop BEFORE create_all: a legacy table with a
-        # stale schema (e.g. the pre-2026 "tasks" feature) must not shadow the
-        # current ORM model's table — create_all would see the name and skip.
+        # stale schema (e.g. the pre-2026 "task_lists" feature) must not shadow
+        # the current ORM model's table — create_all would see the name and skip.
         await _drop_removed_feature_tables(conn)
         await conn.run_sync(Base.metadata.create_all)
         await _migrate_schema(conn)
@@ -640,6 +640,41 @@ _COLUMN_MIGRATIONS = [
     # One-shot event reminders (event_date) were removed with the reminders
     # module — active rows migrate into `events` via
     # _migrate_reminders_to_events below, which then drops the table.
+    # Mobile-sync incremental pull (sync-protocol §changes): the tables that
+    # only had created_at gain updated_at so the keyset cursor can advance
+    # past the first page (previously every pull re-sent the first 50 rows by
+    # id and rows past id 50 never reached the phone). Nullable with no DDL
+    # default — legacy rows stay NULL until the backfill in _migrate_schema
+    # fills them; the models' server_default covers fresh INSERTs.
+    ("entry_tags", "updated_at", "ALTER TABLE entry_tags ADD COLUMN updated_at DATETIME"),
+    ("note_tags", "updated_at", "ALTER TABLE note_tags ADD COLUMN updated_at DATETIME"),
+    ("media", "updated_at", "ALTER TABLE media ADD COLUMN updated_at DATETIME"),
+    (
+        "voice_recordings",
+        "updated_at",
+        "ALTER TABLE voice_recordings ADD COLUMN updated_at DATETIME",
+    ),
+    ("note_media", "updated_at", "ALTER TABLE note_media ADD COLUMN updated_at DATETIME"),
+    # tags: the pull cursor needs a timestamp on every synced entity. Legacy
+    # databases only gained these when the uuid block below ran (i.e. they
+    # predated sync); this converges every other shape. Same epoch default
+    # that block uses, so existing rows stay visible to a first pull.
+    (
+        "tags",
+        "created_at",
+        "ALTER TABLE tags ADD COLUMN created_at DATETIME DEFAULT '1970-01-01 00:00:00'",
+    ),
+    (
+        "tags",
+        "updated_at",
+        "ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'",
+    ),
+    # Denormalized word count for the stats aggregates and the calendar
+    # projection (get_stats SUMs it instead of loading every body). NULL on
+    # rows that predate the column — the backfill in _migrate_schema computes
+    # them; NULL afterwards also marks out-of-band SQL writes until the next
+    # boot heals them.
+    ("entries", "word_count", "ALTER TABLE entries ADD COLUMN word_count INTEGER"),
 ]
 
 # Tables that get a hard-delete tombstone trigger (mobile sync FR-21). Maps
@@ -770,6 +805,32 @@ _INDEX_MIGRATIONS = [
         "CREATE UNIQUE INDEX IF NOT EXISTS ix_entries_external "
         "ON entries (external_source, external_id) WHERE external_id IS NOT NULL",
     ),
+    # Keyset-pull ordering (same names the models declare, so a fresh DB and a
+    # migrated legacy DB converge on one shape): the incremental pull walks
+    # (updated_at, tiebreaker) with LIMIT — without these, every pull page is a
+    # scan+sort instead of an index walk. The tiebreakers match each table's
+    # unique key: id where there is one, the (parent, tag) pair on the two
+    # composite-keyed junctions.
+    (
+        "ix_entry_tags_updated",
+        "CREATE INDEX IF NOT EXISTS ix_entry_tags_updated "
+        "ON entry_tags (updated_at, entry_id, tag_id)",
+    ),
+    (
+        "ix_note_tags_updated",
+        "CREATE INDEX IF NOT EXISTS ix_note_tags_updated "
+        "ON note_tags (updated_at, note_id, tag_id)",
+    ),
+    ("ix_media_updated", "CREATE INDEX IF NOT EXISTS ix_media_updated ON media (updated_at, id)"),
+    (
+        "ix_voice_recordings_updated",
+        "CREATE INDEX IF NOT EXISTS ix_voice_recordings_updated "
+        "ON voice_recordings (updated_at, id)",
+    ),
+    (
+        "ix_note_media_updated",
+        "CREATE INDEX IF NOT EXISTS ix_note_media_updated ON note_media (updated_at, id)",
+    ),
 ]
 
 
@@ -789,7 +850,8 @@ async def _drop_removed_feature_tables(conn: Any) -> None:
         "contact_group_members",
         "contact_groups",
         "contacts",
-        "tasks",
+        # NOTE: the modern task tree (models/task.py) owns "tasks" — it must
+        # NOT appear here. Only its pre-2026 legacy helper table is dropped.
         "task_lists",
         "schedule_events",
         "google_sync_account",
@@ -926,6 +988,62 @@ async def _create_sync_tombstone_triggers(conn: Any) -> None:
         )
 
 
+async def _create_note_tags_touch_trigger(conn: Any) -> None:
+    """Stamp ``note_tags.updated_at`` on insert (idempotent DROP + CREATE).
+
+    The junction's ORM mapping lives in ``models/note.py``, which cannot
+    declare the migration-added column — so this trigger is the one write
+    path that keeps newly linked note-tags visible to the mobile-sync
+    incremental pull: a NULL ``updated_at`` never matches the keyset cursor,
+    which would silently strand the row phone-side. Junction rows are
+    insert/delete only (tags re-derive wholesale from the body), so there is
+    no UPDATE half to cover.
+    """
+    await conn.execute(text("DROP TRIGGER IF EXISTS note_tags_touch_updated_at"))  # noqa: S608
+    await conn.execute(
+        text(
+            """
+            CREATE TRIGGER note_tags_touch_updated_at
+            AFTER INSERT ON note_tags
+            BEGIN
+                UPDATE note_tags SET updated_at = CURRENT_TIMESTAMP
+                WHERE note_id = NEW.note_id AND tag_id = NEW.tag_id;
+            END
+            """  # noqa: S608
+        )
+    )
+
+
+async def _backfill_entry_word_counts(conn: Any) -> None:
+    """Compute ``entries.word_count`` for rows where it is still NULL.
+
+    Runs on every boot but only touches NULL rows (new writes always set it),
+    so a healed database costs one zero-match scan. NULL means the row
+    predates the column or was written by out-of-band SQL — either way the
+    count is derived from the stored body with the exact whitespace-run
+    definition the services use (imported lazily to avoid the import cycle:
+    ``entry_service`` → models → this module). Encrypted entries count 0,
+    matching every read path that reports them.
+    """
+    from app.services.entry_service import _word_count
+
+    rows = (
+        await conn.execute(
+            text("SELECT id, body, is_encrypted FROM entries WHERE word_count IS NULL")  # noqa: S608
+        )
+    ).fetchall()
+    for row in rows:
+        await conn.execute(
+            text("UPDATE entries SET word_count = :wc WHERE id = :id"),
+            {
+                "wc": 0 if row.is_encrypted else _word_count(row.body),
+                "id": row.id,
+            },
+        )
+    if rows:
+        logger.info("Backfilled entries.word_count for %d row(s).", len(rows))
+
+
 async def _migrate_schema(conn: Any) -> None:
     """Add missing columns and indexes to existing tables (idempotent).
 
@@ -1010,6 +1128,37 @@ async def _migrate_schema(conn: Any) -> None:
                 text("ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'")
             )
 
+    # Sync-pull cursor backfill: fill updated_at for rows that predate the
+    # column — created_at where the table has one, epoch for the two junction
+    # tables (they have no created_at; the first pull's empty cursor still
+    # sweeps them). Runs on EVERY boot: after the first run there are no NULLs
+    # to touch (one no-op UPDATE per table, same shape as the uuid backfill
+    # above), and it heals rows written by out-of-band SQL since.
+    for table, backfill in (
+        ("media", "created_at"),
+        ("voice_recordings", "created_at"),
+        ("note_media", "created_at"),
+        ("entry_tags", "'1970-01-01 00:00:00'"),
+        ("note_tags", "'1970-01-01 00:00:00'"),
+    ):
+        # f-string is safe by construction: `table`/`backfill` come from the
+        # hardcoded list above, never from user input.
+        await conn.execute(
+            text(f"UPDATE {table} SET updated_at = {backfill} WHERE updated_at IS NULL")  # noqa: S608
+        )
+
+    # entries.word_count backfill: NULL-keyed so it is idempotent on every
+    # boot — after the first run the SELECT matches zero rows. Computed with
+    # the same whitespace-run counter the services maintain (imported lazily:
+    # entry_service pulls the model/service graph, which cycles back here).
+    await _backfill_entry_word_counts(conn)
+
+    # note_tags' touch trigger (see _create_note_tags_touch_trigger): the
+    # junction's ORM mapping lives in models/note.py, which does not declare
+    # updated_at, so the DB-level trigger is what keeps new rows visible to
+    # the incremental pull.
+    await _create_note_tags_touch_trigger(conn)
+
     # Hard-delete tombstone triggers (mobile sync FR-21): the tables with no
     # soft delete record their deletes so the phone's pull picks them up.
     # Idempotent: DROP+CREATE per run. Also covers purge endpoints (they go
@@ -1037,7 +1186,7 @@ async def _migrate_schema(conn: Any) -> None:
 # migration run, so a partial/crashed run stays detectable on the next startup
 # (the previous, lower stamp remains; the idempotent migrations then re-run and
 # heal). NOTE: ``PRAGMA user_version`` is reserved for FTS-index rebuild tracking.
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 
 
 async def _stamp_schema_version(conn: Any) -> None:

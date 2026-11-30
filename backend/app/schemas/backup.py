@@ -1,12 +1,18 @@
 """Pydantic schemas for backup config and snapshots."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# The provider ids ``BackupService._cloud_provider_for`` knows how to build;
+# anything else is rejected at validation instead of being stored verbatim and
+# failing later on first use.
+BackupProvider = Literal["google_drive", "onedrive", "dropbox", "box", "webdav"]
+
 
 class BackupConfigCreate(BaseModel):
-    provider: str = Field(
+    provider: BackupProvider = Field(
         description="One of: google_drive, onedrive, dropbox, box, webdav "
         "(Synology/NAS presets use webdav)"
     )

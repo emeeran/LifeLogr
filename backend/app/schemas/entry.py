@@ -41,7 +41,11 @@ class EntryCreate(BaseModel):
 class ResetRequest(BaseModel):
     """Confirmation payload for the destructive database reset."""
 
-    confirm: str = Field(description='Must be exactly "RESET"')
+    # ASCII-only rather than "^RESET$": the route keeps deciding (constant-time
+    # via compare_digest, with its helpful 400) what a wrong-but-ASCII value
+    # means, while the schema stops non-ASCII input from ever reaching
+    # ``secrets.compare_digest`` — which raises TypeError (→ 500) on it.
+    confirm: str = Field(pattern=r"^[\x00-\x7F]*$", description='Must be exactly "RESET"')
 
 
 class EntryUpdate(BaseModel):

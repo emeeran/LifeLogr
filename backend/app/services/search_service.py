@@ -265,10 +265,12 @@ class SearchService:
 
         # Candidate entry_ids: the same filters the old embedding query applied,
         # but selecting IDs only — the cache supplies the actual vectors.
+        # Encrypted entries are excluded even if a raced enrichment task stored
+        # a vector after encryption dropped it (mirrors the note path below).
         stmt = (
             select(EntryEmbedding.entry_id)
             .join(Entry, Entry.id == EntryEmbedding.entry_id)
-            .where(~Entry.is_deleted)
+            .where(~Entry.is_deleted, ~Entry.is_encrypted)
         )
         from app.services.entry_service import EntryService
 

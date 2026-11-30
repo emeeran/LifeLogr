@@ -40,6 +40,7 @@ from app.schemas.ai import (
     GrammarCheckResponse,
     PullModelStartResponse,
     PullModelStatusResponse,
+    ProviderModelsRequest,
     RewriteForClarityRequest,
     RewriteForClarityResponse,
     RewriteRequest,
@@ -57,7 +58,6 @@ from app.schemas.ai_provider import (
     AIProviderCreate,
     AIProviderResponse,
     AIProviderUpdate,
-    ProviderModelsRequest,
 )
 from app.services.ai_provider_service import (
     PROVIDER_PRESETS,
@@ -580,6 +580,10 @@ async def preview_provider_models(data: ProviderModelsRequest) -> dict[str, Any]
     Mirrors ``GET /providers/{id}/models`` but takes the endpoint + key directly
     so the Add form can browse a provider's models before it is created.
     """
+    # Same exfiltration-endpoint gate as create/update: this route ships the
+    # supplied API key to whatever base_url the request names, so a
+    # non-loopback host needs the explicit confirm_remote acknowledgement.
+    _require_remote_confirmation(data.base_url, data.confirm_remote)
     try:
         models = await list_models(data.base_url, data.api_key)
     except Exception as exc:  # httpx errors, etc.

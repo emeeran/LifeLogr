@@ -21,7 +21,14 @@ logger = logging.getLogger(__name__)
 # Recurring series expand only inside the queried window, but a pathological
 # interval=1 daily series with a far `until` still gets a hard iteration cap
 # per event so a bad row can't stall a month fetch (plan risk: expansion cost).
+# Hitting it logs (never raises — one bad row must not break the fetch) and
+# returns what was materialised; see the warning after the branch chain.
 _MAX_SERIES_ITERATIONS = 2000
+
+# Trash listings are a "recent deletions" view: cap the query (newest first,
+# matching the deletion-order sort) so a runaway soft-delete loop can't drag
+# an unbounded row set into one response.
+_TRASH_LIST_CAP = 500
 
 _WEEKDAY_TOKENS = {"0", "1", "2", "3", "4", "5", "6"}
 
@@ -116,11 +123,17 @@ class EventService:
         return event
 
     async def list_deleted(self) -> list[Event]:
-        """Soft-deleted events (trash view), newest deletion first."""
+        """Soft-deleted events (trash view), newest deletion first.
+
+        Capped at ``_TRASH_LIST_CAP`` rows, newest-first to match the
+        deletion-order sort — the trash UI is a recent-deletions view, not a
+        full archive browser.
+        """
         result = await self.db.execute(
             select(Event)
             .where(Event.is_deleted == True)  # noqa: E712
             .order_by(Event.deleted_at.desc())
+            .limit(_TRASH_LIST_CAP)
         )
         return list(result.scalars().all())
 
@@ -345,7 +358,20 @@ class EventService:
         elif event.recurrence == "monthly":
             # Same day-of-month; months lacking the day are skipped, not
             # clamped (Jan 31 → no Feb 28 drift).
-            months_from_anchor = 0
+            # Jump straight to the window's month (the same direct jump the
+            # daily branch does) instead of stepping from the anchor: every
+            # skipped past month burns one iteration of the budget, so a
+            # far-past DTSTART (ICS import does no date bounds validation)
+            # could exhaust the cap before the walk ever reaches the window
+            # and silently drop occurrences inside it.
+            months_to_window = (window_start.year - event.start_at.year) * 12 + (
+                window_start.month - event.start_at.month
+            )
+            months_from_anchor = (
+                math.ceil(months_to_window / interval) * interval
+                if months_to_window > 0
+                else 0
+            )
             while budget():
                 year = event.start_at.year + (
                     event.start_at.month - 1 + months_from_anchor
@@ -362,7 +388,14 @@ class EventService:
                 months_from_anchor += interval
 
         elif event.recurrence == "yearly":
-            year = event.start_at.year
+            # Same direct jump as monthly: start at the first series year that
+            # can reach the window, not at the anchor year.
+            years_to_window = window_start.year - event.start_at.year
+            year = (
+                event.start_at.year + math.ceil(years_to_window / interval) * interval
+                if years_to_window > 0
+                else event.start_at.year
+            )
             while year <= window_end.year and budget():
                 try:
                     day_occ = datetime.combine(
@@ -386,4 +419,16 @@ class EventService:
                 return [occ(event.start_at)]
             return []
 
+        if iterations > _MAX_SERIES_ITERATIONS:
+            # Budget exhausted (a window far larger than the cap, or a series
+            # the jumps can't help): name the event and the window, never
+            # raise — one pathological row must not break the whole fetch.
+            logger.warning(
+                "Event %s recurrence expansion hit the %d-iteration cap for "
+                "window [%s, %s) — occurrences inside the window may be truncated",
+                event.id,
+                _MAX_SERIES_ITERATIONS,
+                window_start,
+                window_end,
+            )
         return out

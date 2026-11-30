@@ -6,7 +6,16 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,7 +78,9 @@ async def upload_media_from_path(data: MediaFromPath, db: AsyncSession = Depends
 @router.post("/batch", response_model=list[MediaResponse], status_code=201)
 async def batch_upload(
     entry_id: int = Form(...),
-    files: list[UploadFile] = File(...),
+    # Bounded list: an unbounded ``files`` list would let one request queue an
+    # arbitrary number of spool + encode jobs (and hold every spool open).
+    files: list[UploadFile] = File(..., max_length=50),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """Upload multiple media files and attach them to an entry."""
@@ -92,9 +103,12 @@ async def batch_upload(
 
 @router.get("/all", response_model=MediaTimelineResponse)
 async def list_all_media(
-    offset: int = 0,
-    limit: int = 50,
-    media_type: str | None = None,
+    # Bounds matter: SQLite reads ``LIMIT -1`` as "all rows", so an unbounded
+    # limit silently turns the timeline into a full-table dump; media_type is
+    # constrained to the categories ``MediaService._classify_media`` emits.
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    media_type: str | None = Query(None, pattern="^(image|video|audio|document)$"),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """List all media across entries, grouped-ready with entry context."""

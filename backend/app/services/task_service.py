@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.config import settings
 from app.core.exceptions import NotFoundError, ValidationError
@@ -65,8 +66,42 @@ class TaskService:
 
         ``status`` filters to one Kanban stage; done tasks drop out unless
         ``include_done`` (the Smart-List "Completed" needs them).
+
+        ``load_only`` pins the list query to exactly the column set
+        ``TaskResponse`` ships (id/uuid/title/notes/…/updated_at — the card
+        and list views consume the response, nothing more). TaskResponse
+        covers every task column today, so this is a contract guard rather
+        than a payload cut: a new model column now has to be added to
+        TaskResponse *and* here together, instead of silently dragging the
+        whole table into the list endpoint. The reorder/reparent/tree paths
+        keep loading full rows — they mutate them.
         """
-        q = select(Task).order_by(Task.position, Task.id)
+        q = (
+            select(Task)
+            .options(
+                load_only(
+                    Task.id,
+                    Task.uuid,
+                    Task.title,
+                    Task.notes,
+                    Task.status,
+                    Task.priority,
+                    Task.start_date,
+                    Task.due_date,
+                    Task.completed_at,
+                    Task.progress,
+                    Task.parent_id,
+                    Task.position,
+                    Task.linked_entity_type,
+                    Task.linked_entity_id,
+                    Task.is_deleted,
+                    Task.deleted_at,
+                    Task.created_at,
+                    Task.updated_at,
+                )
+            )
+            .order_by(Task.position, Task.id)
+        )
         if not include_deleted:
             q = q.where(Task.is_deleted == False)  # noqa: E712
         if status is not None:
@@ -236,17 +271,22 @@ class TaskService:
     async def _would_create_cycle(self, task_id: int, new_parent_id: int) -> bool:
         """True if ``new_parent_id`` sits inside ``task_id``'s descendant set.
 
-        Walk the candidate parent's existing ancestor chain (same shape as the
-        NoteFolder guard): nesting under own child/descendant closes a cycle.
+        The candidate parent's whole ancestor chain is walked in ONE
+        recursive CTE (the old shape issued a SELECT per ancestor level).
+        UNION — not UNION ALL — keeps the walk cycle-safe on legacy data: a
+        re-emitted ancestor id is dropped as a duplicate, the same
+        termination guarantee the old ``seen`` set gave.
         """
-        cur: int | None = new_parent_id
-        seen: set[int] = set()
-        while cur is not None and cur not in seen:
-            if cur == task_id:
-                return True
-            seen.add(cur)
-            cur = await self._parent_id(cur)
-        return False
+        ancestors = (
+            select(literal(new_parent_id).label("id")).cte(name="task_ancestors", recursive=True)
+        )
+        ancestors = ancestors.union(
+            select(Task.parent_id.label("id"))
+            .where(Task.parent_id.is_not(None))
+            .join(ancestors, Task.id == ancestors.c.id)
+        )
+        rows = (await self.db.execute(select(ancestors.c.id))).scalars().all()
+        return task_id in set(rows)
 
     async def _next_position(self, parent_id: int | None) -> float:
         """One past the current max sibling position (append at the end)."""
@@ -258,28 +298,24 @@ class TaskService:
     async def _subtree_ids(
         self, task_id: int, *, include_deleted_only: bool = False
     ) -> set[int]:
-        """The task plus all descendants, BFS over parent_id.
+        """The task plus all descendants — one recursive CTE, not a BFS
+        query per tree level (a deep task tree cost one round-trip per
+        level before).
 
         ``include_deleted_only`` (restore path) limits the walk to soft-deleted
         rows so restoring one branch never resurrects a sibling branch the
         user deleted separately.
         """
-        ids = {task_id}
-        frontier = [task_id]
-        while frontier:
-            rows = (
-                await self.db.execute(
-                    select(Task.id).where(Task.parent_id.in_(frontier))
-                )
-            ).scalars().all()
-            new = {r for r in rows if r not in ids}
-            ids |= new
-            frontier = list(new)
+        # UNION (not UNION ALL) makes the walk cycle-safe: a legacy cyclic row
+        # re-emits an already-seen id, which UNION drops, so recursion ends.
+        subtree = select(literal(task_id).label("id")).cte(name="task_subtree", recursive=True)
+        subtree = subtree.union(select(Task.id).join(subtree, Task.parent_id == subtree.c.id))
+        ids = set((await self.db.execute(select(subtree.c.id))).scalars().all())
         if include_deleted_only:
             rows = (
                 await self.db.execute(
                     select(Task.id).where(
-                        Task.id.in_(list(ids)), Task.is_deleted == True  # noqa: E712
+                        Task.id.in_(ids), Task.is_deleted == True  # noqa: E712
                     )
                 )
             ).scalars().all()

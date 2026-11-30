@@ -641,7 +641,11 @@ class SchedulerService:
         from app.models.event import Event
 
         try:
-            now = datetime.now(timezone.utc)
+            # ``notify_at`` is a naive *local* wall clock (the editor sends local
+            # ISO and DateTrigger arms jobs on the same clock), so the sweep
+            # must compare on that clock: an aware UTC ``now`` raised
+            # ``TypeError`` on the first pending event and killed the sweep.
+            now = datetime.now()
             async with async_session() as session:
                 events = (
                     await session.execute(
@@ -655,12 +659,22 @@ class SchedulerService:
                 for e in events:
                     if e.notify_at is None:  # narrowed by the query; mypy appeasement
                         continue
-                    missed = now - e.notify_at
-                    if missed <= SchedulerService._MISSED_EVENT_GRACE:
-                        await _fire_event(e.id)
-                    else:
-                        # Stale beyond grace — mark delivered without firing.
-                        e.notified_at = e.notify_at
+                    # Per-row guard: one bad row (or one failed notification)
+                    # must not abort the sweep for every other event.
+                    try:
+                        missed = now - e.notify_at
+                        if missed <= SchedulerService._MISSED_EVENT_GRACE:
+                            await _fire_event(e.id)
+                        else:
+                            # Stale beyond grace — mark delivered without firing.
+                            e.notified_at = e.notify_at
+                    except Exception:
+                        logger.warning(
+                            "Event catch-up failed for event %s (notify_at=%r)",
+                            e.id,
+                            e.notify_at,
+                            exc_info=True,
+                        )
                 await session.commit()
         except Exception:
             logger.warning("Event notification catch-up sweep failed", exc_info=True)
@@ -788,19 +802,26 @@ class SchedulerService:
 
 
 async def _run_trash_purge() -> None:
-    """Purge soft-deleted entries and events past ``TRASH_RETENTION_DAYS`` (daily).
+    """Purge soft-deleted entries, events, tasks and notes past retention (daily).
 
     Never raises — a maintenance task must not wedge the scheduler. Opens its
-    own session (APScheduler runs outside FastAPI DI).
+    own session (APScheduler runs outside FastAPI DI). Tasks and notes join the
+    same sweep so trash retention is uniform across every entity with
+    restorable trash (TaskService.purge_expired_trash previously had no caller,
+    and notes had no purge path at all — their trash lived forever).
     """
     from app.core.database import async_session
     from app.services.entry_service import EntryService
     from app.services.event_service import EventService
+    from app.services.note_service import NoteService
+    from app.services.task_service import TaskService
 
     try:
         async with async_session() as session:
             await EntryService(session).purge_expired_trash()
             await EventService(session).purge_expired_trash()
+            await TaskService(session).purge_expired_trash()
+            await NoteService(session).purge_expired_trash()
     except Exception:
         logger.warning("Trash purge sweep failed", exc_info=True)
 
@@ -1117,7 +1138,9 @@ async def _fire_event(event_id: int) -> None:
             message = event.description or event.title
             # Off the event loop: spawning the notification subprocess blocks.
             await asyncio.to_thread(send_notification, event.title, message)
-            event.notified_at = datetime.now(timezone.utc)
+            # Naive local, matching notify_at's convention: the column is a
+            # naive DateTime and only its None-ness gates re-arming.
+            event.notified_at = datetime.now()
             await session.commit()
     except Exception:
         logger.error("Failed to fire event notification %d", event_id, exc_info=True)

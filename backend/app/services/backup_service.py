@@ -172,6 +172,12 @@ class BackupService:
         OAuth providers are verified with an explicit token refresh (their
         ``list_files`` swallows per-space errors, so a bad token could pass
         unnoticed); WebDAV/Box are verified with a real listing.
+
+        Provider/network failures are classified exactly like :meth:`restore`
+        (``_classify_restore_error``): they raise :class:`BackupProviderError`
+        instead of propagating a raw httpx error — the test-connection route
+        turns that into a structured ``success=False`` response with the
+        provider's own message, not a 500.
         """
         config = await self.get_config_or_raise(config_id)
         creds = json.loads(decrypt(config.credentials_encrypted))
@@ -184,6 +190,8 @@ class BackupService:
             else:
                 await provider.list_files(CLOUD_BACKUP_PREFIX)
             return True
+        except Exception as exc:
+            raise _classify_restore_error(exc) from exc
         finally:
             await provider.close()
 

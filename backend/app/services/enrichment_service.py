@@ -6,10 +6,11 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.services.ollama_service import OllamaService
@@ -150,6 +151,47 @@ async def _run_enrichment(entry_id: int, title: str | None, body: str) -> None:
         logger.exception("Enrichment failed for entry %d", entry_id)
 
 
+async def _owner_row_is_clear(
+    session: AsyncSession, model_cls: type, id_column: str, owner_id: int
+) -> bool:
+    """Re-check the owner row's privacy flags immediately before a write.
+
+    Enrichment tasks are scheduled with the *plaintext* body and can sit on
+    ``_enrichment_semaphore`` for a long time (a bulk import queues dozens of
+    jobs behind 3 slots). If the row was encrypted, soft-deleted or purged in
+    the meantime, writing plaintext-derived data now would break the app
+    invariant that encrypted rows never carry enrichment output. A missing row
+    (``None``) also fails the check, which keeps the queued insert from hitting
+    a dangling FK on a purged owner.
+    """
+    if not (hasattr(model_cls, "is_encrypted") and hasattr(model_cls, "is_deleted")):
+        # Model carries no privacy flags — nothing to guard on.
+        return True
+    flags = (
+        await session.execute(
+            select(
+                getattr(model_cls, "is_encrypted"),
+                getattr(model_cls, "is_deleted"),
+            ).where(getattr(model_cls, id_column) == owner_id)
+        )
+    ).first()
+    return flags is not None and not flags[0] and not flags[1]
+
+
+async def _entry_row_is_clear(session: AsyncSession, entry_id: int) -> bool:
+    """Entry flavour of the pre-write guard (see :func:`_owner_row_is_clear`)."""
+    from app.models.entry import Entry
+
+    return await _owner_row_is_clear(session, Entry, "id", entry_id)
+
+
+async def _note_row_is_clear(session: AsyncSession, note_id: int) -> bool:
+    """Note flavour of the pre-write guard (see :func:`_owner_row_is_clear`)."""
+    from app.models.note import Note
+
+    return await _owner_row_is_clear(session, Note, "id", note_id)
+
+
 async def _store_embedding(
     model_cls: type,
     owner_id: int,
@@ -157,6 +199,7 @@ async def _store_embedding(
     ollama: OllamaService,
     *,
     id_column: str,
+    guard: Callable[[AsyncSession, int], Awaitable[bool]],
     cache_getter: Callable[[], Any],
     label: str,
 ) -> None:
@@ -166,6 +209,11 @@ async def _store_embedding(
     leaves two vectors for one row. Lazily imports the session factory so a
     repointed ``app.core.database.async_session`` (tests, restores) is
     followed — the module-level binding would be stale.
+
+    ``guard`` re-checks the *owner* row (whose table carries the privacy flags,
+    unlike the embedding table) inside the write transaction: the text was
+    captured as plaintext at schedule time, and a row encrypted while this
+    task waited on the semaphore must not receive the resulting vector.
     """
     from app.core.database import async_session
 
@@ -174,6 +222,13 @@ async def _store_embedding(
         embedding_json = json.dumps(embedding_vec)
 
         async with async_session() as session:
+            if not await guard(session, owner_id):
+                logger.info(
+                    "%s %d was encrypted/deleted while enrichment waited — embedding not stored",
+                    label,
+                    owner_id,
+                )
+                return
             # Upsert: delete existing, insert new
             await session.execute(
                 model_cls.__table__.delete().where(getattr(model_cls, id_column) == owner_id)  # type: ignore[attr-defined]
@@ -213,6 +268,7 @@ async def _generate_embedding(entry_id: int, text: str, ollama: OllamaService) -
         text,
         ollama,
         id_column="entry_id",
+        guard=_entry_row_is_clear,
         cache_getter=get_semantic_cache,
         label="entry",
     )
@@ -233,6 +289,7 @@ async def _generate_note_embedding(note_id: int, text: str, ollama: OllamaServic
         text,
         ollama,
         id_column="note_id",
+        guard=_note_row_is_clear,
         cache_getter=get_note_semantic_cache,
         label="note",
     )
@@ -358,6 +415,15 @@ async def _analyze_entry(entry_id: int, text: str, ollama: OllamaService) -> Non
             return
 
         async with async_session() as session:
+            # Privacy seam, same as _store_embedding: the analysis was computed
+            # from the plaintext captured at schedule time — an entry encrypted
+            # (or deleted) while this task waited must not get the results.
+            if not await _entry_row_is_clear(session, entry_id):
+                logger.info(
+                    "Entry %d was encrypted/deleted while enrichment waited — analysis not stored",
+                    entry_id,
+                )
+                return
             # Store sentiment
             if settings.AI_ENABLE_SENTIMENT and "sentiment" in analysis:
                 from app.models.sentiment import EntrySentiment

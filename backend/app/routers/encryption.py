@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +19,8 @@ from app.schemas.encryption import (
 )
 from app.services.encryption_service import EncryptionService
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api/v1/entries/{entry_id}/encryption", tags=["encryption"])
 global_router = APIRouter(prefix="/api/v1/encryption", tags=["encryption"])
 note_encryption_router = APIRouter(prefix="/api/v1/notes/{note_id}/encryption", tags=["encryption"])
@@ -29,7 +32,12 @@ async def encrypt_entry(
 ) -> Any:
     """Encrypt an entry's title, body, and mood with AES-256-GCM."""
     svc = EncryptionService(db)
-    entry = await svc.encrypt_entry(entry_id, data.passphrase)
+    # Same ValueError → 400 mapping as decrypt_entry / the note routes: a
+    # double-clicked "encrypt" must not surface a 500.
+    try:
+        entry = await svc.encrypt_entry(entry_id, data.passphrase)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     return {
         "entry_id": entry.id,
         "is_encrypted": entry.is_encrypted,
@@ -141,6 +149,10 @@ async def decrypt_text(data: DecryptTextRequest, db: AsyncSession = Depends(get_
         decrypted = await svc.decrypt_free_text(data.encrypted_text, data.passphrase)
         return {"decrypted": decrypted}
     except Exception:
+        # Flat 400 by design (no detail leak), but never silent: a failure that
+        # is *not* a wrong passphrase (KDF change, corrupt envelope) is only
+        # diagnosable from the log.
+        logger.warning("Selection text decryption failed", exc_info=True)
         raise HTTPException(
             status_code=400, detail="Decryption failed. Check your passphrase and try again."
         )
