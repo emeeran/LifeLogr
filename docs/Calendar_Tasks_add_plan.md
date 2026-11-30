@@ -1,6 +1,10 @@
 # Calendar & Tasks Modules — Plan and Tasks
 
 > Status: planning · Branch: `feature/calendar-tasks` · Created 2026-11-23
+>
+> *Note: the EPIM reference captures and REA analysis docs this plan cites
+> (`docs/epim/`, `docs/design/epim/`, `docs/assets/epim/`) have since been
+> removed from the repository — they remain retrievable from git history.*
 
 # Objective
 

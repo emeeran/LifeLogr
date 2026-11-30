@@ -26,7 +26,7 @@
 14. [Read Aloud (TTS)](#14-read-aloud-tts)
 15. [AI Writing Assistant](#15-ai-writing-assistant)
 16. [Daily Writing Prompts](#16-daily-writing-prompts)
-17. [Reminders](#17-reminders)
+17. [Calendar Events & Notifications](#17-calendar-events--notifications)
 18. [Encryption](#18-encryption)
 19. [Export & Import](#19-export--import)
 20. [Backup & Cloud Sync](#20-backup--cloud-sync)
@@ -68,7 +68,7 @@ a free local port. Stop it with `lifelogr --stop`.
 > may leave the old process alive). Web app: `lifelogr --stop`.
 
 ### First launch
-1. The sidebar lists the main areas: **Journal, Timeline, Notes, Reminders, Media**,
+1. The sidebar lists the main areas: **Journal, Timeline, Notes, Tasks, Media**,
    plus **Search** and a **Scribble Pad** toggle.
 2. Open **Journal** to write a dated entry, or **Notes** for standalone notebooks.
 3. (Optional) Go to **Settings → AI** to enable AI features. By default LifeLogr uses
@@ -82,7 +82,7 @@ a free local port. Stop it with `lifelogr --stop`.
 ```
 ┌──────────┬──────────────────────────────────────┐
 │ Sidebar  │   Active view (Journal / Notes /     │
-│ (nav +   │   Reminders / Media …)               │
+│ (nav +   │   Tasks / Media …)                   │
 │  search) │   plus an editor panel on the right  │
 │          │   for entries and notes              │
 └──────────┴──────────────────────────────────────┘
@@ -379,7 +379,8 @@ Press **`Ctrl+K`** to open the global search palette.
 ## 12. Calendar & Timeline Views
 
 - **Calendar (Journal)** — month grid; days with entries are marked. Click a day to
-  open/create that day's entry. Filter by tag.
+  open/create that day's entry. Filter by tag. The grid also carries an **events**
+  layer — see [§17](#17-calendar-events--notifications).
 - **Timeline** — reverse-chronological list of entries with previews; click to open.
 
 ---
@@ -465,13 +466,24 @@ Use it to seed a new entry or a scribble. The prompt rotates daily.
 
 ---
 
-## 17. Reminders
+## 17. Calendar Events & Notifications
 
-- Create time-based reminders (title, optional message, time, days of the week).
-- **Enable/disable**, edit, **test** (preview the notification), or delete.
-- Reminders fire while the app is running and show a desktop notification; clicking it
-  focuses LifeLogr.
-- Reminders that came due while the app was closed are caught up on next launch.
+> Reminders were removed in the Calendar & Tasks release — events with a
+> notification time replaced them (existing reminders were migrated).
+
+- The **Calendar** shows two layers: journal entries (marked days) and
+  **events** — toggle **Entries / Events / Both** in the calendar header, or
+  switch to the **Agenda** view.
+- Create an event by double-clicking a day (or clicking an event chip to edit
+  it): title, description, colour, date + start time + duration, or a
+  recurrence (daily/weekly/monthly/yearly, with an interval, weekdays and an
+  end date).
+- An event with a **notification time** shows a desktop notification when due;
+  notifications missed while the app was closed are caught up on next launch
+  (within 24 h).
+- Events can be imported from and exported back to **`.ics`** calendar files.
+- **Tasks** (sidebar) are a separate module: a tree with to-do / in-progress /
+  done stages — see the Tasks view.
 
 ---
 
@@ -722,7 +734,7 @@ Everything is stored locally under one data directory:
 
 Contents:
 ```
-lifelogr.db       # your database (entries, notes, reminders, …)
+lifelogr.db       # your database (entries, notes, events, tasks, …)
 lifelogr.db.boot-bak-* # rotating boot snapshots — auto-restored if the DB corrupts
 .secret_key       # REQUIRED for encryption — never delete
 media/            # uploaded images/audio/video

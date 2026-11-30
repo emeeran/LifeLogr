@@ -85,9 +85,16 @@ envelope** — the LAN listener serves nothing else.
 }
 ```
 
-* Cursor = `MAX(updated_at)` per entity, monotonically bumped **only after a
-  fully-applied pull** (kill-mid-pull re-pulls the same window; application is
-  idempotent by uuid).
+* Cursor = `"<stored updated_at text>|<tiebreaker key[,key…]>"` per entity
+  (keyset pagination: pages are ordered by `(updated_at, tiebreaker)` and the
+  next page resumes strictly after the last returned row — a plain
+  `MAX(updated_at)` cursor provably strands rows whose `updated_at` falls
+  between a page's max and the next pull). Junction tables with no single `id`
+  column use their natural key as the tiebreaker. Monotonically bumped **only
+  after a fully-applied pull** (kill-mid-pull re-pulls the same window;
+  application is idempotent by uuid). Bare-timestamp cursors from v1 parse
+  leniently as a zero key: the boundary timestamp group is re-pulled once and
+  LWW-skipped, never silently skipped.
 * Rows include soft-deleted ones (`is_deleted` + `deleted_at`) — trash is the
   tombstone source for entries/notes/folders (FR-21).
 * Hard-deleted attachments (media, voice_recordings, tags, entry_tags,
@@ -141,8 +148,9 @@ then records the cursor.
 * Add-only migration in `core/database.py:_migrate_schema`: `uuid` columns
   (+ backfill) on entries, tags, entry_tags, note_folders, notes, note_pages,
   note_tags, note_media, media, voice_recordings, reminders, templates;
-  `created_at`/`updated_at` on tags (they don't exist today — the cursor
-  needs them).
+  `created_at`/`updated_at` on every sync-able table (schema v7 added
+  `updated_at` + keyset indexes to media, voice_recordings, note_media,
+  entry_tags, note_tags and tags — the cursor needs them).
 * SQL triggers on hard-delete paths → `sync_tombstones`; purge endpoints
   write tombstones explicitly (media-loss-incident rule: files unlink only
   after commit).

@@ -3,6 +3,15 @@
 Companion to `docs/design/media-encryption.md` (design detail). This is the
 user-facing summary.
 
+## Reporting a vulnerability
+
+Please report suspected vulnerabilities **privately** — do **not** open a
+public GitHub issue for them. Email **emeeran@hotmail.com** with a
+description, reproduction steps, and the affected version (Settings → About);
+a proof-of-concept or fix is welcome but not required. You will get an
+acknowledgement, fixes ship in a patch release, and coordinated disclosure
+is respected on request.
+
 ## Key hierarchy
 
 Everything derives from one root key, `SECRET_KEY`:

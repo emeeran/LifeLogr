@@ -27,15 +27,16 @@ Base URL: `http://localhost:8000/api/v1`
 12. [TTS](#tts)
 13. [Prompts](#prompts)
 14. [Encryption](#encryption)
-15. [Reminders](#reminders)
-16. [Export](#export)
-17. [Backup & Cloud Providers](#backup--cloud-providers)
-18. [Sync](#sync)
-19. [Context](#context)
-20. [Jobs](#jobs)
-21. [System](#system)
-22. [Settings](#settings)
-23. [Error Responses](#error-responses)
+15. [Tasks](#tasks)
+16. [Events](#events)
+17. [Export](#export)
+18. [Backup & Cloud Providers](#backup--cloud-providers)
+19. [Sync](#sync)
+20. [Context](#context)
+21. [Jobs](#jobs)
+22. [System](#system)
+23. [Settings](#settings)
+24. [Error Responses](#error-responses)
 
 ---
 
@@ -78,6 +79,7 @@ destructive requests are rejected with `403`.
 | `POST` | `/entries/import` | Import entries from a JSON payload (response: `{imported, skipped, skip_reasons}` only) |
 | `POST` | `/entries/import/file` | Import from an uploaded file (`.diary` / `.json` / Daylio CSV / `.zip`) |
 | `POST` | `/entries/deduplicate` | Find & soft-delete duplicates (by date + title) |
+| `POST` | `/entries/merge` | Merge same-day entries into one (body: `{ "entry_ids": [1, 2] }` — ≥2 ids, all sharing the same `entry_date`) |
 | `GET` | `/entries/export/markdown` | Export as Markdown ZIP |
 | `GET` | `/entries/export/archive` | Export entries + media + notes + events as the native LifeLogr archive ZIP v2 (re-importable, media links remapped) |
 | `GET` | `/entries/export/diarium` | Export as JSON array (tooling interchange; Diarium has no JSON import) |
@@ -88,7 +90,7 @@ destructive requests are rejected with `403`.
 | `GET` | `/entries/export/html-zip` | Export as a styled HTML ZIP |
 | `GET` | `/entries/trash` | List soft-deleted entries |
 | `DELETE` | `/entries/trash` | Empty the trash (permanent delete past retention) |
-| `GET` | `/entries/stats` | Entry statistics (counts, streaks) |
+| `GET` | `/entries/stats` | Entry statistics (counts, streaks, total words) |
 | `GET` | `/entries/on-this-day` | Entries from the same date in past years |
 | `GET` | `/entries/geotags` | Distinct geotags for mapping |
 | `POST` | `/entries/backfill-titles` | AI/generate titles for untitled entries (`as_job` supported) |
@@ -109,6 +111,20 @@ GET /entries?offset=0&limit=50&tag_ids=1&tag_ids=2&year=2026&month=5
 ```
 Returns `EntryListResponse` (`items`, `total`, `offset`, `limit`). Each item includes
 `tags`, `media_count`, `has_recording`, and `is_encrypted`.
+
+### Update Entry
+```
+PATCH /entries/{entry_id}
+```
+```json
+{ "title": "New title", "mood": null, "tag_ids": [2], "latitude": 52.52 }
+```
+**Response:** `EntryResponse`. **Absent-vs-`null` semantics:** `title`, `mood`,
+`latitude` and `longitude` sent as an **explicit `null`** are *cleared*; a field
+left out of the body is left *untouched* (a partial PATCH can't wipe fields you
+didn't send). `tag_ids` is a full replacement when present; `null`/absent keeps
+the existing tags. Body edits keep the denormalized word count in step
+(encrypted entries report `word_count: 0`).
 
 ### Import from file
 ```
@@ -147,7 +163,7 @@ and its own **media**.
 | `POST` | `/notes/{note_id}/restore` | Restore a soft-deleted note |
 | `PATCH` | `/notes/{note_id}/pin` | Toggle pin |
 | `GET` | `/notes/export/markdown` · `/json` · `/html` | Export the whole notes collection |
-| `POST` | `/notes/import/file` | Import notes from an uploaded file |
+| `POST` | `/notes/import/file` | Import notes from an uploaded file (`.json` / Markdown `.zip`; oversized uploads → `413`) |
 | `GET` | `/notes/{note_id}/export/markdown` | Export one note as a `.md` file |
 | `POST` | `/notes/import/markdown` | Import a `.md` file as a new note |
 | `POST` | `/notes/web-clip` | Fetch a URL's text as markdown (SSRF-hardened; creates no note) |
@@ -173,6 +189,19 @@ Fetches the page **server-side** through an SSRF-hardened extractor (internal /
 loopback addresses blocked on every hop, including redirects) and returns
 `{ "markdown": "…" }`. It does **not** create or attach to a note — the caller
 decides where to put the content.
+
+### Import notes
+```
+POST /notes/import/file     (multipart/form-data, field: file)
+     ?as_job=true|false
+```
+Accepts a LifeLogr notes `.json` export or a Markdown `.zip` (the formats
+`GET /notes/export/json` and `/notes/export/markdown` produce). The upload is
+spooled to disk behind the shared import size cap (`MAX_IMPORT_SIZE_BYTES`) —
+an oversized file, or an oversized zip member (decompression bomb), is rejected
+with **`413`** instead of being read into memory. `as_job=true` runs the insert
+loop as a job and returns `202 { "job_id", "kind" }`. **Response (synchronous):**
+`{ "imported": n, "skipped": n, … }`.
 
 ---
 
@@ -213,7 +242,7 @@ Tags are **shared** across entries and notes.
 | `POST` | `/media` | Upload a media file (max 25 MB → `400`) |
 | `POST` | `/media/batch` | Upload multiple files |
 | `POST` | `/media/from-path` | Import from a local path (desktop drag-drop; sandboxed by `validate_import_path`) |
-| `GET` | `/media/all` | Media timeline (gallery) |
+| `GET` | `/media/all` | Media timeline (gallery; bounded pagination + optional type filter) |
 | `GET` | `/media/entry/{entry_id}` | List media for an entry |
 | `GET` | `/media/{media_id}` | Media metadata |
 | `GET` | `/media/{media_id}/file` | Download the binary |
@@ -227,6 +256,20 @@ POST /media        (multipart/form-data: file, entry_id, caption?)
 ```
 **Response:** `MediaResponse` (`id`, `entry_id`, `filename`, `media_type`,
 `file_size`, `caption`, …).
+
+### Media timeline
+```
+GET /media/all?offset=0&limit=50&media_type=image
+```
+
+| Param | Type | Default | Description |
+|---|---|---|---|
+| `offset` | int | `0` | Must be ≥ 0 |
+| `limit` | int | `50` | Bounded **1–200** (SQLite reads `LIMIT -1` as "all rows", so the limit is clamped, not defaulted to unbounded) |
+| `media_type` | string | — | One of `image` · `video` · `audio` · `document` (anything else → `422`) |
+
+**Response:** `MediaTimelineResponse` — `items` (media metadata plus the owning
+entry's date and title, for grouping) and `total`.
 
 ### OCR
 ```
@@ -301,8 +344,7 @@ GET /search?q={query}&mode=hybrid&tag_ids=1,2&date_from=2026-01-01&date_to=2026-
 
 **Response:** `GlobalSearchResponse` — `items` (each with `snippet` of highlighted
 match, `rank`, a nullable `similarity_score`, and a `type` discriminator
-`"entry" | "note" | "reminder"`), `total`, `offset`, `limit`. Results span
-entries, notes **and** reminders.
+`"entry" | "note"`), `total`, `offset`, `limit`. Results span entries and notes.
 
 > Semantic / hybrid modes require the embedding model and enriched entries. If a cloud
 > AI provider is active, embeddings are generated through it.
@@ -449,29 +491,175 @@ default `SECRET_KEY`.
 
 ---
 
-## Reminders
+## Tasks
+
+Hierarchical tasks — a **tree**. The API returns **flat rows**; the client
+assembles the tree from `parent_id` plus the fractional sibling `position`.
+Kanban-style status stages drive the columns; `completed_at` is maintained by
+the service on status transitions (never sent by the client).
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/reminders` | Create a reminder |
-| `GET` | `/reminders` | List reminders |
-| `GET` | `/reminders/{reminder_id}` | Get a reminder |
-| `PATCH` | `/reminders/{reminder_id}` | Update a reminder |
-| `DELETE` | `/reminders/{reminder_id}` | Delete a reminder |
-| `POST` | `/reminders/{reminder_id}/test` | Fire a test notification |
+| `POST` | `/tasks` | Create a task (optionally nested under `parent_id`) |
+| `GET` | `/tasks` | List tasks (flat; optional stage filter) |
+| `POST` | `/tasks/reorder` | Apply a drag-drop batch (new parents + fractional positions) |
+| `GET` | `/tasks/{task_id}` | Get a task (soft-deleted rows included — trash needs them) |
+| `PATCH` | `/tasks/{task_id}` | Update a task |
+| `DELETE` | `/tasks/{task_id}` | Soft-delete the task **and its subtree** |
+| `POST` | `/tasks/{task_id}/restore` | Restore a soft-deleted task subtree |
 
+### Create Task
+```
+POST /tasks
+```
 ```json
 {
-  "title": "Evening Journal",
-  "message": "Time to write your evening reflection!",
-  "reminder_time": "21:00",
-  "days_of_week": "0,1,2,3,4,5,6",
-  "is_active": true
+  "title": "Draft the trip itinerary",
+  "notes": "Trains first, then hotels",
+  "status": "todo",
+  "priority": "high",
+  "start_date": "2026-05-20T09:00:00",
+  "due_date": "2026-06-01T17:00:00",
+  "progress": 30,
+  "parent_id": null,
+  "linked_entity_type": "entry",
+  "linked_entity_id": 42
 }
 ```
+**Response:** `201` → `TaskResponse`. `status` is `todo` · `in_progress` ·
+`done` (default `todo`); `priority` is `low` · `normal` · `high` · `highest`
+(default `normal`); `progress` is an optional 0–100 integer; `title` ≤ 255
+chars, `notes` ≤ 100,000. `linked_entity_type`/`linked_entity_id` are an
+optional soft link to an **entry** or **note** and must be sent together
+(`422` if only one is present).
 
-Reminders are APScheduler-driven and reconciled with the DB on startup and after every
-CRUD op; missed reminders are caught up on launch.
+### List Tasks
+```
+GET /tasks?status=in_progress&include_done=true&include_deleted=false
+```
+Returns `list[TaskResponse]` (flat — build the tree client-side). `include_done`
+defaults to `true`, `include_deleted` to `false`. An unknown `status` value
+returns `400`.
+
+### Update Task
+```
+PATCH /tasks/{task_id}
+```
+Partial update. `parent_id` honours absent-vs-`null` semantics: an explicit
+`null` **promotes the task to a root**, while a real id reparents it
+(cycle-guarded — self-parenting or nesting a task under one of its own
+children returns `400`). `linked_entity_type`/`linked_entity_id` follow the
+same rule (explicit `null` clears the link). Setting `status` moves the card
+between Kanban columns; the service sets/clears `completed_at`.
+
+### Delete / restore
+`DELETE /tasks/{task_id}` soft-deletes the task **and its whole subtree**
+(`204`); descendants share the delete stamp so the daily trash sweep treats
+them as one unit. `POST /tasks/{task_id}/restore` brings the subtree back
+losslessly — a restored child whose parent is still trashed surfaces as a root
+orphan rather than being silently re-parented. Tasks past the trash retention
+period are purged by the **daily sweep** (there is no per-task purge endpoint,
+unlike entries).
+
+### Reorder
+```
+POST /tasks/reorder
+```
+```json
+{ "items": [ { "id": 3, "parent_id": 1, "position": 1.5 } ] }
+```
+Applies a drag-drop batch — each row carries its new parent and fractional
+sibling position (`position` ≥ 0; `items` must be non-empty). The batch is
+all-or-nothing and cycle-checked against both the batch's own edges and the
+stored tree: `404` if any id is unknown, `400` on a cycle. **Response:**
+`{ "reordered": n }`.
+
+---
+
+## Events
+
+Calendar events — one-shot or **recurring** (`daily`/`weekly`/`monthly`/
+`yearly` + `interval`, weekly `weekdays`, `until`). An event with `notify_at`
+set fires a desktop notification once. Events absorbed the removed reminders
+module: legacy reminder rows were migrated into events at boot, and an event's
+`notify_at` is the notification-bearing case.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/events` | Create an event (one-shot or recurring) |
+| `GET` | `/events` | Occurrences starting within `[from, to)` (recurrence materialised) |
+| `GET` | `/events/trash` | Soft-deleted events (restorable trash, newest first) |
+| `POST` | `/events/import.ics` | Import events from ICS (iCalendar) text |
+| `GET` | `/events/export.ics` | Download every non-deleted event as an ICS file |
+| `GET` | `/events/{event_id}` | Get an event (soft-deleted rows included) |
+| `PATCH` | `/events/{event_id}` | Update an event |
+| `DELETE` | `/events/{event_id}` | Soft-delete an event (restorable) |
+| `POST` | `/events/{event_id}/restore` | Restore a soft-deleted event |
+
+### Create Event
+```
+POST /events
+```
+```json
+{
+  "title": "Dentist",
+  "description": "Checkup",
+  "start_at": "2026-06-02T10:00:00",
+  "end_at": "2026-06-02T10:45:00",
+  "all_day": false,
+  "color": "#3b82f6",
+  "recurrence": "weekly",
+  "interval": 1,
+  "weekdays": "0,4",
+  "until": "2026-08-31",
+  "notify_at": "2026-06-02T09:45:00"
+}
+```
+**Response:** `201` → `EventResponse`. Validation (`422`): `end_at` must not
+precede `start_at`; `weekdays`/`until` require `recurrence` to be set;
+`weekdays` applies **only** to weekly recurrence and is a comma-separated day
+list (`0` = Mon … `6` = Sun, ≤ 13 chars); `interval` is 1–1000; `title` ≤ 255
+chars, `description` ≤ 100,000. Leave `recurrence` `null` for a one-shot event.
+
+### List occurrences
+```
+GET /events?from=2026-06-01T00:00:00&to=2026-07-01T00:00:00
+```
+`from` and `to` are **required** datetime query params. Returns
+`list[EventOccurrence]` — every occurrence (not event) that **starts** within
+the half-open `[from, to)` window: recurring events are expanded into one row
+per repetition, a non-recurring event yields exactly one. Each occurrence
+carries `event_id`, `title`, `color`, `all_day`, `occurrence_start`,
+`occurrence_end`.
+
+### Update Event
+```
+PATCH /events/{event_id}
+```
+Partial update. Nullable fields — `description`, `end_at`, `color`, `notify_at`,
+`recurrence`, `weekdays`, `until` — accept an **explicit `null`** to *clear*
+them (a field left out is left untouched; sending `recurrence: null` is how you
+turn a recurring event into a one-shot one). Non-nullable fields (`title`,
+`start_at`, `all_day`, `interval`) apply only when sent non-null. `end_at`
+before `start_at` returns `400`; invalid `weekdays` tokens are rejected with
+`422`.
+
+### ICS import / export
+```
+POST /events/import.ics        (body: text/plain ICS content, ≤ 1,000,000 chars)
+GET  /events/export.ics        (→ text/calendar attachment "lifelogr-events.ics")
+```
+Import maps `RRULE`s onto LifeLogr's recurrence columns where they fit
+(daily/weekly/monthly/yearly + `INTERVAL` + `BYDAY` + `UNTIL`); anything else
+imports as a one-time event and is reported in `warnings`. **Response:**
+`{ "imported": n, "warnings": [...] }`.
+
+### Notifications
+Event notification jobs (`event_notify_{id}`) are APScheduler `DateTrigger`
+jobs. Every mutating endpoint above **re-arms** them immediately, so an event
+created or edited while the app is open fires without a restart. Missed
+notifications (app closed at `notify_at`) are caught up ~30 s after launch;
+anything missed by more than **24 h** is marked delivered without firing.
 
 ---
 
@@ -531,6 +719,55 @@ auto-refreshed.
 
 **WebDAV / Synology NAS** are configured via `POST /backup/config` with
 `provider: "webdav"` (Synology is stored as `webdav`).
+
+---
+
+## Sync
+
+Device sync for the mobile companion — an **encrypted, session-scoped**
+delta-sync protocol. It runs on a **separate LAN listener** (bound to the
+machine's LAN IP, port `SYNC_LISTENER_PORT` — default **18766**) which is
+**off by default** (`PUT /settings/device-sync {"enabled": true}`) and serves
+*only* this router, so nothing else is exposed on the LAN. Full protocol:
+`docs/plans/sync-protocol.md`.
+
+### Pairing & session (unenveloped)
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/sync/pair/init` | Start pairing → `{ "pairing_id", "salt" }`. The 6-digit `code` is returned **only to loopback callers** (the desktop's own Settings UI); a LAN caller never sees it |
+| `POST` | `/sync/pair/confirm` | Phone proves it holds the code → device credentials |
+| `POST` | `/sync/session/open` | Open an encrypted session → session id used as `X-Sync-Session` |
+
+### Session-scoped (enveloped)
+Every request below carries the `X-Sync-Session: <id>` header and an
+**encrypted envelope** body; responses are sealed the same way, so nothing
+readable crosses the LAN:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/sync/changes` | Delta pull since a cursor — body (inside the envelope): `{ "cursor", "entity" }` |
+| `POST` | `/sync/push` | Apply phone-side changes (`{ "changes": [...] }`) → `{ "results" }` |
+| `POST` | `/sync/media/manifest` | Manifest of media blobs to pull |
+| `POST` | `/sync/bootstrap/manifest` | Per-entity row counts + the starting cursor |
+| `POST` | `/sync/bootstrap/{entity}` | Full rows for one entity (offset/limit paged) |
+| `POST` | `/sync/secret/media` | The media encryption key, sealed |
+
+### Media & devices
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/sync/media/pull/{uuid}` | Raw media bytes — authenticated by an HMAC `X-Sync-Media-Proof` header instead of the JSON envelope (envelopes can't carry multi-MB bodies efficiently). `401` bad proof/expired session/revoked device · `404` unknown uuid or missing file |
+| `GET` | `/sync/devices` | List paired devices (desktop-local management UI, loopback) |
+| `POST` | `/sync/devices/{device_id}/revoke` | Revoke a device → `{ "status": "revoked" }` |
+
+**Pull cursor format:** `"<timestamp>|<key[,key…]>"` — a **keyset** cursor
+holding the page's max `updated_at` plus the entity's tiebreaker key (`id`,
+or the composite `(entry_id, tag_id)` / `(note_id, tag_id)` pair on the two
+junction tables). Pages are 50 rows; the phone pulls until an empty page. A
+bare-timestamp (v1) cursor parses leniently as a zero key — the boundary
+timestamp group is re-pulled once rather than rows being skipped.
+`POST /sync/changes` returns `{ "cursor", "items", "tombstones",
+"tombstone_cursor" }` (the tombstone cursor advances only on the page that
+advanced the main cursor).
 
 ---
 

@@ -4,6 +4,10 @@
 > Each phase ends in a **staged testing gate** — do not start the next phase
 > until the gate passes. Checkboxes are the working tracker.
 > Branch: `feature/calendar-tasks` · Created 2026-11-23
+>
+> *Note: the EPIM reference captures under `docs/epim/` (and the REA docs
+> planned for `docs/design/epim/`) have since been removed from the repository
+> — they remain retrievable from git history.*
 
 ## Priority legend
 

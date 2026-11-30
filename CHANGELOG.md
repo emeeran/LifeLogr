@@ -9,7 +9,66 @@ offline at any time.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Tasks no longer vanish on boot (upgraded databases).** The boot-time
+  cleanup of tables from removed features listed the modern `tasks` table by
+  name, so every launch dropped and recreated it empty. Only the pre-2026
+  legacy helper table is dropped now — task trees survive restarts.
+- **Event notifications arm immediately.** An event created or edited while
+  the app was open would not fire its notification until the next restart
+  (jobs were only reconciled at boot). Every event change re-arms the
+  scheduler now, and the offline catch-up sweep — which previously crashed on
+  its first pending event and never ran — delivers notifications missed while
+  the app was closed (within 24 h; older ones are marked delivered without a
+  stale pop-up).
+- **Opening a search result no longer risks unsaved edits** — the search
+  palette raises the same "discard changes?" prompt as the calendar and
+  timeline before switching to an entry or note.
+- **Encrypted entries can no longer receive plaintext-derived AI output.**
+  If an entry was encrypted (or deleted) while its background analysis was
+  still queued behind other work, the queued job could write summary or
+  sentiment data to it anyway. Enrichment now re-checks the entry's privacy
+  flags immediately before every write.
+- **Device-sync pulls were incomplete:** the incremental pull re-sent the
+  first 50 rows on every request and never delivered rows past the first
+  page. Pulls now walk a keyset cursor (`<timestamp>|<key>`) ordered by
+  `(updated_at, id)`, and the synced tables gained the `updated_at` columns
+  and indexes they were missing (schema v7).
+- Event editor fields use theme-aware colours (readable in light mode), and
+  the event/task editors are proper accessible dialogs (focus trap, Esc to
+  close, focus restore).
+- Editing a middle digit of the date field no longer jumps the cursor to the
+  end of the field.
+
+### Changed
+- **Trash retention now applies to everything.** The daily sweep purges notes
+  and tasks past the retention period too — previously their trash lived
+  forever (only entries and events were swept).
+- **Clearing a field is now explicit.** `PATCH` treats an explicit `null` as
+  *clear this field* (an entry's title, mood or coordinates; a task's parent
+  or its entry/note link; an event's recurrence), while an omitted field is
+  left untouched — several of these fields could previously never be cleared
+  at all.
+- **Stats now include total words** — a maintained word count means the stats
+  page (and a day's word total) no longer loads every entry body.
+- Notes imports are size-capped (`413` over the limit, including
+  decompression bombs inside zips) and spooled to disk instead of read into
+  memory; read-aloud text is capped at 50,000 characters per request and ICS
+  imports at 1 MB.
+
+### Added
+- **License:** LifeLogr is now explicitly **MIT-licensed** — a `LICENSE` file
+  ships at the repository root.
+
 ## [0.21.1] — 2026-11-24
+
+### Added
+- **Agenda view and single date+time events:** the event editor takes a date,
+  a start time and a duration instead of separate start/end fields; events
+  render as colour dots (title on hover), and each event can carry a custom
+  colour that its calendar chip uses.
 
 ### Fixed
 - **Sync tombstone triggers broke deletes on tagged rows:** the boot migration
@@ -24,6 +83,101 @@ offline at any time.
 - Event editor field labels render white in dark theme.
 - Strict-mypy clean across the sync module; docs version references match the
   release.
+
+## [0.21.0] — 2026-11-24
+
+The **Calendar & Tasks** release: reminders are gone — absorbed by calendar
+events — and a hierarchical task tree joins the app.
+
+### Added
+- **Calendar events** — one-shot or recurring (daily/weekly/monthly/yearly
+  with an interval, weekday selection and an end date), rendered as colour
+  chips on the month grid with an Entries/Events/Both layer toggle. Each event
+  can carry a custom colour, and an event with a notification time fires a
+  desktop notification (missed ones are caught up on launch, within 24 h).
+  ICS (iCalendar) import and export round-trips recurrence.
+- **Tasks** — a hierarchical tree with Kanban stages (to-do / in progress /
+  done), priorities, progress, due dates, quick-add, indent/outdent and
+  drag-drop reorder/reparent. Deleting a task stows its whole subtree in the
+  restorable trash; a task can link to an entry or a note.
+- **Device-sync foundation (experimental, off by default)** — pairing plus an
+  encrypted-session sync protocol served by a separate LAN listener
+  (Settings → Devices).
+
+### Changed
+- **Reminders became calendar events.** On the first launch after upgrading,
+  active reminders migrate into events (recurring reminders become recurring
+  events, one-shot ones become one-time events with a notification time);
+  deactivated reminders are dropped.
+
+### Removed
+- The reminders module — API, store and view. The old `/reminders` route
+  redirects to Tasks.
+
+## [0.20.0] — 2026-11-23
+
+*(Never released — no 0.20.x tag or build exists; the version jumped from
+0.19.1 straight to 0.21.0. The work below landed on `main` during that window
+and shipped with 0.21.0; it is recorded here so the window isn't silent.)*
+
+### Added
+- **Device-sync engine (desktop side)** — pairing with rate-limited
+  proof-of-knowledge, an AES-256-GCM session envelope, delta pulls with a
+  cursor, a media-transfer endpoint and per-device revocation, served by a
+  separate LAN listener that is off by default.
+- **A mobile companion prototype** — an Android (Tauri v2) shell around the
+  shared frontend with an on-device SQLite store, media pipeline, local
+  notifications and an app lock. It was removed from the repository again
+  before any release; the sync engine stays.
+
+### Changed
+- Reminders gained a one-shot form (an event date fires once, then the
+  reminder auto-pauses) — superseded by calendar events in 0.21.0.
+
+## [0.19.1] — 2026-11-20
+
+### Fixed
+- **Production-readiness audit fixes.** The three blocker-class items: import
+  parsing no longer blocks the event loop (a large import could freeze the
+  app — and the window-close guard would then kill the backend mid-import);
+  boot snapshots are now always taken (the old size/page-count fingerprint
+  skipped same-size edits, so the "newest good snapshot" could be weeks old);
+  and the weekly integrity restore no longer swaps the database under running
+  writers. Plus: per-record import rollback, atomic media restore, scoped
+  Tauri filesystem permissions, a sweep for orphaned export/backup staging
+  files, uploads spooled under the data directory instead of system tmpfs,
+  strict-origin protection for the settings and AI-provider endpoints,
+  storage-relocate re-staging the database, OAuth callback guards, and frozen
+  lockfile installs in CI and the packages.
+
+## [0.19.0] — 2026-11-20
+
+### Added
+- **Merge same-day entries** from the calendar's day picker: bodies join
+  chronologically, tags union, media/recordings/events re-point to the
+  surviving entry, and the source entries move to trash (encrypted entries
+  are excluded — ciphertext can't be concatenated).
+- **Notes can be nested under other notes** — the sidebar renders one tree
+  per section; nesting a note re-files it under its parent, with the same
+  cycle guard as folders.
+
+### Fixed
+- **`.diary` exports now preserve the source entry identity.** Date-derived
+  ids made every exported entry look new, so re-importing LifeLogr's own
+  `.diary` backup duplicated the journal instead of reconciling it.
+
+## [0.18.1] — 2026-11-20
+
+### Added
+- **Large imports and exports stream through the desktop shell** (Rust)
+  instead of buffering whole archives in memory.
+
+### Fixed
+- The journal timeline loads thumbnails, not full-size media files.
+- Bulk entry deletion now cascades child rows before the trash purge
+  (previously a purge could fail on entries with media or recordings).
+- CI runs are hermetic, and the Linux build job installs its system
+  dependencies explicitly.
 
 ## [0.18.0] — 2026-11-18
 

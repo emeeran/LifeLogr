@@ -88,12 +88,12 @@ dev/web it uses relative URLs (served/proxied by the same origin).
 ## 3. Repository Layout
 
 ```
-diary/
+lifelogr/                    # repo root (github.com/emeeran/LifeLogr)
 ├── backend/                 # FastAPI + SQLAlchemy + SQLite
 │   ├── app/
 │   │   ├── main.py          # App factory, lifespan, middleware, router mount
-│   │   ├── core/            # config.py · database.py · security.py · cron_utils.py
-│   │   ├── routers/         # one file per REST resource (+ _oauth_helpers.py)
+│   │   ├── core/            # config.py · database.py · security.py · cron.py (+ fts, jobs, …)
+│   │   ├── routers/         # one file per REST resource (+ _oauth_helpers.py, _params.py)
 │   │   ├── models/          # SQLAlchemy ORM models
 │   │   ├── schemas/         # Pydantic v2 request/response schemas
 │   │   └── services/        # business logic (+ importers/ subpackage)
@@ -115,7 +115,7 @@ diary/
 │   ├── scripts/pyinstaller.spec   # bundles the Python backend → lifelogr-backend
 │   └── Makefile             # build-frontend / build-backend / build-sidecar / build
 ├── scripts/                 # build-web-deb.sh · check_version.py · …
-├── docs/                    # this file + design ADRs + manual/
+├── docs/                    # this file + design ADRs + manual/ + plans/
 ├── Makefile                 # top-level dev targets
 ├── Dockerfile · docker-compose.yml   # optional containerized deployment
 └── .github/workflows/       # ci.yml (gate) · build.yml (release artifacts)
@@ -140,7 +140,8 @@ The app is built via a FastAPI factory with an `async` **lifespan** context mana
    ~60 s post-boot one-shot job**; it runs inline only as a fallback when the
    scheduler couldn't start. Findings surface via `GET /system/integrity` and
    **Settings → Data → Maintenance**.
-5. Start the backup scheduler; schedule a reminder **catch-up** sweep ~30 s after boot.
+5. Start the backup scheduler; schedule the **event-notification catch-up**
+   sweep ~30 s after boot.
 6. Verify backup-system health (self-heals a missing `auto_backup` job).
 
 On **shutdown** it stops the scheduler, cancels pending enrichment and weather
@@ -343,19 +344,33 @@ share one flow via `_oauth_helpers.py`:
 **WebDAV / Synology NAS** skip OAuth — credentials are entered manually and stored via
 `POST /backup/config` (`provider: "webdav"`; Synology is stored as `webdav`).
 
-### 4.8 Scheduler & reminders (`app/services/scheduler_service.py`, `reminder_service.py`)
+### 4.8 Scheduler & event notifications (`app/services/scheduler_service.py`, `event_service.py`)
 
-Reminders are driven by a global **APScheduler `AsyncIOScheduler`**, created lazily and
-started in the lifespan.
+The scheduler is a global **APScheduler `AsyncIOScheduler`**, created lazily and
+started in the lifespan. It owns the backup jobs, the daily maintenance jobs
+(vacuum 03:00, trash purge 03:10, staging sweep 03:20) and the weekly full
+integrity check — plus one **`DateTrigger` job per event** with a pending
+`notify_at` (job id `event_notify_{id}`), which fires a desktop notification via
+`services/desktop_notify.py` and stamps `notified_at`.
 
-- **Always go through `ReminderService`** for reminder CRUD — its
-  `sync_reminders()` reconciles APScheduler jobs with the DB on startup and after every
-  change (removes jobs for inactive/deleted reminders, (re)adds `CronTrigger` jobs for
-  active ones). Never schedule a reminder job by hand.
-- **Catch-up on boot:** for each active reminder, `schedule_catchup` checks — via
-  `core/cron_utils.last_scheduled_occurrence()` — whether its time passed while the app
-  was offline and fires it once. Cron math (day-of-week by name or int, walking back up
-  to 37 days) is isolated in `cron_utils.py` and unit-tested.
+- **Event CRUD goes through `EventService`** — every mutating route in
+  `routers/events.py` re-arms the jobs by calling
+  `SchedulerService.sync_event_jobs()` after the write (warn-only: a scheduler
+  hiccup must never fail a request that already succeeded). `sync_event_jobs`
+  reconciles the scheduler with the DB — adds jobs for events with a pending
+  `notify_at`, removes jobs whose event was deleted, already notified, or had
+  `notify_at` cleared. It also runs at boot. Never schedule an
+  `event_notify_*` job by hand.
+- **Catch-up on boot:** `SchedulerService.schedule_event_catchup` runs ~30 s
+  after startup (scheduled from `main.py` as the `event_notify_catchup` job).
+  For each pending past `notify_at` it fires the notification if it was missed
+  by ≤ **24 h**; anything older is silently stamped delivered (a week-old
+  missed pop-up is noise, and stamping keeps the sweep idempotent).
+- **Backup cron math** (catch-up "did the scheduled time pass while offline?")
+  lives in `core/cron.py` — `last_scheduled_occurrence()` walks a 5-field cron
+  expression back in time, is isolated from the scheduler, and is unit-tested
+  (`tests/unit/test_cron.py`). Events need none of it: a `DateTrigger` fires
+  once at a known instant, so catch-up is a simple timestamp comparison.
 
 ### 4.9 Other service-layer conventions
 
@@ -395,7 +410,7 @@ started in the lifespan.
   `EntryTags.TrackingValue`, `user_version=4`, same-day entries get
   second-offset distinct ticks. `tests/helpers/diarium_diary.py` builds
   synthetic `.diary` fixtures and `validate_diary` checks a file against the
-  format analysis (`docs/diarium-format-analysis.md`).
+  reverse-engineered Diarium 3.3.x backup format.
 - **Diarium pulls are idempotent** (`POST /entries/import/file`, `mode=merge`
   is the default): an imported row keeps the source's identity
   (`entries.external_source` / `external_id` = Diarium `DiaryEntryId`) plus
@@ -462,8 +477,9 @@ started in the lifespan.
 `AppShell` layout, a `SystemHealthBanner`, the splash screen, and
 `installExternalLinkInterceptor()`.
 
-Routes (`router.ts`): `/` → `/calendar`; plus `/timeline`, `/notes`, `/reminders`,
-`/media`, `/stats`, `/trash`, `/settings`. There is intentionally **no `views/` directory** — screens are
+Routes (`router.ts`): `/` → `/calendar` (mobile runtimes land on `/timeline`); plus
+`/timeline`, `/notes`, `/tasks`, `/media`, `/stats`, `/trash`, `/settings`. The old
+`/reminders` route redirects to `/tasks`. There is intentionally **no `views/` directory** — screens are
 assembled from components under `components/<feature>/`.
 
 ### 5.2 API layer (`src/api/`)
@@ -476,8 +492,8 @@ propagation. **Backend origin discovery:**
   build the backend serves the SPA directly.
 
 A readiness poller retries the backend (30 × 500 ms) before the app makes real calls.
-Domain modules (`entries.ts`, `notes.ts`, `ai.ts`, `search.ts`, `settings.ts`,
-`system.ts`, `media.ts`, `tts.ts`, `tags.ts`, `reminders.ts`, `backup.ts`, `data.ts`,
+Domain modules (`entries.ts`, `notes.ts`, `events.ts`, `tasks.ts`, `ai.ts`, `search.ts`, `settings.ts`,
+`system.ts`, `media.ts`, `tts.ts`, `tags.ts`, `backup.ts`, `data.ts`,
 `encryption.ts`, `context.ts`, `jobs.ts`, `recordings.ts`, `templates.ts`) each export a
 typed API object; export/import URL builders live in `data.ts`.
 
@@ -493,7 +509,8 @@ typed API object; export/import URL builders live in `data.ts`.
 | `tags` | Tag tree, CRUD |
 | `backup` | Backup configs, snapshots, last result |
 | `systemHealth` | Integrity report, issue counts, banner |
-| `reminders` | Reminder list, CRUD, test notification |
+| `events` | Calendar events, occurrence window, CRUD |
+| `tasks` | Task tree, reorder, Kanban stages, CRUD |
 | `templates` | Template list, CRUD |
 | `toast` | Toast notifications |
 
@@ -514,10 +531,11 @@ this array — adding a tool is a one-line registry entry (front) + a prompt bui
 ### 5.5 Component organization (`src/components/`)
 
 Feature-grouped folders: `layout/` (AppShell, Sidebar, PanelSplitter, SplashScreen),
-`calendar/`, `entry/` (EntryDetail, EntryEditor, AiDrawerPanel, AttachmentsPanel),
-`notes/` (NotesView, NoteEditor, NoteTree), `timeline/`, `media/`, `search/`
+`calendar/` (CalendarGrid, EventEditor), `entry/` (EntryDetail, EntryEditor, AiDrawerPanel, AttachmentsPanel),
+`notes/` (NotesView, NoteEditor, SnipOverlay, WebClipModal), `tasks/` (TasksView, TaskEditor),
+`timeline/`, `media/`, `search/`
 (SearchPalette), `settings/` (SettingsView + `tabs/` + `panels/` + `dialogs/`),
-`editor/`, `entry/`, `recordings/`, `stats/`, `trash/`, `reminders/`,
+`editor/`, `entry/`, `recordings/`, `stats/`, `trash/`,
 `templates/`, `scribble/`, `common/`.
 
 ### 5.6 Version injection & external links
@@ -779,6 +797,10 @@ release. A tag can't produce installers unless the full CI gate is green.
 > `origin/main` is protected; direct push is rejected. Work on a `feature/`/`fix/` branch
 > and open a PR — the backend + frontend CI gates must pass to merge.
 
+The step-by-step release checklist (bump, lockfiles, changelog dating, tagging)
+and the list of known-open audit items live in
+[RELEASE_PROCESS.md](RELEASE_PROCESS.md).
+
 ### Docker (optional server deployment)
 
 `Dockerfile` is a two-stage build (Node 22 → Alpine runtime) running `uvicorn` with one
@@ -831,14 +853,17 @@ math. A security review is recommended before merging any new networked endpoint
 
 1. Subclass / mirror the flow in `routers/_oauth_helpers.py` (auth-url + callback).
 2. Add the provider's token URL, scopes, and refresh logic.
-3. Register it in the frontend **Backup** tab (`components/settings/tabs/BackupTab.vue`,
-   `providerFields`).
+3. Register it in the frontend backup panel
+   (`components/settings/panels/BackupRestorePanel.vue`, `providerFields`).
 4. Tokens persist encrypted via `security.encrypt()` in `backup_config`.
 
-### Add or change a reminder/scheduled job
+### Add or change a scheduled job / event notification
 
-**Always** go through `ReminderService` (CRUD) so `sync_reminders()` keeps APScheduler
-in sync. Reuse `core/cron_utils.py` for any new cron-occurrence math (and unit-test it).
+**Always** go through `EventService` (CRUD) — the event routes re-arm the
+notification jobs via `SchedulerService.sync_event_jobs()` after every write.
+Never schedule an `event_notify_*` APScheduler job by hand. For new cron-style
+jobs (backup schedules, maintenance sweeps) reuse `core/cron.py`'s occurrence
+math (and unit-test it in `tests/unit/test_cron.py`).
 
 ### Add a new REST resource
 
@@ -854,7 +879,10 @@ in sync. Reuse `core/cron_utils.py` for any new cron-occurrence math (and unit-t
 - **No Alembic** — inline `_migrate_schema` is the only migration path. (`AGENTS.md`)
 - **Async ORM:** `refresh()` won't reload `selectin` relationships; M2M assignment raises
   `MissingGreenlet` — reload + explicit join-table writes instead.
-- **Reminders only via `ReminderService`** — never schedule APScheduler jobs manually.
+- **Reminders are gone** — Calendar **events** (with `notify_at`) and the
+  **Tasks** tree replaced them. Event notifications are armed only via
+  `SchedulerService.sync_event_jobs()` (EventService CRUD); never schedule
+  APScheduler jobs manually.
 - **No silent `except: pass`** — always `logger.warning(...)` with context.
 - **Soft delete must clean up media files.**
 - **SSRF:** every outbound URL fetch must reuse the `web_clip_service` guards

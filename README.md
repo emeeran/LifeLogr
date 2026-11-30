@@ -7,6 +7,7 @@ runs **locally by default** (Ollama) and can optionally use a cloud model of you
 choice. **Your journal lives on your machine.**
 
 `v0.21.1` · Built for **Ubuntu 24.04 LTS** (and similar modern Linux distros).
+[![License: MIT](https://img.shields.io/badge/License-MIT-informational.svg)](LICENSE)
 
 ![LifeLogr](docs/images/lifelogr_01.jpg)
 ![Editor](docs/images/lifelogr_Editor.jpg)
@@ -27,14 +28,16 @@ choice. **Your journal lives on your machine.**
   OpenAI-compatible cloud provider (OpenAI, Groq, OpenRouter, Kimi/Moonshot,
   Gemini, or a custom endpoint). See [🔐 Privacy & the AI model](#-privacy--the-ai-model).
 - **Hybrid search** — full-text (SQLite FTS5) **plus** semantic vector search,
-  unified across entries, notes and reminders (`Ctrl+K`).
+  unified across entries and notes (`Ctrl+K`).
 - **Read aloud** — Microsoft Edge TTS with voice / rate / volume / pitch controls and
   a disk cache.
 - **Encrypt** individual entries or notes (AES-256-GCM, scrypt-derived keys,
   per-item salt) — optionally including their **media attachments**, with a
   passphrase-wrapped **recovery kit** so a lost key is never a dead end.
-- **Stay organized** — Reminders with desktop notifications (missed ones caught up
-  after offline time), **inline `#tags`** (with autocomplete as you type),
+- **Stay organized** — a **calendar** with events (recurring, custom colours,
+  ICS import/export) and desktop notifications (missed ones caught up after
+  offline time), a hierarchical **Tasks** tree with Kanban stages,
+  **inline `#tags`** (with autocomplete as you type),
   templates, a daily writing prompt, a **stats dashboard**, and a restorable
   **trash** (30-day retention — soft delete is lossless).
 - **Migration in both directions** — import from **Diarium (`.diary`)**, **Day
@@ -118,6 +121,11 @@ sudo apt-get install -f        # pulls python3 (≥3.11), tesseract-ocr
 Launch **LifeLogr** from your app menu (or run `lifelogr`); it opens a browser tab on
 a free local port. Stop it with `lifelogr --stop`.
 
+> **Note — the web `.deb` is community-supported.** It is built by
+> [`scripts/build-web-deb.sh`](scripts/build-web-deb.sh) and has **no CI
+> coverage**; it is not built or tested by the release pipeline. The tested
+> release artifacts are the desktop (Tauri) `.deb`/AppImage from Option A.
+
 > **After any upgrade:** fully **quit** the running app before relaunching (closing the
 > window can leave the old process running). For the web app: `lifelogr --stop`.
 
@@ -161,7 +169,7 @@ per-build default):
 
 ```
 <data-dir>/
-  lifelogr.db          # SQLite database (entries, notes, reminders, …)
+  lifelogr.db          # SQLite database (entries, notes, events, tasks, …)
   lifelogr.db.boot-bak-* # rotating boot snapshots — auto-restored if the DB corrupts
   .secret_key          # do NOT delete — encrypts your data
   media/               # uploaded images/audio/video
@@ -211,6 +219,9 @@ make setup    # sync backend deps + npm install
 make test     # backend pytest
 make lint     # ruff + mypy (strict)
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the check gate, branch/PR
+conventions, and test expectations.
 
 ### Build packages
 ```bash
@@ -286,7 +297,9 @@ Further reading: [Architecture & Developer Guide](docs/ARCHITECTURE.md) ·
 
 ---
 
-## 📝 Credits
+## 📝 Credits & License
 
 Built by Meeran. Source: [github.com/emeeran/LifeLogr](https://github.com/emeeran/LifeLogr).
 See **Settings → About** in the app for version and credits.
+
+**License: MIT** — see [LICENSE](LICENSE).

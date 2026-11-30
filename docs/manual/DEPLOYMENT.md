@@ -31,8 +31,8 @@
 
 ```bash
 # Clone the repo
-git clone https://github.com/your-org/lifelogr.git
-cd lifelogr
+git clone https://github.com/emeeran/LifeLogr.git
+cd LifeLogr
 
 # Install backend dependencies
 cd backend
