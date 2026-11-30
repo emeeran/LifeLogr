@@ -3,6 +3,13 @@ FROM node:22-slim AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
+# AboutTab and WhatsNewDialog import the repo-root CHANGELOG.md with a ?raw
+# import (inlined into the bundle at build time) — five levels up from
+# src/components/settings/tabs, i.e. the parent of the frontend root. Copy
+# it to that spot in the stage or the vite build fails with
+# UNRESOLVED_IMPORT (the full-repo CI checkout has it; the Docker context
+# never did).
+COPY CHANGELOG.md /app/CHANGELOG.md
 COPY frontend/ ./
 RUN npm run build
 
