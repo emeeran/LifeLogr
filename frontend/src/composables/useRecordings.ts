@@ -302,8 +302,10 @@ export function useRecordings(
     if (recording.value) {
       recording.value = false
       clearTimer()
-      void recordingsApi.stop().catch(() => {
-        /* entry switching */
+      void recordingsApi.stop().catch((e: unknown) => {
+        // Fire-and-forget by design (the entry is switching away), but never
+        // silently — the backend may be down and the clip keeps recording.
+        console.warn('[useRecordings] stop on entry switch failed:', e)
       })
     }
     void loadRecordings()
@@ -317,8 +319,10 @@ export function useRecordings(
     }
     if (recording.value) {
       recording.value = false
-      void recordingsApi.stop().catch(() => {
-        /* editor unmounted */
+      void recordingsApi.stop().catch((e: unknown) => {
+        // Fire-and-forget by design (the editor unmounted), but never
+        // silently — the backend may be down and the clip keeps recording.
+        console.warn('[useRecordings] stop on unmount failed:', e)
       })
     }
   })

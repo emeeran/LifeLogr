@@ -41,7 +41,7 @@ import {
   createTrackedObjectUrl,
   revokeTrackedObjectUrl,
 } from '../../utils/blobUrl'
-import { isTauri } from '../../api/client'
+import { blobRequest, isTauri } from '../../api/client'
 import { useTtsStore } from '../../stores/tts'
 import TagAutocomplete from '../editor/TagAutocomplete.vue'
 import MediaViewer from '../media/MediaViewer.vue'
@@ -50,10 +50,9 @@ import { useTagsStore } from '../../stores/tags'
 import { extractHashtags } from '../../utils/tags'
 import {
   applyMediaSize,
-  initialMediaSize,
   insertOcrBelowImage,
-  withSizeParams,
 } from '../../utils/markdownMedia'
+import { useInlineMediaEmbed, MAX_INLINE_MEDIA } from '../../composables/useInlineMediaEmbed'
 import { noteSavePayload } from '../../utils/noteEditorDiff'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
@@ -552,6 +551,11 @@ function insertEmoji(e: string) {
 }
 
 // ── Media embed (image / audio / video) ──────────────────────────────────────
+// The upload/embed/OCR pipeline is shared with the journal editor — see
+// composables/useInlineMediaEmbed.ts. Notes media lives behind the notes API,
+// and two policies genuinely differ from the journal (preserved here):
+// only image embeds flip the editor to preview, and dropped paths with an
+// unknown extension are uploaded but never embedded.
 const fileInput = ref<HTMLInputElement | null>(null)
 
 function triggerInsert(kind: 'image' | 'audio' | 'video') {
@@ -566,79 +570,33 @@ async function onFilePicked(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
   if (f) await embedFile(f)
 }
-async function embedFile(file: File): Promise<NoteMediaResponse | null> {
-  const t = file.type
-  try {
-    const media = await notesApi.uploadMedia(props.note.id, file)
-    const url = notesApi.mediaFileUrl(props.note.id, media.id)
-    const name = file.name.replace(/\.[^.]+$/, '') || 'media'
-    if (t.startsWith('image/')) {
-      // Cap the initial width (and therefore the preview decode) for large
-      // photos; the user can grow it with the resize grip.
-      const size = await initialMediaSize(file)
-      const src = size ? withSizeParams(url, size.w, size.h) : url
-      applyText(`![${name}](${src})`)
-      showPreview.value = true
-      if (autoOcr.value) await runOcr(media.id, url)
-    } else if (t.startsWith('audio/')) {
-      applyText(`\n<audio controls preload="metadata" src="${url}"></audio>\n`)
-    } else if (t.startsWith('video/')) {
-      applyText(
-        `\n<video controls preload="metadata" src="${url}" style="max-width:100%"></video>\n`,
-      )
-    } else {
-      applyText(`[${name}](${url})`)
-    }
-    return media
-  } catch (e: unknown) {
-    toast.error(
-      `Media upload failed: ${errorMessage(e)}`,
-    )
-    return null
-  }
-}
+const { embedFile, handleDroppedPaths: embedDroppedPaths } =
+  useInlineMediaEmbed<NoteMediaResponse>({
+    applyText,
+    upload: (file) => notesApi.uploadMedia(props.note.id, file),
+    uploadFromPath: (path) =>
+      notesApi.uploadMediaFromPath(props.note.id, path),
+    fileUrl: (media) => notesApi.mediaFileUrl(props.note.id, media.id),
+    runOcr,
+    // Notes only flip to preview for image embeds; the journal flips on any
+    // embed — genuine drift between the editors, preserved per editor.
+    showPreview: (kind) => {
+      if (kind === 'image') showPreview.value = true
+    },
+    embedUnknownPaths: false,
+    focusEditor: () => textarea.value?.focus(),
+  })
 
 // ── Tauri native drag-drop (image import from file paths) ────────────────────
-const IMAGE_EXTS = [
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'bmp',
-  'tiff',
-  'tif',
-  'svg',
-]
-const AUDIO_EXTS = ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus']
-const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv', 'avi']
 const { isDragging: tauriDragging, register: registerTauriDrop } =
   useTauriDragDrop()
 // The overlay flag unifies both drag sources (HTML5 + Tauri).
 const dragActive = computed(() => isDragging.value || tauriDragging.value)
 
 async function handleDroppedPaths(paths: string[]) {
-  textarea.value?.focus()
-  for (const path of paths) {
-    const name = path.split(/[\\/]/).pop() || path
-    const ext = name.split('.').pop()?.toLowerCase() ?? ''
-    try {
-      const media = await notesApi.uploadMediaFromPath(props.note.id, path)
-      const url = notesApi.mediaFileUrl(props.note.id, media.id)
-      const base = name.replace(/\.[^.]+$/, '') || 'media'
-      if (IMAGE_EXTS.includes(ext)) {
-        applyText(`![${base}](${url})`)
-        if (autoOcr.value) await runOcr(media.id, url)
-      } else if (AUDIO_EXTS.includes(ext))
-        applyText(`\n<audio controls src="${url}"></audio>\n`)
-      else if (VIDEO_EXTS.includes(ext))
-        applyText(
-          `\n<video controls src="${url}" style="max-width:100%"></video>\n`,
-        )
-    } catch (e: unknown) {
-      toast.error(`Media import failed: ${errorMessage(e)}`)
-    }
-  }
+  await embedDroppedPaths(paths)
+  // Notes quirk kept: a dropped batch lands the editor in preview once the
+  // imports finish (any type — the journal only flips per image embed).
   if (paths.length) showPreview.value = true
 }
 
@@ -707,8 +665,6 @@ const snipSrc = ref('')
 const ocrBusy = ref(false)
 // OCR language from Settings → Appearance (same key the settings tab writes).
 const ocrLang = useLocalStorage<string>('lifelogr-ocr-language', 'eng')
-// Auto-OCR images on attach (Settings → Appearance). Off = embed image only.
-const autoOcr = useLocalStorage<boolean>('lifelogr-auto-ocr-images', false)
 let unlistenSnip: (() => void) | null = null
 
 async function startSnip() {
@@ -742,7 +698,8 @@ function endSnip() {
 async function onSnipCropped(file: File) {
   endSnip()
   textarea.value?.focus()
-  // embedFile runs gated auto-OCR for the captured image (see autoOcr).
+  // embedFile runs gated auto-OCR for the captured image (Settings →
+  // Appearance, read inside useInlineMediaEmbed).
   await embedFile(file)
 }
 
@@ -879,9 +836,12 @@ const exportingMd = ref(false)
 async function exportMarkdown() {
   exportingMd.value = true
   try {
-    const resp = await fetch(notesApi.exportSingleMarkdownUrl(props.note.id))
-    if (!resp.ok) throw new Error(`Export failed (${resp.status})`)
-    const blob = await resp.blob()
+    // Through the shared client (blobRequest), not a raw fetch: it waits for
+    // the desktop sidecar to be ready and throws ApiError with the backend's
+    // detail instead of a bare status code (same path shape as
+    // notesApi.exportSingleMarkdownUrl). The api module's URL builder stays
+    // for direct-link downloads; this editor path needs the blob to save it.
+    const blob = await blobRequest(`/notes/${props.note.id}/export/markdown`)
     const raw = (title.value || props.note.title || 'note').trim() || 'note'
     const slug =
       raw
@@ -961,7 +921,7 @@ const {
   storageKey: 'lifelogr-note-media-sizes',
   ocrButton: true,
   // Same inline-media cap as the journal: long notes stay cheap to render.
-  maxInline: 12,
+  maxInline: MAX_INLINE_MEDIA,
   onOcr: (src) => {
     // Note media URLs: /api/v1/notes/{noteId}/media/{mediaId}/file
     const mediaId = Number(src.match(/\/media\/(\d+)\/file/)?.[1] ?? 0)
@@ -1446,6 +1406,17 @@ defineExpose({ isDirty })
           </button>
         </div>
       </div>
+
+      <!-- Unsaved reminder (journal status-bar parity): notes have NO
+           autosave, so dirty edits persist only via Ctrl+S / the Save button
+           — show it instead of relying on the switch/close guards. -->
+      <span
+        v-if="isDirty"
+        class="flex items-center gap-1 text-[10px] text-amber-500 shrink-0"
+        title="Notes don't autosave — press Ctrl+S to keep these edits"
+      >
+        <Pencil :size="10" /> Unsaved — Ctrl+S
+      </span>
 
       <span class="wc">
         <Loader v-if="saving" :size="10" class="animate-spin" />

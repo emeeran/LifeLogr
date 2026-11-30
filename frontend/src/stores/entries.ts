@@ -10,30 +10,51 @@ export const useEntriesStore = defineStore('entries', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
   const lastUpdated = ref(Date.now())
+  // Invalidates a month response that resolves after a newer month was
+  // requested — prev/next navigation fires rapid fetches, and a slow older
+  // one used to settle last and render the wrong month. Same pattern as
+  // NotesView's searchSeq.
+  let monthSeq = 0
+  // Same guard for single-entry loads: the editor fires fetchEntry on every
+  // switch (ui.editingEntryId watcher), and a slow older fetch settling after
+  // a newer one would leave currentEntry on the wrong entry — a value read
+  // by the reading pane, the AI tool context, and NowPlayingBar, not just
+  // the editor's own (already-guarded) buffers.
+  let entrySeq = 0
 
   async function fetchCalendarMonth(year: number, month: number) {
+    const seq = ++monthSeq
     loading.value = true
     error.value = null
     try {
-      calendarEntries.value = await entriesApi.calendarMonth(year, month)
+      const monthEntries = await entriesApi.calendarMonth(year, month)
+      if (seq !== monthSeq) return // a newer month already superseded this
+      calendarEntries.value = monthEntries
     } catch (e: unknown) {
+      if (seq !== monthSeq) return // a newer month already superseded this
       error.value = errorMessage(e) || 'Failed to load entries'
     } finally {
-      loading.value = false
+      // Only the newest request owns the shared flags — a stale response
+      // settling late must not clear the loading state of one still in flight.
+      if (seq === monthSeq) loading.value = false
     }
   }
 
   async function fetchEntry(id: number) {
+    const seq = ++entrySeq
     loading.value = true
     error.value = null
     try {
-      currentEntry.value = await entriesApi.get(id)
-      return currentEntry.value
+      const entry = await entriesApi.get(id)
+      if (seq !== entrySeq) return null // a newer switch already superseded this
+      currentEntry.value = entry
+      return entry
     } catch (e: unknown) {
+      if (seq !== entrySeq) return null // a newer switch already superseded this
       error.value = errorMessage(e) || 'Failed to load entry'
       return null
     } finally {
-      loading.value = false
+      if (seq === entrySeq) loading.value = false
     }
   }
 

@@ -12,6 +12,7 @@ import type { EventOccurrence } from '../../types'
 import { todayIsoKey } from '../../composables/useFormat'
 import { errorMessage } from '../../utils/errorMessage'
 import { CalendarDays, Clock } from 'lucide-vue-next'
+import StateBanner from '../common/StateBanner.vue'
 
 const emit = defineEmits<{ openEvent: [eventId: number] }>()
 
@@ -85,12 +86,8 @@ function timeOf(occ: EventOccurrence): string {
 
 <template>
   <div class="flex-1 overflow-auto px-4 py-3">
-    <div v-if="loading" class="text-xs text-text-muted py-8 text-center">
-      Loading agenda…
-    </div>
-    <div v-else-if="error" class="text-xs text-red-500 py-8 text-center">
-      {{ error }}
-    </div>
+    <StateBanner v-if="loading" loading="Loading agenda…" />
+    <StateBanner v-else-if="error" :error="error" />
     <div v-else-if="groups.length === 0" class="text-center py-16 space-y-2">
       <CalendarDays :size="36" class="mx-auto text-text-muted opacity-40" />
       <p class="text-text-secondary text-sm">No upcoming events</p>

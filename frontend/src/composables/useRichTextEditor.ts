@@ -319,7 +319,10 @@ export function useRichTextEditor(opts: RichTextEditorOptions) {
     }
     if (e.key === 'Tab') {
       e.preventDefault()
-      const el = textarea.value!
+      // Guarded like the Enter branch above — a Tab before the textarea is
+      // mounted (or after teardown) is a no-op, not a null deref.
+      const el = textarea.value
+      if (!el) return
       const pos = el.selectionStart
       if (e.shiftKey) {
         const lineStart = body.value.lastIndexOf('\n', pos - 1) + 1

@@ -32,6 +32,7 @@ import {
 } from 'lucide-vue-next'
 import MediaViewer from './MediaViewer.vue'
 import VideoThumb from './VideoThumb.vue'
+import StateBanner from '../common/StateBanner.vue'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
 import type { MediaTimelineItem, MediaResponse } from '../../types'
@@ -198,20 +199,11 @@ watch(() => filter.value, load)
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto p-4">
-      <div
+      <StateBanner
         v-if="loadError"
-        class="py-12 text-center text-sm text-danger"
-        role="alert"
-      >
-        Couldn't load media: {{ loadError }}
-      </div>
-
-      <div
-        v-else-if="loading"
-        class="text-center text-text-muted text-sm py-12"
-      >
-        Loading media…
-      </div>
+        :error="`Couldn't load media: ${loadError}`"
+      />
+      <StateBanner v-else-if="loading" loading="Loading media…" />
 
       <template v-else-if="items.length">
         <div

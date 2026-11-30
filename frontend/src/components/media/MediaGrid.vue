@@ -14,12 +14,18 @@ import { FileText, Music, Trash2, Play } from 'lucide-vue-next'
 import MediaViewer from './MediaViewer.vue'
 import { formatFileSize } from '../../composables/useFormat'
 import { useConfirm } from '../../composables/useConfirm'
+import { errorMessage } from '../../utils/errorMessage'
+import { useToastStore } from '../../stores/toast'
 import type { MediaResponse } from '../../types'
 
 const props = defineProps<{ entryId: number; mediaCount: number }>()
 const emit = defineEmits<{ deleted: [] }>()
 
+const toast = useToastStore()
+
 const items = ref<MediaResponse[]>([])
+const loading = ref(false)
+const loadError = ref<string | null>(null)
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
 
@@ -38,13 +44,22 @@ const mediaItems = computed(() =>
 
 async function load() {
   if (!props.entryId || props.entryId < 0) return
+  loading.value = true
   try {
     // Images are embedded inline in the entry body; the grid shows only
     // non-image attachments (audio/video/docs).
     const all = await mediaApi.listByEntry(props.entryId)
     items.value = all.filter((m) => !isImage(m.media_type))
-  } catch {
-    /* ignore */
+    loadError.value = null
+  } catch (e: unknown) {
+    // A failed load used to be swallowed (`catch { /* ignore */ }`), which
+    // rendered an empty grid indistinguishable from "no attachments" — same
+    // regression MediaTimelineView's loadError already fixed for the timeline.
+    console.warn('[MediaGrid] failed to load attachments:', e)
+    items.value = []
+    loadError.value = errorMessage(e) || 'Failed to load attachments'
+  } finally {
+    loading.value = false
   }
 }
 
@@ -62,9 +77,17 @@ async function remove(id: number) {
     }))
   )
     return
-  await mediaApi.delete(id)
-  items.value = items.value.filter((m) => m.id !== id)
-  emit('deleted')
+  try {
+    await mediaApi.delete(id)
+    items.value = items.value.filter((m) => m.id !== id)
+    emit('deleted')
+  } catch (e: unknown) {
+    // Guarded like the twin timeline delete (MediaTimelineView.remove) — an
+    // unhandled rejection left the tile in place with no feedback at all.
+    toast.error(
+      `Failed to delete media: ${errorMessage(e)}. It may have already been removed.`,
+    )
+  }
 }
 
 function openViewer(idx: number) {
@@ -75,7 +98,23 @@ function openViewer(idx: number) {
 
 <template>
   <div>
-    <div v-if="items.length" class="flex flex-col gap-1.5">
+    <!-- Load failure: previously indistinguishable from "no attachments" -->
+    <div
+      v-if="loadError"
+      class="py-2 text-center text-[11px] text-danger"
+      role="alert"
+    >
+      Couldn't load attachments: {{ loadError }}
+    </div>
+
+    <div
+      v-else-if="loading"
+      class="py-2 text-center text-[11px] text-text-muted"
+    >
+      Loading attachments…
+    </div>
+
+    <div v-else-if="items.length" class="flex flex-col gap-1.5">
       <!-- Documents: small icon chips, filename revealed on hover -->
       <div v-if="docItems.length" class="flex flex-wrap gap-1.5">
         <button

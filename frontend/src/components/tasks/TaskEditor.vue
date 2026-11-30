@@ -3,9 +3,10 @@
  * TaskEditor — create/edit modal (EPIM task dialog shape, trimmed to
  * LifeLogr's model: no assignees/participants — single-user, plan D6).
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useTasksStore } from '../../stores/tasks'
 import { useToastStore } from '../../stores/toast'
+import { useModalFocus } from '../../composables/useModalFocus'
 import { errorMessage } from '../../utils/errorMessage'
 import type { TaskPriority, TaskResponse, TaskStatus } from '../../types'
 import { X, Trash2 } from 'lucide-vue-next'
@@ -86,6 +87,17 @@ async function remove() {
     toast.error('Could not delete task: ' + errorMessage(e))
   }
 }
+
+// Modal a11y: role="dialog", focus trap, Esc-to-close + focus restore
+// (SearchPalette pattern) — this dialog used to be a bare Teleport overlay.
+const modal = useModalFocus(
+  () => true,
+  () => emit('close'),
+)
+const titleInput = ref<HTMLInputElement | null>(null)
+// The trap's focusFirst() lands on the header's close button (first in DOM
+// order); typing starts in the title, so focus it once the trap has settled.
+onMounted(() => nextTick(() => titleInput.value?.focus()))
 </script>
 
 <template>
@@ -94,7 +106,15 @@ async function remove() {
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       @click.self="emit('close')"
     >
-      <div class="w-full max-w-md bg-surface border border-border rounded-xl shadow-2xl">
+      <div
+        ref="modal.container"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="isNew ? 'New Task' : 'Edit Task'"
+        tabindex="-1"
+        class="w-full max-w-md bg-surface border border-border rounded-xl shadow-2xl"
+        @keydown="modal.onKeydown"
+      >
         <div class="flex items-center justify-between px-4 py-3 border-b border-border">
           <h2 class="text-sm font-semibold text-text-primary">
             {{ isNew ? 'New Task' : 'Edit Task' }}
@@ -111,8 +131,9 @@ async function remove() {
           <div>
             <label class="text-[11px] font-medium text-text-secondary">Title</label>
             <input
+              ref="titleInput"
               v-model="title"
-              class="w-full mt-1 px-2.5 py-1.5 text-sm bg-sidebar border border-border rounded-md text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
+              class="w-full mt-1 px-2.5 py-1.5 text-sm bg-surface border border-border rounded-md text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
               placeholder="Task title"
             />
           </div>
@@ -122,7 +143,7 @@ async function remove() {
               <label class="text-[11px] font-medium text-text-secondary">Status</label>
               <select
                 v-model="status"
-                class="w-full mt-1 px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                class="w-full mt-1 px-2 py-1.5 text-xs bg-surface border border-border rounded-md text-text-primary"
               >
                 <option v-for="s in STATUSES" :key="s.v" :value="s.v">{{ s.label }}</option>
               </select>
@@ -131,7 +152,7 @@ async function remove() {
               <label class="text-[11px] font-medium text-text-secondary">Priority</label>
               <select
                 v-model="priority"
-                class="w-full mt-1 px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                class="w-full mt-1 px-2 py-1.5 text-xs bg-surface border border-border rounded-md text-text-primary"
               >
                 <option v-for="p in PRIORITIES" :key="p.v" :value="p.v">{{ p.label }}</option>
               </select>
@@ -144,7 +165,7 @@ async function remove() {
               <input
                 v-model="startDate"
                 type="date"
-                class="w-full mt-1 px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                class="w-full mt-1 px-2 py-1.5 text-xs bg-surface border border-border rounded-md text-text-primary"
               />
             </div>
             <div>
@@ -152,7 +173,7 @@ async function remove() {
               <input
                 v-model="dueDate"
                 type="date"
-                class="w-full mt-1 px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                class="w-full mt-1 px-2 py-1.5 text-xs bg-surface border border-border rounded-md text-text-primary"
               />
             </div>
           </div>
@@ -178,7 +199,7 @@ async function remove() {
             <label class="text-[11px] font-medium text-text-secondary">Notes</label>
             <textarea
               v-model="notes"
-              class="w-full min-h-[90px] mt-1 px-2.5 py-2 text-sm bg-sidebar border border-border rounded-md text-text-primary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
+              class="w-full min-h-[90px] mt-1 px-2.5 py-2 text-sm bg-surface border border-border rounded-md text-text-primary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
               placeholder="Details, links, findings…"
             />
           </div>

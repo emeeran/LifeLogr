@@ -47,8 +47,10 @@ async function loadRecordings() {
   if (!entry.value?.has_recording) return
   try {
     recordings.value = await recordingsApi.listByEntry(entry.value.id)
-  } catch {
-    /* ignore */
+  } catch (e: unknown) {
+    // Best-effort (voice memos are optional), but never silent — an empty
+    // recordings list should be traceable in the console.
+    console.warn('[EntryDetail] failed to load recordings:', e)
   }
 }
 
@@ -99,8 +101,10 @@ async function toggleTTS() {
   }
   try {
     await tts.toggleEntry(entry.value.id)
-  } catch (e) {
-    console.error('[EntryDetail] read aloud failed:', e)
+  } catch (e: unknown) {
+    // Same contract as the editor's Read Aloud button (EntryEditor.toggleTTS):
+    // a synth failure is user-visible, not just a console line.
+    toast.error(`Read Aloud failed: ${errorMessage(e)}`)
   }
 }
 

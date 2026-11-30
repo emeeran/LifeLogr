@@ -157,5 +157,28 @@ export const listProviderModels = (id: number) =>
 export const previewProviderModels = (base_url: string, api_key?: string) =>
   request<{ models: ProviderModel[] }>(`/ai/providers/models`, {
     method: 'POST',
-    body: JSON.stringify({ base_url, api_key: api_key || undefined }),
+    body: JSON.stringify({ base_url, api_key: api_key || undefined, confirm_remote: isRemoteHost(base_url) }),
   }).then((r) => r.models)
+
+/**
+ * True when the URL points somewhere other than this machine. The backend's
+ * `confirm_remote` gate is a speed bump (not a security boundary) requiring
+ * explicit consent before journal text can be sent off-machine; the user
+ * typing this URL into the Add form and clicking fetch is that consent, so
+ * the client confirms on their behalf — same contract as AITab's
+ * `isRemoteOllama` for saving settings.
+ */
+function isRemoteHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return !(
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      /^127\./.test(host) ||
+      host === '::1' ||
+      host === '[::1]'
+    )
+  } catch {
+    return false
+  }
+}

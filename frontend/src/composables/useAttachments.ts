@@ -26,8 +26,10 @@ export function useAttachments(
       // the side panel/grid surfaces only non-image attachments.
       const all = await mediaApi.listByEntry(editingEntryId()!)
       attachments.value = all.filter((m) => !isImage(m.media_type))
-    } catch {
-      /* ignore */
+    } catch (e: unknown) {
+      // Best-effort load (the attachments panel is secondary to the editor),
+      // but never silent — an empty panel should be traceable in the console.
+      console.warn('[useAttachments] failed to load attachments:', e)
     }
   }
 

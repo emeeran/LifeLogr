@@ -5,6 +5,7 @@ import type { JournalStats } from '../../types'
 import { entriesApi } from '../../api/entries'
 import WeeklyBars from './WeeklyBars.vue'
 import MoodBars from './MoodBars.vue'
+import StateBanner from '../common/StateBanner.vue'
 import { errorMessage } from '../../utils/errorMessage'
 
 const stats = ref<JournalStats | null>(null)
@@ -43,11 +44,11 @@ function compact(n: number): string {
     </div>
 
     <div v-if="loading" class="flex-1 flex items-center justify-center">
-      <p class="text-xs text-text-muted">Loading…</p>
+      <StateBanner loading="Loading…" />
     </div>
 
     <div v-else-if="error" class="flex-1 flex items-center justify-center">
-      <p class="text-xs text-red-400">{{ error }}</p>
+      <StateBanner :error="error" />
     </div>
 
     <div v-else-if="stats" class="p-4 space-y-4 max-w-3xl mx-auto w-full">
@@ -60,8 +61,9 @@ function compact(n: number): string {
         No entries yet — statistics appear once you start writing.
       </p>
 
-      <!-- KPI row -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+      <!-- KPI row: five metrics, one symmetric row at wide widths (the stats
+           API has no further metric to add — it returns exactly these five). -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         <div
           v-for="t in tiles"
           :key="t.key"
@@ -101,7 +103,13 @@ function compact(n: number): string {
         <h2 class="text-xs font-semibold text-text-primary mb-2">
           Entries per week
         </h2>
-        <WeeklyBars :data="stats.weekly" />
+        <!-- Zero entries: bare axes/gridlines read as a broken chart — say
+             what's actually going on instead (StateBanner's empty mode). -->
+        <StateBanner
+          v-if="stats.total_entries === 0"
+          empty="No entries yet — the weekly chart fills in as you write."
+        />
+        <WeeklyBars v-else :data="stats.weekly" />
       </div>
 
       <!-- Mood distribution -->

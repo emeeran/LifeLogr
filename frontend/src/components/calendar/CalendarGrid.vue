@@ -21,6 +21,7 @@ const ui = useUiStore()
 const tagsStore = useTagsStore()
 const filterTagId = ref<number | null>(null)
 const showTagMenu = ref(false)
+const tagMenuRoot = ref<HTMLElement | null>(null)
 const selectedDate = ref<string | null>(null)
 const showGoToDate = ref(false)
 // Event editor: null = closed; {date} = new on that day; {eventId} = edit.
@@ -42,6 +43,52 @@ const activeTagName = computed(() => {
 
 const todayStr = computed(() => todayIsoKey())
 
+// Tag-filter dropdown dismissal — the codebase's popover pattern
+// (NoteColorPicker / FolderMovePicker): document listeners registered while
+// the menu is open, removed on close/unmount, outside clicks and Escape
+// close it. The panel's own `@click.stop` only stops bubbling; without these,
+// the dropdown never closed on outside click or Esc.
+function onTagMenuPointer(e: Event) {
+  if (!showTagMenu.value) return
+  if (
+    tagMenuRoot.value &&
+    e.target instanceof Node &&
+    tagMenuRoot.value.contains(e.target)
+  ) {
+    return
+  }
+  showTagMenu.value = false
+}
+
+function onTagMenuKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && showTagMenu.value) {
+    e.stopPropagation()
+    showTagMenu.value = false
+  }
+}
+
+watch(showTagMenu, (isOpen) => {
+  if (isOpen) {
+    document.addEventListener('pointerdown', onTagMenuPointer, true)
+    document.addEventListener('keydown', onTagMenuKeydown, true)
+  } else {
+    document.removeEventListener('pointerdown', onTagMenuPointer, true)
+    document.removeEventListener('keydown', onTagMenuKeydown, true)
+  }
+})
+
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', onTagMenuPointer, true)
+  document.removeEventListener('keydown', onTagMenuKeydown, true)
+})
+
+/** Day-cell titles come from the body's first line and can carry the literal
+ *  two-character `\n` sequence (AI output, pasted JSON, imports). CalendarCell
+ *  renders `title` verbatim, so normalize here, at the grid's view model. */
+function plainTitle(title: string | null): string | null {
+  return title === null ? null : title.replace(/\\n/g, ' ')
+}
+
 const entryMap = computed(() => {
   if (layer.value === 'events') return {}
   const map: Record<string, typeof entries.calendarEntries> = {}
@@ -50,7 +97,7 @@ const entryMap = computed(() => {
       if (!e.tags.some((t) => t.id === filterTagId.value)) continue
     }
     const key = e.entry_date
-    ;(map[key] ??= []).push(e)
+    ;(map[key] ??= []).push({ ...e, title: plainTitle(e.title) })
   }
   return map
 })
@@ -162,6 +209,7 @@ async function onGoToDate(dateStr: string) {
     <!-- Tag filter -->
     <div
       v-if="tagsStore.tags.length"
+      ref="tagMenuRoot"
       class="px-3 py-1 flex items-center gap-1.5 border-b border-border/50 relative"
     >
       <button

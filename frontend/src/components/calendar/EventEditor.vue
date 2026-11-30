@@ -7,8 +7,8 @@
  * footer [Delete | OK | Cancel]. Recurrence = every-N + unit + optional
  * weekday set (weekly) + optional end date, with a live human summary banner.
  */
-import { computed, onMounted, ref } from 'vue'
-import { useHotkey } from '../../composables/useHotkey'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useModalFocus } from '../../composables/useModalFocus'
 import { useEventsStore } from '../../stores/events'
 import { useToastStore } from '../../stores/toast'
 import { errorMessage } from '../../utils/errorMessage'
@@ -167,15 +167,19 @@ async function remove() {
 // gone.
 
 // Validation + UX niceties: save on Enter from the title, close on Escape.
-const titleInput = ref<HTMLInputElement | null>(null)
-onMounted(() => titleInput.value?.focus())
-useHotkey(
-  'escape',
+// Modal a11y: role="dialog", focus trap, Esc-to-close + focus restore
+// (SearchPalette pattern). Esc stays guarded by the delete confirm: while it
+// is open, Esc must close only the confirm, never the editor behind it.
+const modal = useModalFocus(
+  () => true,
   () => {
-    if (!confirmDelete.value) emit('close') // Esc on the confirm closes only it
+    if (!confirmDelete.value) emit('close')
   },
-  { scope: 'modal', allowInInput: true },
 )
+const titleInput = ref<HTMLInputElement | null>(null)
+// The trap's focusFirst() lands on the header's close button (first in DOM
+// order); typing starts in the title, so focus it once the trap has settled.
+onMounted(() => nextTick(() => titleInput.value?.focus()))
 </script>
 
 <template>
@@ -185,7 +189,13 @@ useHotkey(
       @click.self="emit('close')"
     >
       <div
+        ref="modal.container"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="isNew ? 'New Event' : 'Edit Event'"
+        tabindex="-1"
         class="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-surface border border-border rounded-xl shadow-2xl"
+        @keydown="modal.onKeydown"
       >
         <!-- Header -->
         <div class="flex items-center justify-between px-4 py-3 border-b border-border">
@@ -217,7 +227,7 @@ useHotkey(
               <input
                 ref="titleInput"
                 v-model="title"
-                class="w-full mt-1 px-2.5 py-1.5 text-sm bg-sidebar border border-border rounded-md text-white focus:outline-none focus:ring-1 focus:ring-accent"
+                class="w-full mt-1 px-2.5 py-1.5 text-sm bg-surface border border-border rounded-md text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
                 placeholder="Event title"
                 @keydown.enter="save"
               />
@@ -230,13 +240,13 @@ useHotkey(
                 <input
                   v-model="startDate"
                   type="date"
-                  class="flex-1 px-2 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                  class="flex-1 px-2 py-1.5 text-xs bg-surface border border-border rounded-md text-text-primary"
                 />
                 <input
                   v-if="!allDay"
                   v-model="startTime"
                   type="time"
-                  class="w-20 px-1 py-1.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                  class="w-20 px-1 py-1.5 text-xs bg-surface border border-border rounded-md text-text-primary"
                 />
                 <label class="flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer ml-1 shrink-0">
                   <input v-model="allDay" type="checkbox" class="accent-accent" />
@@ -306,11 +316,11 @@ useHotkey(
                     type="number"
                     min="1"
                     max="1000"
-                    class="w-14 px-2 py-1 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                    class="w-14 px-2 py-1 text-xs bg-surface border border-border rounded-md text-text-primary"
                   />
                   <select
                     v-model="recurrence"
-                    class="px-2 py-1 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                    class="px-2 py-1 text-xs bg-surface border border-border rounded-md text-text-primary"
                   >
                     <option v-for="u in UNITS" :key="u.value" :value="u.value">{{ u.label }}</option>
                   </select>
@@ -339,7 +349,7 @@ useHotkey(
                   <input
                     v-model="until"
                     type="date"
-                    class="px-2 py-1 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                    class="px-2 py-1 text-xs bg-surface border border-border rounded-md text-text-primary"
                   />
                   <button
                     v-if="until"
@@ -363,7 +373,7 @@ useHotkey(
                 v-if="notify"
                 v-model="notifyTime"
                 type="time"
-                class="w-20 px-1 py-0.5 text-xs bg-sidebar border border-border rounded-md text-text-primary"
+                class="w-20 px-1 py-0.5 text-xs bg-surface border border-border rounded-md text-text-primary"
               />
             </label>
           </div>
@@ -373,7 +383,7 @@ useHotkey(
             <label class="text-[11px] font-medium text-text-secondary dark:text-white">Description</label>
             <textarea
               v-model="description"
-              class="flex-1 min-h-[180px] mt-1 px-2.5 py-2 text-sm bg-sidebar border border-border rounded-md text-white placeholder:text-text-muted resize-none focus:outline-none focus:ring-1 focus:ring-accent"
+              class="flex-1 min-h-[180px] mt-1 px-2.5 py-2 text-sm bg-surface border border-border rounded-md text-text-primary placeholder:text-text-muted resize-none focus:outline-none focus:ring-1 focus:ring-accent"
               placeholder="Notes for this event…"
             />
           </div>
@@ -406,16 +416,18 @@ useHotkey(
             </button>
           </div>
         </div>
-      </div>
 
-      <ConfirmDialog
-        v-if="confirmDelete"
-        title="Delete event?"
-        message="The event moves to the trash and is purged after the retention window."
-        confirm-label="Delete"
-        @confirm="confirmDelete = false; remove()"
-        @cancel="confirmDelete = false"
-      />
+        <!-- Nested inside the dialog panel so the focus trap also covers its
+             buttons (fixed positioning keeps it painted over the editor). -->
+        <ConfirmDialog
+          v-if="confirmDelete"
+          title="Delete event?"
+          message="The event moves to the trash and is purged after the retention window."
+          confirm-label="Delete"
+          @confirm="confirmDelete = false; remove()"
+          @cancel="confirmDelete = false"
+        />
+      </div>
     </div>
   </Teleport>
 </template>

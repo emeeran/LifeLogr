@@ -17,6 +17,7 @@ import {
   LayoutTemplate,
 } from 'lucide-vue-next'
 import GoToDateModal from '../common/GoToDateModal.vue'
+import StateBanner from '../common/StateBanner.vue'
 import { errorMessage } from '../../utils/errorMessage'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { EntryListItem } from '../../types'
@@ -368,19 +369,14 @@ async function onGoToDate(dateStr: string) {
         </div>
       </div>
 
-      <div
+      <StateBanner
         v-if="loadError"
-        class="p-8 text-center text-sm text-danger"
-        role="alert"
-      >
-        Couldn't load the timeline: {{ loadError }}
-      </div>
-      <div
+        :error="`Couldn't load the timeline: ${loadError}`"
+      />
+      <StateBanner
         v-else-if="loading && entries.length === 0"
-        class="p-8 text-center text-text-muted text-sm"
-      >
-        Loading…
-      </div>
+        loading="Loading…"
+      />
       <div
         v-else-if="entries.length === 0"
         class="p-8 text-center text-text-muted text-sm"

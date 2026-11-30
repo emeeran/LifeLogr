@@ -1,3 +1,29 @@
+<script lang="ts">
+/**
+ * Caret mapping for the masked dd-mm-yyyy date input (used by onDateInput
+ * below). Lives in this plain <script> block — not <script setup>, which
+ * cannot export — so the mask's caret contract is unit-testable without
+ * mounting the whole editor.
+ *
+ * Returns the offset in `masked` that sits right after its `digitsBefore`-th
+ * digit: the caret keeps the same count of digits before it, so editing a
+ * middle digit (the month) no longer jumps to the end. Clamped to the string:
+ * more digits before the caret than the mask kept (overlong input is dropped
+ * by maskDDMMYYYY) parks at the end.
+ */
+export function maskedDateCaret(masked: string, digitsBefore: number): number {
+  if (digitsBefore <= 0) return 0
+  let seen = 0
+  for (let i = 0; i < masked.length; i++) {
+    if (/\d/.test(masked[i])) {
+      seen++
+      if (seen === digitsBefore) return i + 1
+    }
+  }
+  return masked.length
+}
+</script>
+
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useEntriesStore } from '../../stores/entries'
@@ -72,10 +98,9 @@ import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
 import {
   applyMediaSize,
-  initialMediaSize,
   insertOcrBelowImage,
-  withSizeParams,
 } from '../../utils/markdownMedia'
+import { useInlineMediaEmbed, MAX_INLINE_MEDIA } from '../../composables/useInlineMediaEmbed'
 import { useAutoSave } from '../../composables/useAutoSave'
 import {
   useRecordings,
@@ -131,10 +156,16 @@ const dateInvalid = ref(false)
 function onDateInput(e: Event) {
   const el = e.target as HTMLInputElement
   const masked = maskDDMMYYYY(el.value)
+  // Digits before the caret in the raw value (read BEFORE the mask rewrites
+  // el.value): the caret is then placed after the same digit count in the
+  // masked text, so editing a middle digit — the month — stays where the
+  // edit happened instead of jumping to the end.
+  const digitsBefore = el.value
+    .slice(0, el.selectionStart ?? el.value.length)
+    .replace(/\D/g, '').length
   dateDisplay.value = masked
-  // Preserve caret at the end of typed content (simplest correct behavior).
   nextTick(() => {
-    el.selectionStart = el.selectionEnd = masked.length
+    el.selectionStart = el.selectionEnd = maskedDateCaret(masked, digitsBefore)
   })
   const iso = parseDDMMYYYY(masked)
   if (iso) {
@@ -173,8 +204,6 @@ const mood = ref('')
 const showPreview = ref(false)
 // OCR language + busy flag for inline image OCR (parity with the Note editor).
 const ocrLang = useLocalStorage<string>('lifelogr-ocr-language', 'eng')
-// Auto-OCR images on attach (Settings → Appearance). Off = embed image only.
-const autoOcr = useLocalStorage<boolean>('lifelogr-auto-ocr-images', false)
 // Auto-title: fills an empty title from the body's first line on save. Cleared
 // while the user is typing a title (or deliberately emptied it).
 const autoTitleEnabled = useLocalStorage<boolean>('lifelogr-auto-title', true)
@@ -646,7 +675,7 @@ const {
   ocrButton: true,
   // Bound decode memory on long, media-heavy entries: past this many inline
   // images the preview swaps the rest for placeholders that load on scroll.
-  maxInline: 12,
+  maxInline: MAX_INLINE_MEDIA,
   onOcr: (src) => {
     const mediaId = Number(src.match(/\/media\/(\d+)\/file/)?.[1] ?? 0)
     if (mediaId) void runEntryOcr(mediaId, src)
@@ -1131,41 +1160,21 @@ async function cutToClipboard() {
 // Journal media uploads embed inline in the body (images as markdown, video/
 // audio as HTML tags — the preview allowlist renders both), instead of becoming
 // side-panel attachments. Encrypted entries fall back to attachments.
-async function embedMediaFile(file: File): Promise<MediaResponse | null> {
-  try {
-    const media = await mediaApi.upload(ui.editingEntryId!, file)
-    // Cap a large photo's initial width so it does not arrive at full bleed
-    // (and does not decode at full resolution in the preview).
-    const size = await initialMediaSize(file)
-    const url = size
-      ? withSizeParams(mediaApi.fileUrl(media.id), size.w, size.h)
-      : mediaApi.fileUrl(media.id)
-    embedMarkdownFor(file.name, file.type, url)
-    return media
-  } catch (e: unknown) {
-    toast.error(`Media upload failed: ${errorMessage(e)}`)
-    return null
-  }
-}
-
-/** Insert the right markdown for a media type at the cursor. */
-function embedMarkdownFor(filename: string, mime: string, url: string) {
-  const name = filename.replace(/\.[^.]+$/, '') || 'media'
-  if (mime.startsWith('image/')) {
-    applyToSelection(`![${name}](${url})`)
-  } else if (mime.startsWith('video/')) {
-    applyToSelection(
-      `\n<video controls preload="metadata" src="${url}" style="max-width:100%"></video>\n`,
-    )
-  } else if (mime.startsWith('audio/')) {
-    applyToSelection(
-      `\n<audio controls preload="metadata" src="${url}"></audio>\n`,
-    )
-  } else {
-    applyToSelection(`[${name}](${url})`)
-  }
-  showPreview.value = true
-}
+// The upload/embed/OCR pipeline itself is shared with the notes editor —
+// see composables/useInlineMediaEmbed.ts.
+const { embedFile: embedMediaFile, handleDroppedPaths: embedDroppedPaths } =
+  useInlineMediaEmbed<MediaResponse>({
+    applyText: applyToSelection,
+    upload: (file) => mediaApi.upload(ui.editingEntryId!, file),
+    uploadFromPath: (path) => mediaApi.uploadFromPath(ui.editingEntryId!, path),
+    fileUrl: (media) => mediaApi.fileUrl(media.id),
+    runOcr: runEntryOcr,
+    // The journal flips to preview on any embed (image, audio, video, link).
+    showPreview: () => {
+      showPreview.value = true
+    },
+    focusEditor: () => textarea.value?.focus(),
+  })
 
 /** OCR a media file and insert the text directly below its embedded markdown
  *  (plain-text blockquote — journal OCR standard). Shared by auto-OCR on
@@ -1216,10 +1225,7 @@ async function onFilesSelected(files: File[] | FileList | null) {
       file.type.startsWith('video/') ||
       file.type.startsWith('audio/')
     ) {
-      const media = await embedMediaFile(file)
-      if (media && file.type.startsWith('image/') && autoOcr.value) {
-        await runEntryOcr(media.id, mediaApi.fileUrl(media.id))
-      }
+      await embedMediaFile(file)
     } else {
       await handleFileUpload([file])
     }
@@ -1239,19 +1245,6 @@ async function onDropFiles(e: DragEvent) {
 const { isDragging: tauriDragging, register: registerTauriDrop } =
   useTauriDragDrop()
 const dragActive = computed(() => isDragging.value || tauriDragging.value)
-const IMAGE_EXTS = [
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'webp',
-  'bmp',
-  'tiff',
-  'tif',
-  'svg',
-]
-const AUDIO_EXTS = ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus']
-const VIDEO_EXTS = ['mp4', 'webm', 'mov', 'mkv', 'avi']
 
 async function handleDroppedPaths(paths: string[]) {
   if (!paths.length) return
@@ -1265,28 +1258,7 @@ async function handleDroppedPaths(paths: string[]) {
     )
     return
   }
-  textarea.value?.focus()
-  for (const path of paths) {
-    const name = path.split(/[\\/]/).pop() || path
-    const ext = name.split('.').pop()?.toLowerCase() ?? ''
-    try {
-      const media = await mediaApi.uploadFromPath(ui.editingEntryId!, path)
-      const url = mediaApi.fileUrl(media.id)
-      const mime = IMAGE_EXTS.includes(ext)
-        ? 'image/'
-        : AUDIO_EXTS.includes(ext)
-          ? 'audio/'
-          : VIDEO_EXTS.includes(ext)
-            ? 'video/'
-            : 'application/octet-stream'
-      embedMarkdownFor(name, mime, url)
-      if (mime === 'image/' && autoOcr.value) {
-        await runEntryOcr(media.id, url)
-      }
-    } catch (e: unknown) {
-      toast.error(`Media import failed: ${errorMessage(e)}`)
-    }
-  }
+  await embedDroppedPaths(paths)
 }
 
 const { onPaste: pasteMediaHandler } = usePasteMedia({
@@ -1296,10 +1268,7 @@ const { onPaste: pasteMediaHandler } = usePasteMedia({
       if (!hasEntry.value) return
     }
     if (isEncrypted.value) return false // keep default paste
-    const media = await embedMediaFile(file)
-    if (media && file.type.startsWith('image/') && autoOcr.value) {
-      await runEntryOcr(media.id, mediaApi.fileUrl(media.id))
-    }
+    await embedMediaFile(file)
   },
   applyText: (text) => applyToSelection(text),
 })

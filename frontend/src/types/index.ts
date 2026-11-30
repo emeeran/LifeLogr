@@ -398,7 +398,10 @@ export interface EncryptionStatusResponse {
 
 export interface SearchResultEntry {
   id: number
-  type: 'entry' | 'note' | 'reminder'
+  /** Discriminates entries from notes — mirrors the backend Literal
+   *  (backend/app/schemas/search.py). Reminders were absorbed into Calendar
+   *  events (and Tasks) long before this; a 'reminder' value was unreachable. */
+  type: 'entry' | 'note'
   entry_date: string | null
   folder_id?: number | null
   updated_at?: string | null

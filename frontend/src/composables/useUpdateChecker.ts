@@ -84,10 +84,12 @@ export function useUpdateChecker() {
     '',
   )
 
-  /** True when the installed version is newer than what the user last acknowledged. */
+  /** True when an installed version NEWER than the last acknowledged one is
+   *  running — the What's New dialog shows once per upgrade. A downgrade must
+   *  not re-trigger it, so a plain inequality is not enough. */
   const hasUnseenVersion = (() => {
     const last = lastSeenVersion.value
-    return !last || isNewer(last, APP_VERSION) || APP_VERSION !== last
+    return !last || isNewer(last, APP_VERSION)
   })()
 
   /** Mark the current version as seen (suppresses the first-run dialog). */
@@ -102,6 +104,10 @@ export function useUpdateChecker() {
         headers: { Accept: 'application/vnd.github+json' },
         // Don't cache — we want the freshest release tag.
         cache: 'no-store',
+        // A hung connection must not pin status 'checking' forever: bail after
+        // 10s. The TimeoutError lands in the catch below and collapses to the
+        // offline status like any other network failure (offline-first).
+        signal: AbortSignal.timeout(10_000),
       })
       if (!res.ok) {
         throw new Error(`GitHub API returned ${res.status}`)

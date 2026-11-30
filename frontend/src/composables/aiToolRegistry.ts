@@ -23,6 +23,7 @@ import {
   Wand2,
 } from 'lucide-vue-next'
 import { useEntriesStore } from '../stores/entries'
+import { useUiStore } from '../stores/ui'
 
 export type ToolKind = 'grammar'
 
@@ -188,6 +189,13 @@ export interface AiEntryContext {
 export function currentEntryContext(): AiEntryContext | null {
   const entry = useEntriesStore().currentEntry
   if (!entry) return null
+  // Only the entry actually open in the editor is valid context. A fresh
+  // "new entry" (editingEntryId === -1) never clears currentEntry, so without
+  // this guard AI tools on it would carry the PREVIOUS entry's date, title
+  // and tags into the system channel. Both stores are read at call time
+  // (same pattern as useEntriesStore above) — this module is a plain registry,
+  // not a composable running inside a component setup.
+  if (useUiStore().editingEntryId !== entry.id) return null
   return {
     date: entry.entry_date ?? null,
     title: entry.title ?? null,

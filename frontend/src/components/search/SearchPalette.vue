@@ -10,11 +10,11 @@ import {
   ArrowRight,
   Clock,
   NotebookPen,
-  Bell,
 } from 'lucide-vue-next'
 import DOMPurify from 'dompurify'
 import { formatDDMMYYYY } from '../../composables/useFormat'
 import { useModalFocus } from '../../composables/useModalFocus'
+import { useConfirm } from '../../composables/useConfirm'
 import type { SearchResultEntry } from '../../types'
 
 const searchStore = useSearchStore()
@@ -54,8 +54,35 @@ onUnmounted(() => {
 
 function openEntry(item: SearchResultEntry) {
   // The editor only renders on the Journal view, so jump there to edit.
+  // requestEdit (not startEditing): an unsaved entry in the editor must raise
+  // the AppShell save prompt instead of being silently discarded — the same
+  // guard CalendarGrid and Timeline already route through.
+  ui.requestEdit(item.id)
   ui.setView('calendar')
-  ui.startEditing(item.id)
+  ui.closeSearchPalette()
+}
+
+async function openNote(item: SearchResultEntry) {
+  // Notes autosave is OFF, so switching notes with unsaved edits drops them.
+  // When we're elsewhere, the router's dirty-editor guard prompts on the
+  // push; when already on /notes the push is a duplicate (guards skipped),
+  // so confirm directly — same contract as NotesView's guarded selectNote.
+  if (router.currentRoute.value.name === 'notes') {
+    if (ui.notesEditorIsDirty) {
+      const { confirm } = useConfirm()
+      const discard = await confirm({
+        title: 'Unsaved changes',
+        message: 'You have unsaved changes in this note. Discard them and switch?',
+        confirmLabel: 'Discard',
+      })
+      if (!discard) return
+      ui.clearDirtyEditors()
+    }
+  } else {
+    const failure = await router.push('/notes')
+    if (failure) return // the guard's confirm was declined — stay put.
+  }
+  await notesStore.selectNote(item.id)
   ui.closeSearchPalette()
 }
 
@@ -64,18 +91,18 @@ function openResult(item: SearchResultEntry) {
   // on one), never the intermediate keystrokes that ran the search.
   searchStore.addToHistory(query.value)
   if (item.type === 'note') {
-    notesStore.selectNote(item.id)
-    router.push('/notes')
-    ui.closeSearchPalette()
-    return
-  }
-  if (item.type === 'reminder') {
-    // Legacy results (pre-0.14 reminders) land on Tasks — reminders became events.
-    router.push('/tasks')
-    ui.closeSearchPalette()
+    void openNote(item)
     return
   }
   openEntry(item)
+}
+
+/** Titles and snippets come straight from the stored body (first line / raw
+ *  slice) and can carry the literal two-character `\n` sequence — pasted
+ *  JSON, AI output, imports. Render it as a space; a raw backslash-n in the
+ *  result rows is never meaningful. */
+function stripEscapedNewlines(text: string | null | undefined): string {
+  return (text ?? '').replace(/\\n/g, ' ')
 }
 
 function formatDateTime(d: string) {
@@ -250,13 +277,7 @@ const showHistory = computed(
           @mouseenter="selectedIndex = i"
         >
           <component
-            :is="
-              item.type === 'note'
-                ? NotebookPen
-                : item.type === 'reminder'
-                  ? Bell
-                  : Calendar
-            "
+            :is="item.type === 'note' ? NotebookPen : Calendar"
             :size="13"
             class="text-text-muted mt-0.5 shrink-0"
           />
@@ -265,31 +286,26 @@ const showHistory = computed(
               <span class="text-xs font-medium text-text-primary">
                 {{
                   item.type === 'note'
-                    ? item.title || 'Untitled note'
-                    : item.type === 'reminder'
-                      ? item.title || 'Reminder'
-                      : item.entry_date
-                        ? formatDate(item.entry_date)
-                        : ''
+                    ? stripEscapedNewlines(item.title) || 'Untitled note'
+                    : item.entry_date
+                      ? formatDate(item.entry_date)
+                      : ''
                 }}
               </span>
               <span
-                v-if="
-                  (item.type === 'note' || item.type === 'reminder') &&
-                  item.updated_at
-                "
+                v-if="item.type === 'note' && item.updated_at"
                 class="text-[10px] text-text-muted truncate"
                 >{{ formatDateTime(item.updated_at) }}</span
               >
               <span
                 v-else-if="item.type === 'entry' && item.title"
                 class="text-xs text-text-secondary truncate"
-                >{{ item.title }}</span
+                >{{ stripEscapedNewlines(item.title) }}</span
               >
             </div>
             <p
               class="text-[11px] text-text-muted leading-relaxed mt-0.5 line-clamp-2"
-              v-html="sanitize(item.snippet)"
+              v-html="sanitize(stripEscapedNewlines(item.snippet))"
             />
             <div class="flex items-center gap-2 mt-1">
               <span class="text-[9px] text-text-muted"

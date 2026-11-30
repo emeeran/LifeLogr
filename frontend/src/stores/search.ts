@@ -19,6 +19,11 @@ export const useSearchStore = defineStore('search', () => {
   )
   const searchHistory = useLocalStorage<string[]>('lifelogr-search-history', [])
   const queryDuration = ref(0)
+  // Invalidates a response that resolves after a newer request — mode-toggle
+  // clicks re-fire search() undebounced while a slower semantic request is
+  // still in flight, and the older (slower) response used to resolve last and
+  // overwrite the newer one's results. Same pattern as NotesView's searchSeq.
+  let searchSeq = 0
 
   async function search(
     query: string,
@@ -28,15 +33,18 @@ export const useSearchStore = defineStore('search', () => {
       clear()
       return
     }
+    const seq = ++searchSeq
     loading.value = true
     error.value = null
     const startTime = performance.now()
     try {
       const p = { ...params, mode: searchMode.value }
       const res = await globalSearch(query, p)
+      if (seq !== searchSeq) return // a newer query already superseded this
       results.value = res.items
       total.value = res.total
     } catch (e: unknown) {
+      if (seq !== searchSeq) return // a newer query already superseded this
       // Stale results from a previous query must not linger behind an error.
       results.value = []
       total.value = 0
@@ -44,8 +52,12 @@ export const useSearchStore = defineStore('search', () => {
       error.value = message
       useToastStore().error(`Search failed: ${message}`)
     } finally {
-      queryDuration.value = Math.round(performance.now() - startTime)
-      loading.value = false
+      // Only the newest request owns the shared flags — a stale response
+      // settling late must not clear the loading state of one still in flight.
+      if (seq === searchSeq) {
+        queryDuration.value = Math.round(performance.now() - startTime)
+        loading.value = false
+      }
     }
   }
 
@@ -63,10 +75,15 @@ export const useSearchStore = defineStore('search', () => {
   }
 
   function clear() {
+    // A clear (empty query) invalidates any in-flight response too — without
+    // the bump, a slow request fired before the clear would land afterwards
+    // and repopulate results the user just emptied.
+    searchSeq++
     results.value = []
     total.value = 0
     queryDuration.value = 0
     error.value = null
+    loading.value = false
   }
 
   return {

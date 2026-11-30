@@ -24,11 +24,23 @@ app.use(router)
 // flag and the route can't drift: browser Back/Forward, direct URL loads and
 // the `/` redirect all land on the right sidebar highlight. (The forward
 // direction — sidebar clicks and programmatic jumps — pushes the route from
-// `ui.setView`.) Route names not in ViewType don't exist today; ignore them.
-const VIEW_NAMES: readonly string[] = ['calendar', 'timeline', 'notes', 'tasks', 'media', 'settings']
+// `ui.setView`.) Every ViewType has a route of the same name; anything else
+// (e.g. a transient unnamed route) is ignored. This list MUST stay in lockstep
+// with `ViewType` — omitting a name leaves that view's highlight (and the
+// journal-panel visibility that keys off activeView) stale on deep links.
+const VIEW_NAMES: readonly ViewType[] = [
+  'calendar',
+  'timeline',
+  'notes',
+  'tasks',
+  'media',
+  'stats',
+  'trash',
+  'settings',
+]
 router.afterEach((to) => {
   const name = to.name
-  if (typeof name !== 'string' || !VIEW_NAMES.includes(name)) return
+  if (typeof name !== 'string' || !VIEW_NAMES.includes(name as ViewType)) return
   const ui = useUiStore(pinia)
   if (ui.activeView !== (name as ViewType)) ui.activeView = name as ViewType
 })

@@ -20,13 +20,20 @@ export const useEventsStore = defineStore('events', () => {
 
   const windowStart = ref<string>('')
   const windowEnd = ref<string>('')
+  // Invalidates a window response that resolves after a newer window was
+  // requested (month navigation bumps the grid's ±6-day bleed window), so a
+  // slow older fetch cannot overwrite the newer window's occurrences. Same
+  // pattern as NotesView's searchSeq.
+  let windowSeq = 0
 
   async function fetchWindow(from: string, to: string) {
+    const seq = ++windowSeq
     windowStart.value = from
     windowEnd.value = to
     loading.value = true
     try {
       const occ = await eventsApi.listEventOccurrences(from, to)
+      if (seq !== windowSeq) return // a newer window already superseded this
       const map: Record<string, EventOccurrence[]> = {}
       for (const o of occ) {
         const key = o.occurrence_start.slice(0, 10)
@@ -35,9 +42,12 @@ export const useEventsStore = defineStore('events', () => {
       occurrencesByDate.value = map
       error.value = null
     } catch (e: unknown) {
+      if (seq !== windowSeq) return // a newer window already superseded this
       failStoreError(error, 'Failed to load calendar events', e)
     } finally {
-      loading.value = false
+      // Only the newest request owns the shared flags — a stale response
+      // settling late must not clear the loading state of one still in flight.
+      if (seq === windowSeq) loading.value = false
     }
   }
 

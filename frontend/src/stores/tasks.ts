@@ -60,7 +60,22 @@ export const useTasksStore = defineStore('tasks', () => {
   async function remove(id: number) {
     try {
       await tasksApi.deleteTask(id)
-      tasks.value = tasks.value.filter((t) => t.id !== id && t.parent_id !== id)
+      // The backend soft-deletes the whole subtree, so drop every descendant,
+      // not just direct children — one-level pruning left grandchildren as
+      // ghost root rows until the next full fetch (useTaskTree renders
+      // orphans as roots).
+      const dead = new Set<number>([id])
+      let grew = true
+      while (grew) {
+        grew = false
+        for (const t of tasks.value) {
+          if (t.parent_id != null && dead.has(t.parent_id) && !dead.has(t.id)) {
+            dead.add(t.id)
+            grew = true
+          }
+        }
+      }
+      tasks.value = tasks.value.filter((t) => !dead.has(t.id))
     } catch (e: unknown) {
       failStoreError(error, 'Failed to delete task', e)
       throw e
@@ -85,10 +100,17 @@ export const useTasksStore = defineStore('tasks', () => {
 
   // ── Smart Lists (EPIM parity) ──
   const allCount = computed(() => tasks.value.filter((t) => !t.is_deleted).length)
+  // Deleted rows ride along whenever the trash view loads into this store —
+  // the smart-list counts must describe the live list, not the trash.
   const importantCount = computed(
-    () => tasks.value.filter((t) => t.priority === 'high' || t.priority === 'highest').length,
+    () =>
+      tasks.value.filter(
+        (t) => !t.is_deleted && (t.priority === 'high' || t.priority === 'highest'),
+      ).length,
   )
-  const doneCount = computed(() => tasks.value.filter((t) => t.status === 'done').length)
+  const doneCount = computed(
+    () => tasks.value.filter((t) => !t.is_deleted && t.status === 'done').length,
+  )
 
   return {
     tasks,

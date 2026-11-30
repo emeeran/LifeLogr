@@ -88,6 +88,10 @@ export function useAiTools(
       })
       if (text) {
         aiResult.value = text
+      } else {
+        // A 200 with empty text used to just stop the spinner with nothing
+        // shown — say so instead (the drawer has no result to render).
+        useToastStore().error('The model returned no text.')
       }
     } catch (e: unknown) {
       useToastStore().error(`AI tool failed: ${errorMessage(e)}`)
@@ -161,10 +165,20 @@ export function useAiTools(
     runAiTool(mode, undefined, aiAttempt.value + 1)
   }
 
-  function aiResultCopy() {
+  async function aiResultCopy() {
     if (!aiResult.value) return
-    navigator.clipboard.writeText(aiResult.value)
-    clearAiResult()
+    // A rejected clipboard permission must not become an unhandled rejection
+    // (the copy button would look like it worked) — surface it and keep the
+    // result up so the user can retry or copy it manually (EntryEditor's
+    // copyToClipboard/cutToClipboard guard pattern).
+    try {
+      await navigator.clipboard.writeText(aiResult.value)
+      clearAiResult()
+    } catch {
+      useToastStore().error(
+        'Clipboard unavailable — copy was blocked by the browser.',
+      )
+    }
   }
 
   function clearAiResult() {
