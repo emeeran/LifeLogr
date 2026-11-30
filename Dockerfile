@@ -7,7 +7,12 @@ COPY frontend/ ./
 RUN npm run build
 
 # ── Stage 2: Production image ──
-FROM python:3.11-alpine
+# Debian slim, not alpine: pysqlite3-binary (and the numpy/pillow/soundfile
+# wheels the `all` extra pulls) ship manylinux wheels only — on musl the
+# frozen uv export has no wheels to resolve against and the build fails.
+# The image is ~80 MB larger; correctness beats size for an optional
+# self-host path.
+FROM python:3.11-slim
 
 WORKDIR /app
 
@@ -53,8 +58,9 @@ EXPOSE 8000
 # /health is the fast liveness path; APP_ENV=production keeps the boot-time
 # bind-host validation enabled. DATA_DIR (set below) marks a managed local run:
 # a stable SECRET_KEY is auto-generated into the data dir unless backend/.env
-# provides one.
+# provides one. The probe uses python itself — the slim image ships neither
+# wget nor curl (alpine's busybox provided wget; the base switch lost it).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8000/health >/dev/null 2>&1 || exit 1
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
 
 CMD ["sh", "-c", "uvicorn app.main:app --host \"${BIND_HOST:-0.0.0.0}\" --port \"${BIND_PORT:-8000}\" --workers 1"]
