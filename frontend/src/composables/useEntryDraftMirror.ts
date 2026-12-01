@@ -91,8 +91,12 @@ export function useEntryDraftMirror(opts: EntryDraftMirrorOptions) {
       return
     }
     const stored = readDrafts()[draftId()]
-    pendingDraft.value =
-      stored && (stored.title || stored.body) && isUnsaved() ? stored : null
+    // Offer the draft only when it differs from what was just loaded. (This
+    // used to call isUnsaved(), which compares the live buffers to the
+    // baseline set two lines up — always equal — so no draft was ever offered.)
+    const differs =
+      !!stored && (stored.title !== baseline.title || stored.body !== baseline.body)
+    pendingDraft.value = stored && (stored.title || stored.body) && differs ? stored : null
   }
 
   function discard() {
