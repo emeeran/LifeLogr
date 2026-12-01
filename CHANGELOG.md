@@ -46,7 +46,8 @@ offline at any time.
 - **Lighter startup bundle.** The changelog text was baked into the app
   twice (About tab and What's New dialog); it now ships once (−43 KB). The
   search palette, scribble pad and mobile shell load on first use, trimming
-  the startup script by ~12% (179 KB → 158 KB).
+  the startup script by ~12% (179 KB → 158 KB); a failed chunk load is
+  retried briefly before giving up.
 - **Smaller Docker image.** uv is mounted only for the dependency install and
   its wheel cache is no longer kept, so neither ends up in the image; the
   build context now also skips `frontend/node_modules` and `frontend/dist`.

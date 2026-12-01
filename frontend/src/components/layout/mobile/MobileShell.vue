@@ -9,8 +9,11 @@ import { useUiStore } from '../../../stores/ui'
 import { Plus } from 'lucide-vue-next'
 import MobileTabBar from './MobileTabBar.vue'
 import MobileSheetHost from './MobileSheetHost.vue'
-import SearchPalette from '../../search/SearchPalette.vue'
+import { lazyComponent } from '../../../utils/lazyComponent'
 import ErrorBoundary from '../../common/ErrorBoundary.vue'
+
+// v-if gated overlay: load on first open.
+const SearchPalette = lazyComponent(() => import('../../search/SearchPalette.vue'))
 
 const ui = useUiStore()
 const route = useRoute()
