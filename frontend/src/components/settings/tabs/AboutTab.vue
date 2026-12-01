@@ -188,6 +188,9 @@ onMounted(() => {
       <p class="text-[12px] text-text-secondary mt-0.5">
         Privacy-first, offline-first journaling for Linux
       </p>
+      <p class="text-[11px] text-text-muted mt-1" data-testid="about-credit">
+        Created by Meeran E, Co-founder, Nesin Technologies LLP.
+      </p>
 
       <div class="mt-3 flex flex-col items-center gap-2">
         <div
