@@ -43,6 +43,14 @@ offline at any time.
   end of the field.
 
 ### Changed
+- **Lighter startup bundle.** The changelog text was baked into the app
+  twice (About tab and What's New dialog); it now ships once (−43 KB). The
+  search palette, scribble pad and mobile shell load on first use, trimming
+  the startup script by ~12% (179 KB → 158 KB).
+- **Smaller Docker image.** uv is mounted only for the dependency install and
+  its wheel cache is no longer kept, so neither ends up in the image; the
+  build context now also skips `frontend/node_modules` and `frontend/dist`.
+- Exports load their Markdown renderer on first use instead of at boot.
 - **Trash retention now applies to everything.** The daily sweep purges notes
   and tasks past the retention period too — previously their trash lived
   forever (only entries and events were swept).

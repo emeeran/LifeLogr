@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { installExternalLinkInterceptor } from './utils/externalLink'
 import AppShell from './components/layout/AppShell.vue'
-import MobileShell from './components/layout/mobile/MobileShell.vue'
 import ToasterHost from './components/common/ToasterHost.vue'
 import ConfirmDialogHost from './components/common/ConfirmDialogHost.vue'
 import ShutdownOverlay from './components/common/ShutdownOverlay.vue'
@@ -11,6 +10,11 @@ import SplashScreen from './components/layout/SplashScreen.vue'
 import SystemHealthBanner from './components/common/SystemHealthBanner.vue'
 import { useSystemHealthStore } from './stores/systemHealth'
 import { caps, isMobile } from './utils/runtime'
+
+// The mobile shell is split out so the desktop/web bundle never parses it.
+const MobileShell = defineAsyncComponent(
+  () => import('./components/layout/mobile/MobileShell.vue'),
+)
 
 // The startup dedication splash shows when the memorial-title feature is on.
 const memorialTitle = useLocalStorage<boolean>('lifelogr-memorial-title', true)

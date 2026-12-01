@@ -30,8 +30,3 @@ export async function formDataToUpload(
   }
   return { files, fields }
 }
-
-/** Rehydrate a binary command response as a Blob (P2: media/file reads). */
-export function bytesToBlob(bytes: Uint8Array, mime: string): Blob {
-  return new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime })
-}

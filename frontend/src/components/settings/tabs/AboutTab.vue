@@ -34,7 +34,7 @@ import ToggleSwitch from '../shared/ToggleSwitch.vue'
 import AccordionItem from '../shared/AccordionItem.vue'
 
 // Bake the changelog into the bundle — always offline-available.
-import changelogRaw from '../../../../../CHANGELOG.md?raw'
+import changelogRaw from '../../../utils/changelogText'
 import { errorMessage } from '../../../utils/errorMessage'
 
 const emit = defineEmits<{

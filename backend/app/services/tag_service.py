@@ -60,7 +60,7 @@ class TagService:
     async def entry_counts(self, tag_ids: list[int]) -> dict[int, int]:
         """Non-deleted entry count per given tag, in one GROUP BY query.
 
-        Batch counterpart of ``get_entry_count``; tags with no entries map to 0.
+        Tags with no entries map to 0.
         """
         from app.models.entry import Entry
 
@@ -93,15 +93,3 @@ class TagService:
         tag = await self.get(tag_id)
         await self.db.delete(tag)
         await self.db.commit()
-
-    async def get_entry_count(self, tag_id: int) -> int:
-        """Return count of non-deleted entries associated with a tag."""
-        from app.models.entry import Entry
-
-        result = await self.db.execute(
-            select(func.count())
-            .select_from(EntryTag)
-            .join(Entry, Entry.id == EntryTag.entry_id)
-            .where(EntryTag.tag_id == tag_id, Entry.is_deleted == False)  # noqa: E712
-        )
-        return result.scalar_one()

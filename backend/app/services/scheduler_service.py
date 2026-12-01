@@ -619,14 +619,6 @@ class SchedulerService:
         return len([j for j in sched.get_jobs() if j.id.startswith("event_notify_")])
 
     @staticmethod
-    async def unschedule_event(event_id: int) -> None:
-        """Remove a single event's notification job (called on edit/delete)."""
-        sched = SchedulerService.get_scheduler()
-        job_id = f"event_notify_{event_id}"
-        if sched.get_job(job_id):
-            sched.remove_job(job_id)
-
-    @staticmethod
     async def schedule_event_catchup() -> None:
         """Deliver event notifications whose time passed while offline.
 
