@@ -121,6 +121,9 @@ test.describe('Settings UI verification', () => {
     // Hero: brand name + tagline
     await expect(page.locator('h2').filter({ hasText: 'LifeLogr' })).toBeVisible()
     await expect(page.getByText('Privacy-first, offline-first journaling for Linux')).toBeVisible()
+    await expect(
+      page.getByText('Created by Meeran E, Co-founder, Nesin Technologies LLP.'),
+    ).toBeVisible()
 
     // Links
     await expect(page.getByRole('link', { name: 'GitHub' })).toBeVisible()
