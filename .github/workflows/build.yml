@@ -77,7 +77,7 @@ jobs:
 
       - name: Build backend binary
         run: |
-          cd backend && uv sync --frozen
+          cd backend && uv sync --frozen --extra voice
           uv run pyinstaller ../desktop/scripts/pyinstaller.spec \
             --noconfirm --distpath ../desktop/dist --workpath ../desktop/build/pyinstaller
 

@@ -13,7 +13,11 @@ local/
 releases/
 docs/
 desktop/
-node_modules/
+# `node_modules/` alone only matches at the context root; frontend/node_modules
+# would otherwise ship in the build context and clobber the stage's npm ci.
+**/node_modules/
+frontend/dist/
+backend/.mypy_cache/
 **/__pycache__/
 *.pyc
 .git/

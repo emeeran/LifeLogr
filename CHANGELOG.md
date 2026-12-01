@@ -43,6 +43,26 @@ offline at any time.
   end of the field.
 
 ### Changed
+- **Lighter startup bundle.** The changelog text was baked into the app
+  twice (About tab and What's New dialog); it now ships once (−43 KB). The
+  search palette, scribble pad and mobile shell load on first use, trimming
+  the startup script by ~12% (179 KB → 158 KB); a failed chunk load is
+  retried briefly before giving up.
+- **Smaller Docker image.** uv is mounted only for the dependency install and
+  its wheel cache is no longer kept, so neither ends up in the image; the
+  build context now also skips `frontend/node_modules` and `frontend/dist`.
+- Exports load their Markdown renderer on first use instead of at boot.
+- **Voice capture is an optional `voice` extra** (numpy, sounddevice,
+  soundfile). The desktop app, the web `.deb` and `make setup` install it, so
+  recording works as before; the Docker image leaves it out (a container has
+  no host microphone) and `/recordings/start` there answers 503 with a clear
+  message instead of a generic error.
+- **Leftover map setting removed.** The map view was retired earlier; its
+  `map` block in `GET/PUT /settings` and the `map_tiles` row in the Privacy
+  egress report are gone. An existing `.env` that still sets
+  `MAP_ONLINE_TILES` keeps working (the value is ignored).
+- Removed 13.5 MB of third-party reference screenshots from `docs/epim/`
+  (still in git history).
 - **Trash retention now applies to everything.** The daily sweep purges notes
   and tasks past the retention period too — previously their trash lived
   forever (only entries and events were swept).

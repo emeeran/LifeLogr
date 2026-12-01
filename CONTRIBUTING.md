@@ -7,7 +7,7 @@ companion (layout, services, data flows, gotchas).
 ## Development setup
 
 ```bash
-make setup     # backend: uv sync --frozen · frontend: npm ci
+make setup     # backend: uv sync --frozen --extra voice · frontend: npm ci
 ```
 
 Prerequisites: **Python 3.11+**, **Node 20+**, and

@@ -17,7 +17,7 @@ from app.core.database import get_db
 from app.models.recording import VoiceRecording
 from app.schemas.recording import VoiceRecordingResponse
 from app.services.media_service import spool_upload
-from app.services.recording_service import VoiceRecordingService
+from app.services.recording_service import RecordingUnavailableError, VoiceRecordingService
 
 router = APIRouter(prefix="/api/v1/recordings", tags=["recordings"])
 logger = logging.getLogger(__name__)
@@ -68,6 +68,8 @@ async def start_recording_route(
     svc = VoiceRecordingService(db)
     try:
         await svc.start_recording(entry_id)
+    except RecordingUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RuntimeError as exc:
         logger.warning("Failed to start recording for entry %s", entry_id, exc_info=True)
         raise HTTPException(status_code=500, detail="Recording failed to start.") from exc

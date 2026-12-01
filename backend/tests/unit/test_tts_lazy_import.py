@@ -13,7 +13,8 @@ import pytest
 
 from app.routers import tts
 
-_HEAVY_MODULES = ("edge_tts", "aiohttp", "sounddevice", "soundfile")
+# markdown_it is only needed by the export services (built on first export).
+_HEAVY_MODULES = ("edge_tts", "aiohttp", "sounddevice", "soundfile", "markdown_it")
 
 
 @pytest.fixture
@@ -76,3 +77,14 @@ async def test_edge_tts_loaded_after_synthesize(cache_dir, monkeypatch) -> None:
     await tts._get_or_synthesize("hello lazy", "v", 1.0, 100, 0)
 
     assert "edge_tts" in sys.modules  # only after the synthesize call
+
+
+def test_safe_markdown_is_shared_and_escapes_raw_html() -> None:
+    """The export renderer is built once and keeps raw HTML escaped."""
+    from app.services.markdown_render import safe_markdown
+
+    md = safe_markdown()
+    assert md is safe_markdown()
+    out = md.render("hi <script>alert(1)</script>")
+    assert "<script>" not in out
+    assert "&lt;script&gt;" in out

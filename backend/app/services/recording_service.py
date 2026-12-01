@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import io
 import logging
 import threading
@@ -24,6 +25,19 @@ logger = logging.getLogger(__name__)
 # packaged WebKit2GTK build (0-byte files). Captures are conditioned (rumble
 # high-pass + speech-level normalisation) and encoded to Ogg/Vorbis on stop —
 # full-rate capture with Vorbis compression keeps files reasonable.
+
+# numpy + sounddevice + soundfile ship as the optional ``voice`` extra.
+_VOICE_MODULES = ("numpy", "sounddevice", "soundfile")
+
+
+class RecordingUnavailableError(RuntimeError):
+    """Backend capture was requested but the ``voice`` extra isn't installed."""
+
+
+def voice_capture_available() -> bool:
+    """True when the optional capture stack (``voice`` extra) is importable."""
+    return all(importlib.util.find_spec(m) is not None for m in _VOICE_MODULES)
+
 
 _RECORD_SAMPLE_RATE = 44100  # full-rate capture; avoids harsh device resampling
 _RECORD_CHANNELS = 1
@@ -221,6 +235,11 @@ class VoiceRecordingService:
     async def start_recording(self, entry_id: int) -> None:
         """Begin capturing the default microphone for an entry."""
         global _active_recording
+        if not voice_capture_available():
+            raise RecordingUnavailableError(
+                "Voice recording isn't available in this install: the optional "
+                "'voice' components (numpy, sounddevice, soundfile) are missing."
+            )
         await get_entry_or_raise(self.db, entry_id, include_deleted=True)
 
         with _active_lock:

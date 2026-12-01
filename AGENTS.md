@@ -61,7 +61,7 @@ lifelogr/
 - **Schema migrations are inline**, not Alembic: `database.py:_migrate_schema` (`_COLUMN_MIGRATIONS` + `_INDEX_MIGRATIONS`) is the canonical, idempotent desktop migration path. Add new columns/indexes there. (Alembic was removed to avoid drift between two competing systems.)
 - **Reminders are gone — Calendar events absorbed them:** the reminders
   module was removed for Calendar & Tasks (plan doc:
-  `docs/Calendar_Tasks_add_plan.md`; EPIM REA source: `docs/epim/`). Events
+  `docs/Calendar_Tasks_add_plan.md`; EPIM REA notes: `docs/epim/`; its screenshots were removed and live in git history at `947bc6a`). Events
   live in `models/event.py` / `services/event_service.py`; recurring events
   (daily/weekly/monthly/yearly + interval + weekdays + until) are expanded
   per query window by `EventService.expand_occurrences`. Desktop

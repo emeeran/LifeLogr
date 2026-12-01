@@ -19,7 +19,6 @@ from typing import Any
 
 import logging
 
-from markdown_it import MarkdownIt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -27,6 +26,7 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions import MediaSizeError
 from app.core.jobs import ProgressReporter, noop_reporter
 from app.models.note import Note, NoteFolder, NoteTag
+from app.services.markdown_render import safe_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +42,9 @@ _MAX_IMPORT_MEMBER_BYTES = 64 * 1024 * 1024
 class NotesExportService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
-        # ``html: False`` so a ``<script>`` pasted into a note body is escaped
-        # (not rendered) in the exported HTML — raw HTML here is stored XSS.
-        self._md = MarkdownIt("default", {"html": False})
+        # Raw HTML is escaped, never rendered (stored-XSS guard) — see
+        # ``safe_markdown``.
+        self._md = safe_markdown()
 
     # ── Load ──
     async def _get_notes(self) -> list[Note]:

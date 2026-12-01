@@ -14,7 +14,7 @@ SIDECAR := src-tauri/lifelogr-backend-$(TRIPLE)
 install:
 	rustup default stable
 	cd ../frontend && npm install
-	cd ../backend && uv sync
+	cd ../backend && uv sync --extra voice
 
 # ── Development ──
 dev:

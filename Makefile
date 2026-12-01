@@ -27,7 +27,7 @@ help:
 	@echo ""
 
 setup:
-	cd $(BACKEND) && $(UV) sync --frozen
+	cd $(BACKEND) && $(UV) sync --frozen --extra voice
 	cd $(FE) && npm ci
 
 # The SPA catch-all tests need frontend/dist to exist — CI stubs a minimal

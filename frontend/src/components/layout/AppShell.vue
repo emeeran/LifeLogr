@@ -14,12 +14,14 @@ const AttachmentsPanel = defineAsyncComponent(
 const ContextDrawerPanel = defineAsyncComponent(
   () => import('../entry/ContextDrawerPanel.vue'),
 )
-import SearchPalette from '../search/SearchPalette.vue'
 import ErrorBoundary from '../common/ErrorBoundary.vue'
 import CrashProbe from '../common/CrashProbe.vue'
 import { useToastStore } from '../../stores/toast'
 import { APP_VERSION } from '../../version'
-import ScribblePad from '../scribble/ScribblePad.vue'
+import { lazyComponent } from '../../utils/lazyComponent'
+// Search palette and scribble pad are v-if gated overlays: load on first open.
+const SearchPalette = lazyComponent(() => import('../search/SearchPalette.vue'))
+const ScribblePad = lazyComponent(() => import('../scribble/ScribblePad.vue'))
 const WhatsNewDialog = defineAsyncComponent(
   () => import('../settings/dialogs/WhatsNewDialog.vue'),
 )

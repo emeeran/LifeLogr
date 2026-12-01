@@ -12,7 +12,6 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
-from markdown_it import MarkdownIt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -21,6 +20,7 @@ from typing import Any
 
 from app.core.jobs import ProgressReporter, noop_reporter
 from app.core.config import settings
+from app.services.markdown_render import safe_markdown
 from app.models.entry import Entry
 from app.models.tag import EntryTag
 
@@ -185,11 +185,9 @@ def _pdf_text(text: str) -> str:
 class ExportService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
-        # Raw HTML in entry bodies must NEVER pass through into the export
-        # document: MarkdownIt's default preset renders ``<script>`` verbatim,
-        # which turns a stored XSS payload in one entry into an executable
-        # script in every exported HTML file. ``html: False`` escapes it.
-        self._md = MarkdownIt("default", {"html": False})
+        # Raw HTML is escaped, never rendered (stored-XSS guard) — see
+        # ``safe_markdown``.
+        self._md = safe_markdown()
 
     async def _get_entries(
         self, start_date: date | None = None, end_date: date | None = None

@@ -101,6 +101,19 @@ class TestStartStop:
             r = await client.post("/api/v1/recordings/start", data={"entry_id": str(eid)})
         assert r.status_code == 500
 
+    async def test_start_without_voice_extra_is_503(self, client: AsyncClient):
+        """Without the optional ``voice`` extra, /start fails clearly (503) and
+        never touches the microphone."""
+        eid = await _make_entry(client)
+        with (
+            patch("app.services.recording_service.voice_capture_available", return_value=False),
+            patch("app.services.recording_service._open_input_stream") as opener,
+        ):
+            r = await client.post("/api/v1/recordings/start", data={"entry_id": str(eid)})
+        assert r.status_code == 503
+        assert "voice" in r.json()["detail"]
+        opener.assert_not_called()
+
     async def test_transcribe_endpoint_removed(self, client: AsyncClient):
         """Transcription was removed — the endpoint no longer exists (405/404)."""
         eid = await _make_entry(client)
@@ -108,3 +121,17 @@ class TestStartStop:
         r = await client.post("/api/v1/recordings/999/transcribe")
         assert r.status_code in (404, 405, 422)
         assert eid  # keep the entry creation meaningful
+
+
+def test_voice_capture_available_checks_each_module(monkeypatch) -> None:
+    """Availability needs every module of the ``voice`` extra."""
+    import importlib.util
+
+    from app.services import recording_service as rs
+
+    real = importlib.util.find_spec
+    assert rs.voice_capture_available() is True  # dev/CI installs the extra
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "soundfile" else real(name)
+    )
+    assert rs.voice_capture_available() is False

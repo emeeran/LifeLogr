@@ -3,9 +3,9 @@ FROM node:22-slim AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
-# AboutTab and WhatsNewDialog import the repo-root CHANGELOG.md with a ?raw
-# import (inlined into the bundle at build time) — five levels up from
-# src/components/settings/tabs, i.e. the parent of the frontend root. Copy
+# src/utils/changelogText.ts imports the repo-root CHANGELOG.md with a ?raw
+# import (inlined into the bundle at build time) — three levels up from
+# src/utils, i.e. the parent of the frontend root. Copy
 # it to that spot in the stage or the vite build fails with
 # UNRESOLVED_IMPORT (the full-repo CI checkout has it; the Docker context
 # never did).
@@ -14,8 +14,8 @@ COPY frontend/ ./
 RUN npm run build
 
 # ── Stage 2: Production image ──
-# Debian slim, not alpine: pysqlite3-binary (and the numpy/pillow/soundfile
-# wheels the `all` extra pulls) ship manylinux wheels only — on musl the
+# Debian slim, not alpine: pysqlite3-binary (and the pillow/cryptography
+# wheels) ship manylinux wheels only — on musl the
 # frozen uv export has no wheels to resolve against and the build fails.
 # The image is ~80 MB larger; correctness beats size for an optional
 # self-host path.
@@ -23,16 +23,22 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install uv (pinned — a floating tag would make builds non-reproducible).
-COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
-
 # Install Python deps from the committed uv.lock (frozen export — same command
 # the .deb path uses), NOT a fresh resolution of pyproject.toml floors.
-# `all` pulls the ocr/tts/image extras; `pdf` was never a valid extra name.
+# No extras: ocr/tts/image deps are already core, and the `voice` extra
+# (numpy + sounddevice + soundfile, backend microphone capture) is left out —
+# a container has no host microphone, so it could never record anyway; /start
+# answers 503 with a clear message instead.
+# uv (pinned — a floating tag would make builds non-reproducible) is
+# bind-mounted for this one step rather than copied in, and the install runs
+# with --no-cache: neither the ~40 MB uv binary nor uv's wheel cache is needed
+# at runtime, so neither ends up in the image.
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
-RUN uv export --frozen --no-dev --no-emit-project --no-hashes --extra all \
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.1,source=/uv,target=/usr/local/bin/uv \
+    uv export --frozen --no-dev --no-emit-project --no-hashes \
       --format requirements-txt -o requirements.txt \
- && uv pip install --system -r requirements.txt
+ && uv pip install --system --no-cache -r requirements.txt \
+ && rm requirements.txt
 
 # Copy backend code
 COPY backend/ ./backend/

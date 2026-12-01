@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
  * Mount smoke test for SettingsView — setup-order / mount-crash guard.
  *
  * The tab bodies are mocked (not just stubbed): AboutTab statically imports
- * `../../../../../CHANGELOG.md?raw`, which lives outside the vitest project
+ * `CHANGELOG.md?raw` (via utils/changelogText.ts), which lives outside the vitest project
  * root (frontend/) so the vitest module runner refuses to transform it
  * ("Denied ID …/CHANGELOG.md?raw"). The dev server and `vite build` both serve
  * it fine — this is a test-infrastructure limit, not an app bug — so the tabs
