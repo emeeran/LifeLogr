@@ -85,16 +85,16 @@ class TestBatchedCommit:
         self, client: AsyncClient, db_session, monkeypatch
     ):
         self._stub_enrichment(monkeypatch)
-        from app.routers.entries import _IMPORT_COMMIT_CHUNK
+        from app.services.entry_import_service import IMPORT_COMMIT_CHUNK
 
-        n = _IMPORT_COMMIT_CHUNK * 2 + 7
+        n = IMPORT_COMMIT_CHUNK * 2 + 7
         counter = _CommitCounter(db_session)
         try:
             r = await client.post("/api/v1/entries/import", json=_rows(n))
         finally:
             counter.remove()
         assert r.json()["imported"] == n
-        assert counter.count == 3, f"expected ceil({n}/{_IMPORT_COMMIT_CHUNK}) commits"
+        assert counter.count == 3, f"expected ceil({n}/{IMPORT_COMMIT_CHUNK}) commits"
 
     async def test_all_rows_are_persisted_and_tagged(self, client: AsyncClient, db_session):
         from app.models.tag import Tag

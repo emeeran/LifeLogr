@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.routers.entries import _run_entry_import
+from app.services.entry_import_service import run_entry_import
 from app.services.export_service import build_diarium_database
 from app.services.importers.diarium import parse_diarium_sqlite
 from tests.helpers.diarium_diary import build_diary, validate_diary
@@ -47,7 +47,7 @@ _SPEC = [
 
 async def _import(db_session, data: bytes) -> list[dict]:
     parsed = parse_diarium_sqlite(data)
-    result = await _run_entry_import(db_session, parsed, skip_duplicates=False)
+    result = await run_entry_import(db_session, parsed, skip_duplicates=False)
     assert result["skipped"] == 0, result["skip_reasons"]
     return parsed
 
@@ -121,7 +121,7 @@ async def test_export_preserves_source_identity(db_session):
     from app.models.entry import Entry
 
     # Merge mode (skip_duplicates=True) is what stores source identity.
-    result = await _run_entry_import(
+    result = await run_entry_import(
         db_session, parse_diarium_sqlite(build_diary(_SPEC, include_media=True)), True
     )
     assert result["skipped"] == 0, result["skip_reasons"]
@@ -133,7 +133,7 @@ async def test_export_preserves_source_identity(db_session):
     assert source_ids == stored
 
     # Merge re-import: identity matches → updates/backfills, zero new rows.
-    result = await _run_entry_import(db_session, parsed, True)
+    result = await run_entry_import(db_session, parsed, True)
     assert result["imported"] == 0, result
     total = (await db_session.execute(select(func.count()).select_from(Entry))).scalar()
     assert total == len(_SPEC)
@@ -197,7 +197,7 @@ async def test_path_import_streams_media(db_session, tmp_path):
     assert all(m["data"] is None and callable(m["load"]) for m in media)
     assert path.exists()  # the parser must not delete the caller's file
 
-    result = await _run_entry_import(db_session, parsed, skip_duplicates=False)
+    result = await run_entry_import(db_session, parsed, skip_duplicates=False)
     assert result["skipped"] == 0, result["skip_reasons"]
     total = (await db_session.execute(select(func.sum(Media.file_size)))).scalar()
     assert total  # the lazy loads fetched real bytes onto disk
@@ -219,13 +219,13 @@ async def test_duplicate_import_backfills_missing_media_and_events(db_session):
     await db_session.execute(delete(Media))
     await db_session.commit()
 
-    result = await _run_entry_import(db_session, parse_diarium_sqlite(data), True)
+    result = await run_entry_import(db_session, parse_diarium_sqlite(data), True)
     assert result["imported"] == 0
     assert result["media_backfilled"] == 2  # the two blobs on the "Hike day" entry
     assert (await db_session.execute(select(func.count()).select_from(Media))).scalar() == 2
     assert (await db_session.execute(select(func.count()).select_from(EntryEvent))).scalar() == 2
 
     # Idempotent: everything already present → nothing attached again.
-    again = await _run_entry_import(db_session, parse_diarium_sqlite(data), True)
+    again = await run_entry_import(db_session, parse_diarium_sqlite(data), True)
     assert again["media_backfilled"] == 0
     assert (await db_session.execute(select(func.count()).select_from(Media))).scalar() == 2

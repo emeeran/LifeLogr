@@ -1,7 +1,7 @@
 """Entry import parsers for external formats.
 
 Each parser returns a list of dicts shaped for the shared import loop in
-``app.routers.entries``::
+``app.services.entry_import_service``::
 
     {entry_date: str (YYYY-MM-DD), title: str | None, body: str,
      mood: str | None, tags: list[str], latitude?: float, longitude?: float}
