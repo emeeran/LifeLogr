@@ -10,12 +10,12 @@ import {
   Volume2,
   Plus,
   X,
-  Check,
   ChevronUp,
   ChevronDown,
   Download,
 } from 'lucide-vue-next'
-import { NOTE_COLORS, noteColorValue } from '../../utils/noteColors'
+import { pageTabColor } from '../../utils/noteColors'
+import NotePageColorMenu from './NotePageColorMenu.vue'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useDragDrop } from '../../composables/useDragDrop'
 import { usePasteMedia } from '../../composables/usePasteMedia'
@@ -55,6 +55,8 @@ import {
 import { useInlineMediaEmbed, MAX_INLINE_MEDIA } from '../../composables/useInlineMediaEmbed'
 import { noteSavePayload } from '../../utils/noteEditorDiff'
 import { errorMessage } from '../../utils/errorMessage'
+import { delimitedToMarkdown, stripMarkdown } from '../../utils/markdownText'
+import { useReadAloud } from '../../composables/useReadAloud'
 import { useToastStore } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
 import type {
@@ -442,99 +444,15 @@ function onPageDrop(e: DragEvent, targetId: number) {
 }
 
 // ── Tab colour labels (right-click a tab overrides; same palette as
-//    notebooks/notes). Pages without an explicit colour get a stable
-//    per-page palette colour, so the tabs are distinct at a glance even
-//    before the user labels any of them. ──
-function pageTint(p: NotePageResponse): string {
-  return noteColorValue(p.color) ?? NOTE_COLORS[p.id % NOTE_COLORS.length].value
-}
-const pageColorMenu = ref<{ id: number; x: number; y: number } | null>(null)
-const pageColorCurrent = computed(() => {
-  if (!pageColorMenu.value) return null
-  const page = props.note.pages.find((p) => p.id === pageColorMenu.value!.id)
-  return page ? pageTint(page) : null
-})
+//    notebooks/notes) — NotePageColorMenu + pageTabColor. ──
+const pageTint = pageTabColor
+const pageColorMenu = ref<InstanceType<typeof NotePageColorMenu> | null>(null)
 function openPageColor(p: NotePageResponse, e: MouseEvent) {
-  pageColorMenu.value = { id: p.id, x: e.clientX, y: e.clientY }
+  pageColorMenu.value?.open(p, e)
 }
-async function setPageColor(pageId: number, value: string | null) {
-  pageColorMenu.value = null
-  try {
-    // '' clears the label — PATCH treats JSON null as "leave unchanged"
-    // (same convention as Note/Folder colour).
-    await store.updatePage(pageId, { color: value ?? '' })
-  } catch (e) {
-    toast.error(`Couldn't set tab colour: ${errorMessage(e)}`)
-  }
-}
-function onPageColorDocPointer(e: Event) {
-  if (!pageColorMenu.value) return
-  if (e.target instanceof Element && e.target.closest('.page-color-menu')) return
-  pageColorMenu.value = null
-}
-function onPageColorDocKey(e: KeyboardEvent) {
-  if (pageColorMenu.value && e.key === 'Escape') pageColorMenu.value = null
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', onPageColorDocPointer, true)
-  document.addEventListener('keydown', onPageColorDocKey, true)
-})
-onUnmounted(() => {
-  document.removeEventListener('pointerdown', onPageColorDocPointer, true)
-  document.removeEventListener('keydown', onPageColorDocKey, true)
-})
 
 // ── Read aloud (drives the shared tts store; voice set in Settings → Features) ──
-function stripMarkdown(s: string): string {
-  return s
-    .replace(/<audio[\s\S]*?<\/audio>/gi, ' ')
-    .replace(/<video[\s\S]*?<\/video>/gi, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[#>*_~`>-]/g, ' ')
-    .replace(/\|/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-// stripMarkdown is ~8 regex passes over the whole body — computing it per
-// keystroke (via the old computed) taxed every keypress. It is only needed to
-// hash/compare against the TTS stream, so a short idle debounce is enough:
-// typing stays free, and the value settles 500ms after the last keystroke.
-const ttsText = ref('')
-let ttsTextTimer: ReturnType<typeof setTimeout> | null = null
-watch(
-  body,
-  (next) => {
-    if (ttsTextTimer) clearTimeout(ttsTextTimer)
-    ttsTextTimer = setTimeout(() => {
-      ttsTextTimer = null
-      ttsText.value = stripMarkdown(next)
-    }, 500)
-  },
-  { immediate: true },
-)
-// Read-aloud is a single global stream, so "is a text playing" is the honest
-// Stop signal while ttsText lags the buffer by the debounce window.
-const speaking = computed(
-  () =>
-    (tts.isPlaying && tts.current?.kind === 'text') ||
-    tts.isPlayingText(ttsText.value),
-)
-const ttsLoading = computed(() => tts.isLoadingText(ttsText.value))
-async function toggleSpeak() {
-  try {
-    if (tts.isPlaying && tts.current?.kind === 'text') {
-      tts.stop() // the hash may not match mid-type — still just "stop"
-      return
-    }
-    // Fall back to computing now if the debounce hasn't settled yet.
-    const text = ttsText.value || stripMarkdown(body.value)
-    if (!text) return
-    await tts.toggleText(text)
-  } catch (e: unknown) {
-    toast.error(`Read aloud failed: ${errorMessage(e)}`)
-  }
-}
+const { speaking, ttsLoading, toggleSpeak } = useReadAloud(body)
 
 // ── Notes toolbar state ──
 // Spec §9 ED6: collapsed by default in both editors, same expand affordance.
@@ -624,7 +542,6 @@ onMounted(async () => {
 onUnmounted(() => {
   // Autosave disabled: closing the editor does NOT persist unsaved edits.
   ui.notesEditorIsDirty = false
-  if (ttsTextTimer) clearTimeout(ttsTextTimer)
   window.removeEventListener('beforeunload', beforeUnloadGuard)
   unlistenSnip?.()
   unlistenSnip = null
@@ -751,31 +668,6 @@ async function startWebClip(url: string) {
   } catch (e: unknown) {
     toast.error(`Web clip failed: ${errorMessage(e)}`)
   }
-}
-
-// ── Paste-to-table helper (drop-CSV path; HTML/clipboard tables are handled
-//    by usePasteMedia) ──
-function delimitedToMarkdown(text: string): string {
-  const lines = text
-    .replace(/\r/g, '')
-    .split('\n')
-    .filter((l) => l.length > 0)
-  if (lines.length < 2) return ''
-  const delim = lines[0].includes('\t') ? '\t' : ','
-  const grid = lines.map((l) => l.split(delim))
-  if (!grid.length || !grid[0]?.length) return ''
-  const cols = Math.max(...grid.map((r) => r.length))
-  const norm = grid.map((r) => {
-    const row = [...r]
-    while (row.length < cols) row.push('')
-    return row.map((c) => c.trim().replace(/\|/g, '\\|'))
-  })
-  const line = (cells: string[]) => `| ${cells.join(' | ')} |`
-  return [
-    line(norm[0]),
-    `| ${norm[0].map(() => '---').join(' | ')} |`,
-    ...norm.slice(1).map(line),
-  ].join('\n')
 }
 
 // ── Note-level actions ───────────────────────────────────────────────────────
@@ -1186,42 +1078,7 @@ defineExpose({ isDirty })
     </div>
 
     <!-- Page-tab colour menu (right-click a tab) -->
-    <div
-      v-if="pageColorMenu"
-      class="page-color-menu"
-      :style="{ left: `${pageColorMenu.x}px`, top: `${pageColorMenu.y}px` }"
-      role="menu"
-      aria-label="Page tab colour"
-      @click.stop
-    >
-      <button
-        v-for="c in NOTE_COLORS"
-        :key="c.id"
-        type="button"
-        role="menuitemradio"
-        :aria-checked="pageColorCurrent?.toLowerCase() === c.value.toLowerCase()"
-        :aria-label="c.label"
-        :title="c.label"
-        class="swatch"
-        :style="{ background: c.value }"
-        @click="setPageColor(pageColorMenu.id, c.value)"
-      >
-        <Check
-          v-if="pageColorCurrent?.toLowerCase() === c.value.toLowerCase()"
-          :size="10"
-          class="text-white"
-        />
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        class="none"
-        :class="{ active: !pageColorCurrent }"
-        @click="setPageColor(pageColorMenu.id, null)"
-      >
-        None
-      </button>
-    </div>
+    <NotePageColorMenu ref="pageColorMenu" :pages="note.pages" />
 
     <!-- Body -->
     <div class="flex-1 overflow-hidden flex flex-col">
@@ -1624,44 +1481,6 @@ defineExpose({ isDirty })
   background: color-mix(in srgb, var(--ptab-color) 22%, var(--color-surface));
   border-color: color-mix(in srgb, var(--ptab-color) 50%, var(--color-border));
   box-shadow: inset 0 -2px 0 var(--ptab-color);
-}
-.page-color-menu {
-  position: fixed;
-  z-index: 80;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-}
-.page-color-menu .swatch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  cursor: pointer;
-  border: 1px solid color-mix(in srgb, #000 18%, transparent);
-}
-.page-color-menu .swatch:hover {
-  transform: scale(1.08);
-}
-.page-color-menu .none {
-  grid-column: 1 / -1;
-  padding: 2px 4px;
-  border-radius: 4px;
-  font-size: 10px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-.page-color-menu .none:hover,
-.page-color-menu .none.active {
-  background: var(--color-surface-hover);
-  color: var(--color-text-primary);
 }
 .rename-input {
   width: 90px;

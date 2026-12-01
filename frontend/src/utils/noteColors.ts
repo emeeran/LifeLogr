@@ -73,3 +73,9 @@ export function contrastRatio(a: string, b: string): number {
   const darker = Math.min(la, lb)
   return (lighter + 0.05) / (darker + 0.05)
 }
+
+/** Tab colour for a note page: its explicit label, else a stable per-page
+ *  palette colour so tabs are distinct before the user labels any of them. */
+export function pageTabColor(page: { id: number; color?: string | null }): string {
+  return noteColorValue(page.color) ?? NOTE_COLORS[page.id % NOTE_COLORS.length].value
+}
