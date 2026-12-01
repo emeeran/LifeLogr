@@ -68,7 +68,6 @@ const BESPOKE_KEYS = ['cloud_ai', 'cloud_backup', 'web_clip', 'ocr', 'embeddings
 const EXTRA_LABELS: Record<string, string> = {
   read_aloud: 'Read aloud (text-to-speech)',
   weather: 'Weather auto-fill (geotagged entries)',
-  map_tiles: 'Map basemap tiles (OpenStreetMap)',
 }
 function extraLabel(key: string): string {
   return (

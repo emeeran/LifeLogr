@@ -52,6 +52,17 @@ offline at any time.
   its wheel cache is no longer kept, so neither ends up in the image; the
   build context now also skips `frontend/node_modules` and `frontend/dist`.
 - Exports load their Markdown renderer on first use instead of at boot.
+- **Voice capture is an optional `voice` extra** (numpy, sounddevice,
+  soundfile). The desktop app, the web `.deb` and `make setup` install it, so
+  recording works as before; the Docker image leaves it out (a container has
+  no host microphone) and `/recordings/start` there answers 503 with a clear
+  message instead of a generic error.
+- **Leftover map setting removed.** The map view was retired earlier; its
+  `map` block in `GET/PUT /settings` and the `map_tiles` row in the Privacy
+  egress report are gone. An existing `.env` that still sets
+  `MAP_ONLINE_TILES` keeps working (the value is ignored).
+- Removed 13.5 MB of third-party reference screenshots from `docs/epim/`
+  (still in git history).
 - **Trash retention now applies to everything.** The daily sweep purges notes
   and tasks past the retention period too — previously their trash lived
   forever (only entries and events were swept).

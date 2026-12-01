@@ -24,9 +24,9 @@
 | `calendar-ui.md` | Calendar module UI breakdown (visual spec + anatomy) |
 | `tasks-ui.md` | Tasks module UI breakdown (tree + Kanban) |
 | `interactions.md` | Interaction flows, marked observed/inferred |
-| `screenshots/` | 34 artifacts: full-page captures + official UI PNGs |
+| `screenshots/` | *Removed 2026-12-01 (13.5 MB of third-party captures).* Retrieve from git history: `git checkout 947bc6a -- docs/epim/screenshots` |
 
-## Primary evidence (screenshots/)
+## Primary evidence (screenshots/, removed — see table above)
 
 Official EPIM Pro UI captures (highest fidelity — actual app pixels):
 

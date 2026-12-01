@@ -132,7 +132,7 @@ a free local port. Stop it with `lifelogr --stop`.
 ### Option C — Run from source (development)
 ```bash
 # backend
-cd backend && uv sync
+cd backend && uv sync --extra voice   # voice = backend mic capture
 uv run uvicorn app.main:app --reload --port 8000
 
 # frontend (another terminal)

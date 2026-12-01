@@ -72,7 +72,7 @@ echo "  → frontend/dist/ ($(du -sh dist/ | cut -f1))"
 # ── 2. Export locked requirements + stage the bundled uv binary ───────────
 echo "[2/4] Exporting locked requirements + staging uv..."
 cd "$ROOT/backend"
-uv export --frozen --no-dev --no-emit-project --no-hashes \
+uv export --frozen --no-dev --no-emit-project --no-hashes --extra voice \
   --format requirements-txt -o "$STAGE$INSTALL_DIR/backend/requirements.txt"
 echo "  → $(wc -l < "$STAGE$INSTALL_DIR/backend/requirements.txt") pinned requirements"
 cp "$(command -v uv)" "$STAGE$INSTALL_DIR/bin/uv"

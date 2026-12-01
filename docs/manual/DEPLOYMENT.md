@@ -36,7 +36,7 @@ cd LifeLogr
 
 # Install backend dependencies
 cd backend
-uv sync
+uv sync --extra voice   # voice = backend mic capture (numpy, sounddevice, soundfile)
 
 # Install frontend dependencies
 cd ../frontend

@@ -31,11 +31,10 @@ async def test_egress_report_schema_is_stable(client: AsyncClient) -> None:
         "embeddings",
         "read_aloud",
         "weather",
-        "map_tiles",
     ):
         assert name in data, name
 
-    for name in ("cloud_ai", "web_clip", "ocr", "embeddings", "read_aloud", "weather", "map_tiles"):
+    for name in ("cloud_ai", "web_clip", "ocr", "embeddings", "read_aloud", "weather"):
         assert isinstance(data[name]["leaves_device"], bool), name
         assert isinstance(data[name]["note"], str) and data[name]["note"], name
 
@@ -59,16 +58,16 @@ async def test_weather_surface_reflects_toggle(client: AsyncClient, monkeypatch)
     assert r.json()["weather"]["leaves_device"] is True
 
 
-async def test_map_tiles_surface_reflects_toggle(client: AsyncClient, monkeypatch) -> None:
-    """Plot-only default (no egress); the row goes live with the opt-in."""
-    from app.core.config import settings
-
-    assert settings.MAP_ONLINE_TILES is False
+async def test_map_tiles_surface_removed(client: AsyncClient) -> None:
+    """The map view is gone, so the report no longer lists a tiles surface."""
     r = await client.get("/api/v1/system/egress-report")
-    surface = r.json()["map_tiles"]
-    assert surface["leaves_device"] is False
-    assert "plot-only" in surface["note"]
+    assert "map_tiles" not in r.json()
 
-    monkeypatch.setattr(settings, "MAP_ONLINE_TILES", True)
-    r = await client.get("/api/v1/system/egress-report")
-    assert r.json()["map_tiles"]["leaves_device"] is True
+
+def test_legacy_map_setting_in_env_file_still_boots(tmp_path) -> None:
+    """A .env written before the map view was removed must still validate."""
+    from app.core.config import Settings
+
+    env = tmp_path / ".env"
+    env.write_text("MAP_ONLINE_TILES=true\n")
+    Settings(_env_file=str(env))  # must not raise extra_forbidden
