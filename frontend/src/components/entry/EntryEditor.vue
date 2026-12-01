@@ -300,6 +300,9 @@ const {
   createEntry: (data) => entries.createEntry(data),
   updateEntry: (id, data) => entries.updateEntry(id, data),
   setEditingEntryId: (id) => {
+    // An autosave just created the entry: the new-entry draft is persisted
+    // now, so drop it before the id moves (the manual save does the same).
+    discardDraft()
     ui.editingEntryId = id
   },
 })
@@ -345,6 +348,10 @@ function snapshot(saved?: { body: string; title: string | null; tagIds: number[]
   ui.editorIsDirty = false
   // Content just persisted — it is the new crash-recovery baseline.
   drafts.setBaseline(savedTitle, saved?.body ?? body.value)
+  // After a save (manual or autosave), a mirror written before it is stale —
+  // drop it, or refresh it with keystrokes typed mid-request, so a later load
+  // can't offer outdated text as "recovery".
+  if (saved) drafts.syncAfterSave()
 }
 
 function isDirty(): boolean {
@@ -693,6 +700,9 @@ function onContextMenu(e: MouseEvent) {
 
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  // A modal (ConfirmDialog's hotkey) already handled this Esc — e.g. dismissing
+  // the recovery or delete prompt — so it must not also close the editor.
+  if (e.defaultPrevented) return
 
   // Close active overlays in priority order
   if (promptDialog.value?.isOpen()) {

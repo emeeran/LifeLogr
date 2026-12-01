@@ -11,11 +11,23 @@
 import { ref, watch, type Ref } from 'vue'
 
 const ENTRY_DRAFTS_KEY = 'lifelogr-entry-drafts'
+/** Quiet period before the mirror is written… */
+const DEBOUNCE_MS = 1000
+/** …but never longer than this during continuous typing (same as useDraftRecovery). */
+const MAX_WAIT_MS = 3000
 
 export interface EntryDraft {
   title: string
   body: string
   savedAt: number
+}
+
+/** A stored record is only usable when both buffers are strings: restoring
+ *  anything else into the editor would break later `.trim()` calls on save. */
+function isDraft(v: unknown): v is EntryDraft {
+  if (!v || typeof v !== 'object') return false
+  const d = v as Record<string, unknown>
+  return typeof d.title === 'string' && typeof d.body === 'string'
 }
 
 export interface EntryDraftMirrorOptions {
@@ -56,8 +68,12 @@ export function useEntryDraftMirror(opts: EntryDraftMirrorOptions) {
   const pendingDraft = ref<EntryDraft | null>(null)
   let baseline = { title: '', body: '' }
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** When the current burst of edits started (for MAX_WAIT_MS); 0 = idle. */
+  let burstStart = 0
   /** Set by markCleanExit() so the unmount flush can't resurrect a discarded draft. */
   let cleanExit = false
+  /** Set by dispose(): the editor is gone, so no late timer may write. */
+  let disposed = false
 
   function draftId(): string {
     return String(opts.entryId() ?? -1)
@@ -69,6 +85,15 @@ export function useEntryDraftMirror(opts: EntryDraftMirrorOptions) {
   /** Record what actually persisted — the new crash-recovery baseline. */
   function setBaseline(savedTitle: string, savedBody: string) {
     baseline = { title: savedTitle, body: savedBody }
+  }
+
+  /** After a successful save: the persisted content is the new baseline, so a
+   *  mirror written before the save is stale and must not be offered later.
+   *  Keystrokes typed while the request was in flight are still unsaved and
+   *  stay mirrored. */
+  function syncAfterSave() {
+    if (isUnsaved()) flush()
+    else writeDraft(draftId(), null)
   }
 
   /** Mirror the buffers now (no debounce) — before a buffer swap / unmount.
@@ -90,7 +115,8 @@ export function useEntryDraftMirror(opts: EntryDraftMirrorOptions) {
       pendingDraft.value = null
       return
     }
-    const stored = readDrafts()[draftId()]
+    const raw: unknown = readDrafts()[draftId()]
+    const stored = isDraft(raw) ? raw : null
     // Offer the draft only when it differs from what was just loaded. (This
     // used to call isUnsaved(), which compares the live buffers to the
     // baseline set two lines up — always equal — so no draft was ever offered.)
@@ -112,20 +138,41 @@ export function useEntryDraftMirror(opts: EntryDraftMirrorOptions) {
   /** Unmount hook: drop the debounce and, on an unclean exit, flush now. */
   function dispose() {
     if (timer) clearTimeout(timer)
+    timer = null
     if (!cleanExit) flush()
+    disposed = true
+  }
+
+  function mirrorNow() {
+    timer = null
+    burstStart = 0
+    if (cleanExit || disposed) return // closed — never resurrect the draft
+    if (pendingDraft.value) return // prompt unresolved — don't overwrite it
+    if (isUnsaved()) flush()
+    else writeDraft(draftId(), null) // saved/undone → mirror obsolete
   }
 
   // Debounced mirror while typing (covers the autosave window — a crash between
-  // keystroke and persisted entry must not lose more than a few seconds).
+  // keystroke and persisted entry must not lose more than a few seconds). The
+  // max wait keeps it fresh during continuous typing, where a plain debounce
+  // would never fire.
   watch([title, body], () => {
+    if (cleanExit || disposed) return
+    const now = Date.now()
+    if (!burstStart) burstStart = now
     if (timer) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = null
-      if (pendingDraft.value) return // prompt unresolved — don't overwrite it
-      if (isUnsaved()) flush()
-      else writeDraft(draftId(), null) // saved/undone → mirror obsolete
-    }, 1000)
+    const delay = Math.min(DEBOUNCE_MS, Math.max(0, burstStart + MAX_WAIT_MS - now))
+    timer = setTimeout(mirrorNow, delay)
   })
 
-  return { pendingDraft, setBaseline, flush, rescan, discard, markCleanExit, dispose }
+  return {
+    pendingDraft,
+    setBaseline,
+    syncAfterSave,
+    flush,
+    rescan,
+    discard,
+    markCleanExit,
+    dispose,
+  }
 }
