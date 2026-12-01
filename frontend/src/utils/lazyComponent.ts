@@ -12,7 +12,7 @@ export function lazyComponent(
 ): Component {
   return defineAsyncComponent({
     loader,
-    onError(err, retry, fail, attempts) {
+    onError(_err, retry, fail, attempts) {
       if (attempts <= retries) setTimeout(retry, 200 * attempts)
       else fail()
     },
