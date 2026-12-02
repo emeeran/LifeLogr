@@ -15,27 +15,28 @@
 3. [Desktop vs Web — Which Build Are You In?](#3-desktop-vs-web--which-build-are-you-in)
 4. [Journal Entries](#4-journal-entries)
 5. [Notes Mode](#5-notes-mode)
-6. [Clipping & OCR (Screen-Snip / Web-Clip)](#6-clipping--ocr-screen-snip--web-clip)
+6. [Clipping & OCR (Screen-Snip / Web-Clip / Image Upload)](#6-clipping--ocr-screen-snip--web-clip--image-upload)
 7. [Voice & Video Clips](#7-voice--video-clips)
 8. [Templates](#8-templates)
 9. [Tags](#9-tags)
 10. [Markdown Reference](#10-markdown-reference)
 11. [Search](#11-search)
-12. [Calendar & Timeline Views](#12-calendar--timeline-views)
+12. [Calendar, Timeline & Stats Views](#12-calendar-timeline--stats-views)
 13. [Media & Attachments](#13-media--attachments)
 14. [Read Aloud (TTS)](#14-read-aloud-tts)
 15. [AI Writing Assistant](#15-ai-writing-assistant)
 16. [Daily Writing Prompts](#16-daily-writing-prompts)
 17. [Calendar Events & Notifications](#17-calendar-events--notifications)
 18. [Encryption](#18-encryption)
-19. [Export & Import](#19-export--import)
-20. [Backup & Cloud Sync](#20-backup--cloud-sync)
-21. [Privacy & Data Egress](#21-privacy--data-egress)
-22. [Settings](#22-settings)
-23. [Scribble Pad & Zen Mode](#23-scribble-pad--zen-mode)
-24. [Keyboard Shortcuts](#24-keyboard-shortcuts)
-25. [Troubleshooting](#25-troubleshooting)
-26. [Data, Privacy & File Locations](#26-data-privacy--file-locations)
+19. [Trash & Retention](#19-trash--retention)
+20. [Data — Export & Import](#20-data--export--import)
+21. [Backup & Cloud Sync](#21-backup--cloud-sync)
+22. [Privacy & Data Egress](#22-privacy--data-egress)
+23. [Settings](#23-settings)
+24. [Scribble Pad & Zen Mode](#24-scribble-pad--zen-mode)
+25. [Keyboard Shortcuts](#25-keyboard-shortcuts)
+26. [Troubleshooting](#26-troubleshooting)
+27. [Data, Privacy & File Locations](#27-data-privacy--file-locations)
 
 ---
 
@@ -97,7 +98,7 @@ a free local port. Stop it with `lifelogr --stop`.
   with a title field, a markdown formatting toolbar (collapsible), the body, and a
   bottom action bar (tags, media, AI tools, read-aloud, save).
 - **Zen mode** — press `Ctrl+.` to hide the chrome and focus on writing; press again
-  to restore (see [§23](#23-scribble-pad--zen-mode)).
+  to restore (see [§24](#24-scribble-pad--zen-mode)).
 
 ---
 
@@ -150,7 +151,7 @@ Journal entries are **date-bound** (one per day, by default).
 ### Formatting toolbar
 Bold, italic, strikethrough, inline code, code block, link, headings, bullet/numbered
 lists, checklists, blockquote, alignment, tables, emoji, find & replace — plus **AI
-tools** and (in Notes) the **clip** buttons. See [§24](#24-keyboard-shortcuts) for
+tools** and (in Notes) the **clip** buttons. See [§25](#25-keyboard-shortcuts) for
 shortcuts.
 
 ---
@@ -368,20 +369,24 @@ Press **`Ctrl+K`** to open the global search palette.
 - Filter by **mood**, **tags**, and **date range**.
 - Search history is remembered; navigate with `↑`/`↓`, open with `Enter`, close with
   `Esc`.
+- If the item you're leaving has unsaved edits, opening a search result asks whether to
+  save or discard them first — the same guard as the calendar and timeline.
 - The default mode is set in **Settings → Appearance → Search mode**.
 
 > Semantic/hybrid modes need the embedding model. Pull it from **Settings → AI** or
 > run `ollama pull nomic-embed-text`. If you've enabled a **cloud** AI provider,
-> embeddings are generated through it (see [§21](#21-privacy--data-egress)).
+> embeddings are generated through it (see [§22](#22-privacy--data-egress)).
 
 ---
 
-## 12. Calendar & Timeline Views
+## 12. Calendar, Timeline & Stats Views
 
 - **Calendar (Journal)** — month grid; days with entries are marked. Click a day to
   open/create that day's entry. Filter by tag. The grid also carries an **events**
   layer — see [§17](#17-calendar-events--notifications).
 - **Timeline** — reverse-chronological list of entries with previews; click to open.
+- **Stats** — the stats dashboard summarises entry counts, writing streaks and total
+  words (a maintained `word_count` keeps this cheap — it doesn't read every body).
 
 ---
 
@@ -429,7 +434,7 @@ cloud model (see below). Configure everything in **Settings → AI**.
 - **Activate** a provider to route AI through it. **Ollama stays the automatic
   fallback** if the active cloud provider is unreachable.
 - When a cloud model is active, a warning banner appears in the AI tab and the
-  **Privacy** tab reports it (see [§21](#21-privacy--data-egress)).
+  **Privacy** tab reports it (see [§22](#22-privacy--data-egress)).
 
 ### On-demand tools (select text → AI / right-click menu)
 - **Grammar**
@@ -450,6 +455,10 @@ Each result can be **Replaced**, **Inserted**, or **Copied**.
 - **Themes** — recurring topics detected across your writing (Settings → AI → Themes
   & Insights).
 - **Continue writing** — a writer's-block helper that suggests a continuation.
+
+> AI output is never written to an entry that has since been **encrypted or deleted**.
+> Each queued analysis job re-checks the entry's privacy state immediately before it
+> writes, so plaintext-derived summaries/sentiment can't land on a protected item.
 
 ### Feature toggles
 Enable/disable each AI feature individually in **Settings → AI → AI Features**
@@ -533,7 +542,25 @@ exported.
 
 ---
 
-## 19. Data — Export & Import
+## 19. Trash & Retention
+
+Deleting an entry, note, task or event moves it to the **Trash** — it is not
+destroyed immediately. Soft delete is **lossless**: media files stay attached, so
+restoring an item brings everything back.
+
+- **Restore** — open **Trash** (sidebar) and restore an item; it returns to its
+  original place. A restored task whose parent is still trashed surfaces as a root
+  rather than being re-parented under something you can't see.
+- **Empty the trash** — permanently removes everything now (this cannot be undone).
+- **Retention** — the daily maintenance sweep permanently purges anything that has
+  been in the trash longer than **30 days** (`TRASH_RETENTION_DAYS`). This applies
+  uniformly to entries, notes, tasks and events.
+- **Files are removed last** — media is unlinked only after the database commit, so
+  a failed purge never leaves a restore pointing at a missing file.
+
+---
+
+## 20. Data — Export & Import
 
 The **Settings → Data** tab has six panels: **Import**, **Export**,
 **Backup & Restore**, **Security**, **Maintenance** and **Storage**. Long
@@ -588,7 +615,7 @@ counted in the archive's metadata.
 
 ---
 
-## 20. Backup & Cloud Sync
+## 21. Backup & Cloud Sync
 
 Configure in **Settings → Data → Backup & Restore**. Local, scheduled and
 cloud backups share one **Run now** button and show per-phase progress
@@ -620,7 +647,7 @@ locally): **Google Drive, OneDrive, Dropbox, Box**. Also supported via manual co
 
 ---
 
-## 21. Privacy & Data Egress
+## 22. Privacy & Data Egress
 
 Open **Settings → Privacy** for a live **egress report** — a per-surface table that
 states plainly what leaves your device:
@@ -638,7 +665,7 @@ cloud backup provider. The default is fully local.
 
 ---
 
-## 22. Settings
+## 23. Settings
 
 Open from the sidebar (gear icon). Tabs:
 
@@ -653,7 +680,7 @@ Open from the sidebar (gear icon). Tabs:
 
 ---
 
-## 23. Scribble Pad & Zen Mode
+## 24. Scribble Pad & Zen Mode
 
 - **Scribble Pad** — toggle a slide-in panel from the sidebar for quick, unfiled notes.
   Great for capturing a thought without leaving what you're doing.
@@ -662,7 +689,7 @@ Open from the sidebar (gear icon). Tabs:
 
 ---
 
-## 24. Keyboard Shortcuts
+## 25. Keyboard Shortcuts
 
 | Action | Shortcut |
 |---|---|
@@ -684,7 +711,7 @@ The full list is also shown in the `Ctrl+/` dialog and **Settings → Appearance
 
 ---
 
-## 25. Troubleshooting
+## 26. Troubleshooting
 
 **The app didn't change after I upgraded.**
 The old process is still running. Fully quit it (web: `lifelogr --stop`; desktop: quit
@@ -723,7 +750,7 @@ to restore from a backup, vacuum, run an integrity check, or — as a last resor
 
 ---
 
-## 26. Data, Privacy & File Locations
+## 27. Data, Privacy & File Locations
 
 Everything is stored locally under one data directory:
 

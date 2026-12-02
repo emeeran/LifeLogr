@@ -2,9 +2,10 @@
 
 > A living, code-level companion to the [User Manual](manual/USER_MANUAL.md) and
 > [API Reference](manual/API_REFERENCE.md). This document explains **how LifeLogr is
-> built and how to work in it**, not how to use it.
+> built and how to work in it**, not how to use it. For setup, step-by-step recipes,
+> and debugging workflows, see the [Developer Handbook](DEVELOPER_HANDBOOK.md).
 >
-> *Version 0.21.1 · last updated 2026-11-20*
+> *Version 0.21.1 · last updated 2026-12-02*
 
 ---
 
@@ -219,6 +220,10 @@ Schema evolution is **idempotent and inline** — `_migrate_schema()` runs on ev
 - `_COLUMN_MIGRATIONS` — `(table, column, ALTER TABLE … ADD COLUMN …)` tuples; each is
   checked against `PRAGMA table_info` and skipped if present.
 - `_INDEX_MIGRATIONS` — `(index_name, CREATE INDEX IF NOT EXISTS …)` tuples.
+- Later boot hooks backfill data the new columns need: **schema v7** adds `updated_at`
+  (plus `(updated_at, key)` keyset indexes) to every synced table for device sync, and
+  `entries.word_count` is computed once for rows still `NULL` so stats no longer load
+  every body.
 
 > **To add a column or index:** append a tuple to the relevant list in
 > `database.py`. Do **not** reintroduce Alembic — it was removed to stop drift between
@@ -327,6 +332,11 @@ toggles:
 **Graceful degradation:** if AI is unavailable, enrichment returns silently — saving
 the entry never fails because of AI.
 
+**Privacy re-check at write time:** immediately before every enrichment write the
+service re-reads the entry's encryption/deleted flags. A job queued while the entry was
+plaintext therefore can never attach a summary, sentiment or prompts to it after it has
+been encrypted or deleted.
+
 ### 4.7 Cloud OAuth providers (`app/routers/_oauth_helpers.py`)
 
 The four provider routers (`google_drive.py`, `onedrive.py`, `dropbox.py`, `box.py`)
@@ -372,11 +382,40 @@ integrity check — plus one **`DateTrigger` job per event** with a pending
   (`tests/unit/test_cron.py`). Events need none of it: a `DateTrigger` fires
   once at a known instant, so catch-up is a simple timestamp comparison.
 
-### 4.9 Other service-layer conventions
+### 4.9 Device sync — delta pull (`app/services/sync_service.py`, `routers/sync.py`)
+
+The desktop side of the mobile-sync protocol (design: `docs/plans/sync-protocol.md`).
+Traffic is enveloped: a 6-digit pairing code derives the session key
+(PBKDF2-HMAC-SHA256, 600k iterations), every session body is sealed with AES-256-GCM
+using `device_id:counter` as AAD, and the LAN listener serves nothing but `/sync/*`
+behind the `X-Sync-Session` header.
+
+- **Entities** (`_SYNC_TABLES`): `entries`, `tags`, `entry_tags`, `note_folders`,
+  `notes`, `note_pages`, `note_tags`, `note_media`, `media`, `voice_recordings`,
+  `templates`.
+- **Pull** (`POST /sync/changes`) is **keyset-paginated**: the cursor is
+  `"<updated_at>|<key[,key…]>"`, ordered lexicographically by `(updated_at, id)` —
+  the composite junctions use their `(parent, tag)` pair because they have no `id`.
+  Pages are 50 rows; deletes travel as **tombstones** (capped at 500, with their own
+  `tombstone_cursor`). Bare-timestamp v1 cursors still parse and re-pull the boundary
+  timestamp group rather than skipping rows.
+- **Bootstrap** (`POST /sync/bootstrap/manifest` → `/bootstrap/{entity}` with
+  `offset`/`limit`) pages a full snapshot (max 500 rows per request) for a fresh device.
+- **Schema v7** added the `updated_at` columns and `(updated_at, key)` indexes the
+  cursor needs to `media`, `voice_recordings`, `note_media`, `entry_tags`, `note_tags`
+  and `tags`; insert triggers stamp the junction rows so a later pull sees them.
+
+### 4.10 Other service-layer conventions
 
 - **Soft delete + media cleanup:** entries/notes set `is_deleted`; deleting also removes
   the associated media files from disk (`entry_service.py`).
+- **Trash retention is uniform:** the daily sweep (`03:10`) purges **entries, notes,
+  events and tasks** past `TRASH_RETENTION_DAYS` (default 30). Soft delete stays lossless
+  until purge; any purge path unlinks media only **after** the DB commit succeeds.
 - **Body-size limits:** `max_length=1_000_000` on `EntryCreate.body`; 25 MiB media cap.
+  Note imports are size-capped too (oversized files and zip decompression bombs are
+  rejected with `413`), read-aloud text is capped at 50,000 characters per request, and
+  ICS imports at 1 MB; large imports are spooled to disk rather than read into memory.
 - **SSRF hardening** (`web_clip_service.py`): `_ip_is_internal()` blocks
   private/loopback/link-local; a DNS-rebinding guard resolves the host and re-checks;
   an `httpx` event hook re-validates **every redirect hop**.
@@ -388,7 +427,7 @@ integrity check — plus one **`DateTrigger` job per event** with a pending
   `selectin` batching (≈6 queries, not N+1); M2M writes go through explicit join-table
   inserts after a `_reload`.
 
-### 4.10 Data management (jobs, import/export, backup)
+### 4.11 Data management (jobs, import/export, backup)
 
 - **Job registry** (`core/jobs.py`, `routers/jobs.py`): long operations
   (imports, exports, backup/restore) run as background jobs with a
@@ -517,9 +556,15 @@ typed API object; export/import URL builders live in `data.ts`.
 ### 5.4 Composables (`src/composables/`)
 
 The editor is built from small composables: `useRichTextEditor`, `useEditorHistory`
-(undo/redo), `useAutoSave`, `useFindReplace`, `useAttachments`, `useRecordings`,
-`useMarkdownPreview`, plus utilities (`useCalendar`, `useDragDrop`, `useFormat`,
-`usePagination`, `useUpdateChecker`).
+(undo/redo), `useAutoSave`, `useDraftRecovery` (debounced in-memory mirror + restore/
+discard prompt for an unclean exit; encrypted bodies are never mirrored), `useFindReplace`,
+`useAttachments`, `useRecordings`, `useMarkdownPreview`, plus utilities (`useCalendar`,
+`useDragDrop`, `useFormat`, `usePagination`, `useUpdateChecker`).
+
+**Unsaved edits are guarded everywhere.** Entry, note, event and task editors warn before
+navigating away, and the search palette, calendar and timeline all raise the same
+"discard changes?" prompt before switching the open item. Editors also install a
+`beforeunload` guard for a browser tab/window close.
 
 **The AI-tool registry** (`aiToolRegistry.ts`) is the single source of truth for the
 editor's AI actions. Each entry is `{ id, label, icon, endpoint, resultField, param? }`.
@@ -783,16 +828,23 @@ enforcement, and prefers port 18765.
 | Job | Checks |
 |---|---|
 | `backend` | ruff, **mypy strict**, pytest with **coverage gate `fail_under = 78`**. |
-| `frontend` | `vue-tsc` typecheck, **vitest** unit tests, production build. |
+| `frontend` | `vue-tsc` typecheck, eslint, **vitest** unit tests, production build. |
 | `e2e-settings` | Playwright e2e (settings / entries / recordings). |
-| `version-parity` | `check_version.py` across the 5 sources. |
+| `version-parity` | `check_version.py` across the 5 sources **and** `make docs-check`. |
 | `rust-shell` | `cargo check` on the Tauri shell (catches Rust breaks early). |
+| `web-deb` | `bash -n` + `shellcheck` on the packaging scripts. |
+| `web-deb-build` | Manual dispatch only: builds the web `.deb` and validates its metadata. |
+| `docker-build` | `docker build` (no push) so the optional image can't silently rot. |
 
 Rust builds are cached via `Swatinem/rust-cache@v2` (keyed on `desktop/src-tauri`).
 
 **`build.yml`** — release artifacts (gated by `ci.yml` via a reusable `tests` job):
-Linux AppImage + deb only, plus a `checksums.txt` of sha256 sums attached to the
-release. A tag can't produce installers unless the full CI gate is green.
+Linux AppImage + deb, plus `checksums.txt` of sha256 sums. If a GPG signing key is
+configured, a detached signature is uploaded too (otherwise the job notices and
+publishes checksums unsigned). A tag can't produce installers unless the full CI gate
+is green. An **`install-smoke`** job then installs the built `.deb` and runs the
+AppImage, smoke-testing the *packaged* sidecar via `scripts/sidecar-health-smoke.sh`
+(`/health` contract, SIGTERM→SIGKILL shutdown, no orphaned process or listener).
 
 > `origin/main` is protected; direct push is rejected. Work on a `feature/`/`fix/` branch
 > and open a PR — the backend + frontend CI gates must pass to merge.
@@ -803,12 +855,19 @@ and the list of known-open audit items live in
 
 ### Docker (optional server deployment)
 
-`Dockerfile` is a two-stage build (Node 22 → Alpine runtime) running `uvicorn` with one
-worker. `docker-compose.yml` binds `127.0.0.1:8000:8000` (loopback-only), bind-mounts
-`./data` to the image's single volume `/app/backend/data` (DB, media and TTS cache all
-live under it), optionally reads `backend/.env`, and uses `restart: unless-stopped`.
-*Note: inside the container the server binds `0.0.0.0` so the port forward works — keep
-the compose loopback binding.*
+`Dockerfile` is a two-stage build — `node:22-slim` compiles the SPA, then a
+**`python:3.11-slim`** (Debian, **not** Alpine) runtime runs `uvicorn` with one worker.
+Debian is deliberate: `pysqlite3-binary` and the numpy/pillow/soundfile wheels are
+manylinux-only, so a musl base has nothing to install. Dependencies come from a pinned
+`uv` + `uv export --frozen --extra all` (the same lockfile the `.deb` path uses), and
+the repo-root `CHANGELOG.md` is copied into the frontend stage because the About/What's
+New components import it with `?raw`. `docker-compose.yml` binds
+`127.0.0.1:8000:8000` (loopback-only), bind-mounts `./data` to the image's single volume
+`/app/backend/data` (DB, media and TTS cache all live under it), optionally reads
+`backend/.env` (`required: false`), sets `APP_ENV=production`, and uses
+`restart: unless-stopped` with a `python`-based `/health` check (the slim image ships
+neither wget nor curl). *Inside the container the server binds `0.0.0.0` so the port
+forward works — keep the compose loopback binding.*
 
 ---
 
@@ -888,6 +947,9 @@ math (and unit-test it in `tests/unit/test_cron.py`).
 - **SSRF:** every outbound URL fetch must reuse the `web_clip_service` guards
   (internal-IP block + DNS-rebinding + per-redirect-hop re-check).
 - **Body limits:** `EntryCreate.body` ≤ 1,000,000 chars; media ≤ 25 MiB.
+- **PATCH absent-vs-`null`:** an omitted field is left untouched; an explicit `null`
+  *clears* a nullable field (entry title/mood/coordinates, task parent or entity link,
+  event recurrence). Non-nullable fields apply only when sent non-null.
 - **Version parity:** bump all five sources together with `make bump`, never by hand.
 - **Commits:** conventional-commit prefixes (`feat:`, `fix:`, `test:`, `docs:`, …);
   **no** AI co-author trailers; never commit on `main`.

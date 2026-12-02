@@ -9,8 +9,7 @@ choice. **Your journal lives on your machine.**
 `v0.21.1` · Built for **Ubuntu 24.04 LTS** (and similar modern Linux distros).
 [![License: MIT](https://img.shields.io/badge/License-MIT-informational.svg)](LICENSE)
 
-![LifeLogr](docs/images/lifelogr_01.jpg)
-![Editor](docs/images/lifelogr_Editor.jpg)
+![](assets/pic-1.jpg)
 
 ---
 
@@ -48,6 +47,17 @@ choice. **Your journal lives on your machine.**
   (OAuth) and **WebDAV / Synology NAS**. Cloud credentials are stored encrypted.
 - **Two ways to run** — a native **desktop app** (Tauri) or a lightweight **web app**
   (browser).
+
+---
+
+## 📸 Screenshots
+
+| | |
+|---|---|
+| ![LifeLogr screenshot 1](media/screenshots/pic-1.jpg) | ![LifeLogr screenshot 2](media/screenshots/pic-2.jpg) |
+| ![LifeLogr screenshot 3](media/screenshots/pic-3.jpg) | ![LifeLogr screenshot 4](media/screenshots/pic-4.jpg) |
+| ![LifeLogr screenshot 5](media/screenshots/pic-5.jpg) | ![LifeLogr screenshot 6](media/screenshots/pic-6.jpg) |
+| ![LifeLogr screenshot 7](media/screenshots/pic-7.jpg) | ![LifeLogr screenshot 8](media/screenshots/pic-8.jpg) |
 
 ---
 
@@ -101,6 +111,7 @@ scripts/    build-web-deb.sh  → browser-served package
 LifeLogr ships as two `.deb` packages. Pick one.
 
 ### Option A — Desktop app (Tauri)  ·  *required for screen-snipping*
+
 A native window; bundles everything (no install-time network needed). This is the
 **only** build that supports screen-snippet capture.
 
@@ -108,9 +119,11 @@ A native window; bundles everything (no install-time network needed). This is th
 sudo dpkg -i LifeLogr_0.21.1_amd64.deb
 sudo apt-get install -f        # pulls tesseract-ocr, gstreamer, webkit, etc.
 ```
+
 Launch **LifeLogr** from your app menu.
 
 ### Option B — Web app (browser)
+
 Lighter; the backend serves the SPA and you use it in a browser tab. The Python
 virtualenv is built **on your machine at install time** (needs network).
 
@@ -118,6 +131,7 @@ virtualenv is built **on your machine at install time** (needs network).
 sudo dpkg -i lifelogr-web_0.21.1_amd64.deb
 sudo apt-get install -f        # pulls python3 (≥3.11), tesseract-ocr
 ```
+
 Launch **LifeLogr** from your app menu (or run `lifelogr`); it opens a browser tab on
 a free local port. Stop it with `lifelogr --stop`.
 
@@ -130,6 +144,7 @@ a free local port. Stop it with `lifelogr --stop`.
 > window can leave the old process running). For the web app: `lifelogr --stop`.
 
 ### Option C — Run from source (development)
+
 ```bash
 # backend
 cd backend && uv sync
@@ -139,6 +154,7 @@ uv run uvicorn app.main:app --reload --port 8000
 cd frontend && npm install
 npm run dev          # → http://localhost:5173
 ```
+
 Prerequisites: Python 3.11+, Node 20+, [`uv`](https://docs.astral.sh/uv/), and
 optionally Ollama + Tesseract for AI/OCR.
 
@@ -146,15 +162,15 @@ optionally Ollama + Tesseract for AI/OCR.
 
 ## 🖥️ Two ways to run
 
-| | **Desktop (Tauri)** | **Web (browser)** |
-|---|---|---|
-| Runtime | Native window + bundled backend | Backend serves SPA; browser tab |
-| Screen-snippet (`Ctrl+Shift+S`) | ✅ | ❌ (browsers can't capture the screen) |
-| Web-clip (text) | ✅ | ✅ |
-| OCR | ✅ (screen snip + image upload) | ✅ (image upload) |
-| Deb size | ~63 MB | ~17 MB |
-| Install-time network | Not required | Required (builds the venv) |
-| **Data directory** | `~/.local/share/com.lifelogr.desktop/` | `~/.local/share/lifelogr/` |
+|                                 | **Desktop (Tauri)**                    | **Web (browser)**                     |
+| ------------------------------- | -------------------------------------- | ------------------------------------- |
+| Runtime                         | Native window + bundled backend        | Backend serves SPA; browser tab       |
+| Screen-snippet (`Ctrl+Shift+S`) | ✅                                      | ❌ (browsers can't capture the screen) |
+| Web-clip (text)                 | ✅                                      | ✅                                     |
+| OCR                             | ✅ (screen snip + image upload)         | ✅ (image upload)                      |
+| Deb size                        | \~63 MB                                | \~17 MB                               |
+| Install-time network            | Not required                           | Required (builds the venv)            |
+| **Data directory**              | `~/.local/share/com.lifelogr.desktop/` | `~/.local/share/lifelogr/`            |
 
 ¹ The two builds use **separate databases** by default. To see the same journal in
 both, point one at the other's data dir via **Settings → Data → Storage location**
@@ -188,12 +204,13 @@ per-build default):
 ## ✂️ Clipping & OCR
 
 **Screen snip (Notes, desktop only):**
+
 1. Open a (non-encrypted) note and trigger a snip — **`Ctrl+Shift+S`** (global) or
-   the **✂️ scissors** toolbar button.
+    the **✂️ scissors** toolbar button.
 2. Drag a rectangle over the region you want. The capture is embedded into the note
-   as a picture.
+    as a picture.
 3. **OCR runs automatically** and the recognized text is inserted beneath the image
-   in a collapsible block — and becomes **searchable** (FTS-indexed).
+    in a collapsible block — and becomes **searchable** (FTS-indexed).
 
 **Image uploads (Journal & Notes, both builds):** attach an image (paperclip or
 drag-and-drop) to an entry or note and it's **embedded inline in the body**, then
@@ -224,6 +241,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the check gate, branch/PR
 conventions, and test expectations.
 
 ### Build packages
+
 ```bash
 # Desktop deb + AppImage (Tauri) — needs libpipewire-0.3-dev to build the snip feature
 cd desktop && make build
@@ -238,6 +256,7 @@ The `snip` (screen-capture) capabilities are Cargo **features** that are **on by
 default** (`default = ["snip", "snip-wayland"]`). The `devtools` feature (webview
 inspector) is intentionally **excluded** from default so the inspector never ships in
 a release build. Build without `snip` on machines lacking `libpipewire-0.3-dev`:
+
 ```bash
 cd desktop/src-tauri && cargo tauri build --no-default-features
 ```
@@ -246,20 +265,20 @@ cd desktop/src-tauri && cargo tauri build --no-default-features
 
 ## ⌨️ Keyboard shortcuts
 
-| Action | Shortcut |
-|---|---|
-| Global search palette | `Ctrl+K` |
-| Screen snip (desktop) | `Ctrl+Shift+S` |
-| Save | `Ctrl+S` |
-| Find & replace | `Ctrl+F` |
-| Zen mode (distraction-free) | `Ctrl+.` |
-| Bold / Italic / Strikethrough | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` |
-| Inline code (while typing in the editor) | `Ctrl+K` |
-| Horizontal rule | `Ctrl+Alt+H` |
-| Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
-| Open Settings | `Ctrl+,` |
-| Keyboard-shortcut reference | `Ctrl+/` |
-| Close overlay / modal | `Esc` |
+| Action                                   | Shortcut                       |
+| ---------------------------------------- | ------------------------------ |
+| Global search palette                    | `Ctrl+K`                       |
+| Screen snip (desktop)                    | `Ctrl+Shift+S`                 |
+| Save                                     | `Ctrl+S`                       |
+| Find & replace                       | `Ctrl+F`                       |
+| Zen mode (distraction-free)              | `Ctrl+.`                       |
+| Bold / Italic / Strikethrough            | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` |
+| Inline code (while typing in the editor) | `Ctrl+K`                       |
+| Horizontal rule                          | `Ctrl+Alt+H`                   |
+| Undo / Redo                              | `Ctrl+Z` / `Ctrl+Shift+Z`      |
+| Open Settings                            | `Ctrl+,`                       |
+| Keyboard-shortcut reference              | `Ctrl+/`                       |
+| Close overlay / modal                    | `Esc`                          |
 
 ---
 
@@ -275,6 +294,7 @@ cd desktop/src-tauri && cargo tauri build --no-default-features
 ## 📚 Project docs
 
 Further reading: [Architecture & Developer Guide](docs/ARCHITECTURE.md) ·
+[Developer Handbook](docs/DEVELOPER_HANDBOOK.md) ·
 [User Manual](docs/manual/USER_MANUAL.md) ·
 [API Reference](docs/manual/API_REFERENCE.md) ·
 [Deployment & Packaging](docs/manual/DEPLOYMENT.md).

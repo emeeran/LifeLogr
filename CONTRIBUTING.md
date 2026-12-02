@@ -1,8 +1,10 @@
 # Contributing to LifeLogr
 
 Thanks for helping build a privacy-first, local-first journal. This is the
-short version — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the deep
-companion (layout, services, data flows, gotchas).
+short version — [docs/DEVELOPER_HANDBOOK.md](docs/DEVELOPER_HANDBOOK.md) is the
+practical companion (setup, codebase tour, recipes, debugging) and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the deep design reference
+(layout, services, data flows, gotchas).
 
 ## Development setup
 

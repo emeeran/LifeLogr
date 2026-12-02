@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "name": "pic-1.jpg",
+      "sha256": "636ac24bb34972ec697696926c7d247de80e373b943a458c07aacf480d49ae6e"
+    }
+  ],
+  "documents": {
+    "README.md": [
+      "pic-1.jpg"
+    ]
+  },
+  "pending": {}
+}

@@ -118,6 +118,16 @@ docker run -d \
 The image has a **single volume** `/app/backend/data` (`DATA_DIR` points there):
 the database, media and TTS cache all live under it.
 
+**Image layout.** Stage 1 (`node:22-slim`) builds the SPA; stage 2 is a **Debian
+`python:3.11-slim`** runtime — **not Alpine**. `pysqlite3-binary` and the
+numpy/pillow/soundfile wheels ship manylinux wheels only, so a musl base has nothing
+to install. Dependencies come from the committed `uv.lock` via a pinned `uv`
+(`uv export --frozen --extra all`), the repo-root `CHANGELOG.md` is copied in because
+the About/What's New components import it with `?raw`, the server runs as a single
+`uvicorn` worker, and the health check uses a built-in `python` probe (the slim image
+ships neither wget nor curl). The container binds `0.0.0.0` **internally**; keep the
+published port bound to `127.0.0.1`.
+
 ### Docker Compose
 
 ```bash
@@ -149,10 +159,14 @@ services:
       - DATA_DIR=/app/backend/data
       - DATABASE_URL=
     env_file:
-      - backend/.env
-      # required: false — the container never runs on the public default
-      # SECRET_KEY: for managed runs a stable key is auto-generated into
-      # ./data/.secret_key unless the env file sets one.
+      - path: backend/.env
+        required: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     restart: unless-stopped
 ```
 
@@ -320,8 +334,16 @@ The backend is bundled using `desktop/scripts/pyinstaller.spec`:
 
 Two workflows:
 
-- **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), frontend typecheck/unit/build, Playwright e2e, version parity across the five sources, `cargo check` on the Rust shell.
-- **`build.yml`** — release artifacts. Its `tests` job calls `ci.yml` as a reusable workflow, so **a tag can't produce installers unless the full gate is green**.
+- **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), frontend
+  lint/typecheck/unit/build, Playwright e2e, version parity across the five sources plus
+  `make docs-check`, `cargo check` on the Rust shell, **web-deb** packaging-script
+  syntax + `shellcheck`, the **web-deb-build** job (manual dispatch: builds and validates
+  the web `.deb` metadata), and **docker-build** (`docker build`, no push).
+- **`build.yml`** — release artifacts. Its `tests` job calls `ci.yml` as a reusable
+  workflow, so **a tag can't produce installers unless the full gate is green**. It also
+  signs `checksums.txt` with a detached GPG signature when a signing key is configured
+  (otherwise it notices and publishes the checksums unsigned), then runs **install-smoke**
+  to install the `.deb` and launch the AppImage.
 
 **Triggers:**
 - Push a version tag: `git tag v1.0.0 && git push --tags`
@@ -332,7 +354,8 @@ Two workflows:
 | Job | Runner | Output |
 |-----|--------|--------|
 | `tests` | ubuntu-latest | Runs the `ci.yml` gate |
-| `build-linux` | ubuntu-24.04 | AppImage + .deb + `checksums.txt` (sha256) |
+| `build-linux` | ubuntu-24.04 | AppImage + .deb + `checksums.txt` (sha256), signed when a GPG key is set |
+| `install-smoke` | ubuntu-24.04 | Installs the `.deb` and AppImage; smoke-tests the packaged sidecar (`/health`, clean shutdown) via `scripts/sidecar-health-smoke.sh` |
 
 Artifacts are uploaded to the GitHub release.
 

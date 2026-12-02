@@ -448,6 +448,7 @@ Read-aloud via Microsoft Edge TTS, cached on disk.
 
 **Body (`/tts/speak`):** `{ "text": "…", "voice": "en-US-AvaNeural", "rate": "+0%", "volume": "+0%", "pitch": "+0Hz" }`
 **Response:** `{ "key": "…" }` — play it back via `GET /tts/file/{key}`.
+Text is capped at **50,000 characters** per request; longer input is rejected.
 
 ---
 
