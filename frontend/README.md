@@ -1,5 +1,32 @@
-# Vue 3 + TypeScript + Vite
+# LifeLogr — frontend
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+The Vue 3 + TypeScript + Vite SPA for **LifeLogr**, a versatile, local-first
+journaling, notes, and task app for Linux.
 
-Learn more about the recommended Project Setup and IDE Support in the [Vue Docs TypeScript Guide](https://vuejs.org/guide/typescript/overview.html#project-setup).
+## Development
+
+```bash
+npm ci
+npm run dev      # http://localhost:5173 — proxies /api to the backend
+```
+
+The Vite dev server proxies `/api` and `/health` to
+`http://localhost:${VITE_BACKEND_PORT}` (default `8000`). Run the backend with
+`make run` from the repository root.
+
+## Checks
+
+```bash
+npm run lint      # ESLint (src + tests)
+npm test          # Vitest unit/component tests
+npm run build     # vue-tsc -b + production build
+npm run test:e2e  # Playwright (needs the dev server + backend)
+```
+
+`make check` at the repository root runs the full pre-push gate.
+
+## Documentation
+
+- [Developer Handbook](../docs/DEVELOPER_HANDBOOK.md) — setup, tours, recipes.
+- [Architecture](../docs/ARCHITECTURE.md) — backend/frontend design.
+- [User Manual](../docs/manual/USER_MANUAL.md) — behaviour reference.

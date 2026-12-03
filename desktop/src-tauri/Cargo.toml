@@ -1,6 +1,6 @@
 [package]
 name = "lifelogr"
-version = "0.21.1"
+version = "0.21.2"
 edition = "2021"
 license = "MIT"
 
@@ -35,7 +35,7 @@ signal-hook = "0.3"
 [features]
 # `devtools` is intentionally NOT in `default`: Tauri auto-enables the webview
 # inspector in debug builds, so excluding it here keeps devtools out of release
-# bundles (the inspector must not be reachable in a shipped privacy-first app).
+# bundles (the inspector must not be reachable in a shipped app).
 # Pass `--features devtools` only for an explicit release-with-devtools build.
 default = ["snip", "snip-wayland"]
 devtools = ["tauri/devtools"]

@@ -68,7 +68,7 @@ export function useUpdateChecker() {
   const checkedAt = ref<Date | null>(null)
 
   // ── Persisted preferences (shared across all callers via localStorage) ──
-  /** Opt-in weekly background update check. Off by default (privacy-first). */
+  /** Opt-in weekly background update check; off by default. */
   const autoCheckEnabled = useLocalStorage<boolean>(
     'lifelogr-update-autocheck',
     false,

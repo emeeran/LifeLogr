@@ -9,7 +9,7 @@ offline at any time.
 
 ---
 
-## [Unreleased]
+## [0.21.2] — 2026-12-02
 
 ### Fixed
 - **Tasks no longer vanish on boot (upgraded databases).** The boot-time
@@ -784,7 +784,7 @@ and reliability** — backed by a large test-coverage and CI expansion under the
 ## [0.1.x] — 2026-05
 
 ### Added
-- Privacy-first, offline-first journaling with markdown support.
+- Versatile, offline-first journaling with markdown support.
 - Media attachments, voice recording with local Whisper transcription, and
   Tesseract OCR.
 - Local AI-assisted grammar checking, mood insights, and semantic vector search

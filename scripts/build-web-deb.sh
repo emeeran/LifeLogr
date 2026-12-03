@@ -345,8 +345,8 @@ Type=Application
 Version=1.5
 Name=LifeLogr
 GenericName=Journal
-Comment=Privacy-first journaling (web)
-Comment[en_US]=Privacy-first journaling (web)
+Comment=Versatile journaling (web)
+Comment[en_US]=Versatile journaling (web)
 Exec=$INSTALL_DIR/bin/lifelogr
 Icon=$INSTALL_DIR/assets/lifelogr-logo.png
 Terminal=false
@@ -382,7 +382,7 @@ Conflicts: life-logr
 Replaces: life-logr
 Section: web
 Priority: optional
-Description: LifeLogr — Privacy-first journaling web app
+Description: LifeLogr — Versatile journaling web app
  Launched from the desktop menu on a free port; runs as your user with
  data in ~/.local/share/lifelogr. The Python venv is built on the target
  at install time (needs network), so it runs on any Python 3.11+ / amd64

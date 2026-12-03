@@ -1,7 +1,7 @@
 # LifeLogr — Agent Context
 
 ## Project Purpose
-> LifeLogr is a privacy-first, local-first **journaling + notes** app for Linux
+> LifeLogr is a versatile, local-first **journaling + notes** app for Linux
 > (Ubuntu 24.04). It provides a rich markdown writing experience with media
 > attachments and voice/video clips, on-device OCR (Tesseract), read-aloud (Edge
 > TTS), hybrid full-text + semantic search, per-item AES-256-GCM encryption,

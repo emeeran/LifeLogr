@@ -263,9 +263,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_env_files(), env_file_encoding="utf-8")
 
     APP_NAME: str = "LifeLogr"
-    APP_VERSION: str = "0.21.1"  # in-app version; keep in sync with pyproject.toml
+    APP_VERSION: str = "0.21.2"  # in-app version; keep in sync with pyproject.toml
     APP_ENV: str = "development"
-    # Network bind host. Defaults to loopback — a privacy-first single-user app
+    # Network bind host. Defaults to loopback — a single-user local app
     # must not listen on external interfaces. ``validate_production`` rejects a
     # non-loopback bind for direct production server deployments (Docker binds
     # 0.0.0.0 *inside* the container by design; host exposure is gated by the
@@ -277,7 +277,7 @@ class Settings(BaseSettings):
     # the Host guard in main.py checks the hostname only.
     BIND_PORT: int = Field(default=18765, gt=0, le=65535)
     # Device-sync LAN listener (D4, docs/plans/sync-protocol.md): OFF by
-    # default — a privacy-first app must not expose extra surfaces. When on,
+    # default — the app must not expose extra surfaces. When on,
     # a second uvicorn serves ONLY /api/v1/sync/* on the LAN interface
     # (every route requires an open E2EE session envelope).
     ALLOW_DEVICE_SYNC: bool = False

@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-LifeLogr is a privacy-first, local-first journaling + notes app that today ships as a
+LifeLogr is a versatile, local-first journaling + notes app that today ships as a
 Tauri desktop app and a browser web app on Linux, with a Python/FastAPI backend bound
 to `127.0.0.1`. This PRD defines a **mobile version** whose core promise is the same:
 your journal lives on *your* hardware, encrypted at rest, with no cloud in the

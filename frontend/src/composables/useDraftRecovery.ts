@@ -8,7 +8,7 @@
  * discard it. It is deliberately NOT an autosave: nothing here writes to the
  * backend, and the mirror is cleared the moment a save succeeds.
  *
- * PRIVACY: this app is privacy-first and note bodies can be AES-256-GCM
+ * PRIVACY: note bodies can be AES-256-GCM
  * encrypted. The encrypted main body is ciphertext on disk — mirroring the
  * *plaintext the user is typing* into localStorage would be a regression, so
  * `opts.encrypted` gates every write (and any stale draft is dropped on mount).

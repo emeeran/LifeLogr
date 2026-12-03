@@ -75,7 +75,7 @@ function onResult(
 }
 
 const features = [
-  { icon: ShieldCheck, label: 'Privacy-first', sub: 'Your data, your device' },
+  { icon: ShieldCheck, label: 'Versatile', sub: 'Journal, notes, tasks & more' },
   { icon: WifiOff, label: 'Offline-first', sub: 'Works without a network' },
   { icon: Sparkles, label: 'Local AI', sub: 'Ollama-powered insights' },
   { icon: Mic, label: 'Voice & OCR', sub: 'Recording + Tesseract' },
@@ -186,7 +186,7 @@ onMounted(() => {
         LifeLogr
       </h2>
       <p class="text-[12px] text-text-secondary mt-0.5">
-        Privacy-first, offline-first journaling for Linux
+        Versatile, offline-first journaling for Linux
       </p>
 
       <div class="mt-3 flex flex-col items-center gap-2">
