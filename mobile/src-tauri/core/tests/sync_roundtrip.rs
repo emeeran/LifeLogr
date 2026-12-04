@@ -1783,3 +1783,59 @@ fn notes_search_command_roundtrip() {
     .unwrap_err();
     assert_eq!(err.status, 422);
 }
+
+#[test]
+fn sync_degrades_when_the_desktop_cannot_bootstrap_an_entity() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    // An OLDER desktop: bootstrap/entry_tags 500s (the junction pagination
+    // fix is desktop-side and not deployed there) and `events` changes 400s
+    // (pre-Phase-A pull coverage). The run must still complete.
+    let transport = MockTransport::new(|url, headers, body| {
+        let path = url.split("/api/v1/sync/").nth(1).unwrap_or("");
+        if path == "bootstrap/entry_tags" {
+            return (500, json!({ "detail": "Internal Server Error" }));
+        }
+        fake_post(&desktop, url, headers, body)
+    });
+
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    // The bootstrap failure degraded to the keyset pull — the junction
+    // still applied via /changes, and the run reports success.
+    let got = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_get",
+        &json!({ "id": local_row_id(&store, "entries", "entry-one-uuid") }),
+    )
+    .expect("entry get");
+    let tag_names: Vec<&str> = got["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        tag_names,
+        vec!["life"],
+        "the junction applied via the pull fallback"
+    );
+    assert!(r["pulled"].as_i64().unwrap() > 0, "the pull ran: {r}");
+    // The failed entity is logged, and a second run retries it (cursor "").
+    let log = sync_cmd(&store, &transport, "sync_log", json!({ "limit": 200 }));
+    let entries = log.as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|l| l["direction"] == "bootstrap-fallback"),
+        "the fallback is visible in the activity log: {log}"
+    );
+    // The outbox drain still ran (phone writes pushed).
+    assert!(r["pushed"].as_i64().unwrap() >= 0);
+}

@@ -419,7 +419,23 @@ fn run_now(
     let (pulled, tombstones) = if engine.cfg.bootstrapped {
         pull_all(store, &mut engine)?
     } else {
-        bootstrap(store, &mut engine)?
+        match bootstrap(store, &mut engine) {
+            Ok(result) => result,
+            Err(e) => {
+                // An older desktop can 500 mid-bootstrap (the junction
+                // pagination fix is desktop-side) — degrade to the keyset
+                // pull instead of failing the whole run: every entity that
+                // did not bootstrap keeps its empty cursor and re-pulls.
+                log_sync(
+                    &store.conn(),
+                    "bootstrap-fallback",
+                    "",
+                    0,
+                    &format!("bootstrap failed ({e}); falling back to keyset pull"),
+                )?;
+                pull_all(store, &mut engine)?
+            }
+        }
     };
     let pushed = push::drain(store, &mut engine)?;
     let media_items = media::reconcile_manifest(store, &mut engine)?;
@@ -474,10 +490,25 @@ fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError>
                 let conn = store.conn();
                 sync_cursor(&conn, "__tombstones")
             };
-            let resp = engine.call(
+            let resp = match engine.call(
                 "changes",
                 &json!({ "cursor": cursor, "entity": entity, "tombstone_cursor": tomb_cursor }),
-            )?;
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    // Per-entity resilience: an older desktop may not serve
+                    // this entity (400) or may 500 on it — one bad entity
+                    // must not fail the whole sync run.
+                    log_sync(
+                        &store.conn(),
+                        "pull-skip",
+                        entity,
+                        0,
+                        &format!("entity skipped: {e}"),
+                    )?;
+                    break;
+                }
+            };
             let items = resp
                 .get("items")
                 .and_then(Value::as_array)
