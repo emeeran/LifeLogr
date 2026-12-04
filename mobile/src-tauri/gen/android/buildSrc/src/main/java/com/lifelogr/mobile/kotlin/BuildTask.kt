@@ -51,11 +51,26 @@ abstract class BuildTask : DefaultTask() {
         }
     }
 
+    // The tauri CLI rewrites this file's args line with the absolute CLI
+    // path when IT drives a build; this resolution keeps a committed
+    // checkout buildable standalone (CI / Android Studio): TAURI_CLI wins,
+    // then whatever `tauri` is on PATH.
+    private fun tauriCliScript(): String {
+        System.getenv("TAURI_CLI")?.let { return it }
+        val proc = ProcessBuilder("which", "tauri").redirectErrorStream(true).start()
+        proc.waitFor()
+        val onPath = proc.inputStream.bufferedReader().readText().trim()
+        if (onPath.isNotEmpty()) return onPath
+        throw GradleException(
+            "tauri CLI not found: install it (npm i -g @tauri-apps/cli) or set TAURI_CLI"
+        )
+    }
+
     fun runTauriCli(executable: String) {
         val rootDirRel = rootDirRel ?: throw GradleException("rootDirRel cannot be null")
         val target = target ?: throw GradleException("target cannot be null")
         val release = release ?: throw GradleException("release cannot be null")
-        val args = listOf("../../../../.npm-global/bin/tauri", "android", "android-studio-script");
+        val args = listOf(tauriCliScript(), "android", "android-studio-script");
 
         execOperations.exec {
             workingDir(File(projectDir, rootDirRel))

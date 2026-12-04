@@ -59,30 +59,34 @@ export JAVA_HOME=...        # JDK 17
 export ANDROID_HOME=...     # the SDK
 export NDK_HOME=$ANDROID_HOME/ndk/<version>
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-# NDK 29 ships API-suffixed clang only; the bare names must exist:
-ln -sf $NDK_HOME/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android24-clang \
-       $NDK_HOME/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android-clang
-# And point cargo's linker at the NDK clang:
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+# NDK 29 ships API-suffixed clang only; the bare names must exist. Resolve
+# the prebuilt dir FIRST — a glob in the symlink target leaves a literal.
+NDK_BIN=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+ln -sf $NDK_BIN/aarch64-linux-android24-clang $NDK_BIN/aarch64-linux-android-clang
+# And point cargo's linker at the NDK clang; build-tools carries the
+# signers (zipalign/apksigner), so put both on PATH:
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/aarch64-linux-android24-clang
+export PATH="$ANDROID_HOME/build-tools/36.1.0/bin:$PATH"
 
 # Generate the Android Studio project (gitignored outputs stay out; the
 # generated sources ARE committed so CI can build without regenerating).
-cd src-tauri && cargo tauri android init
+cd src-tauri && tauri android init
 
 # Build (runs the mobile frontend build + the Rust cross-compile + gradle):
-cargo tauri android build --apk --target aarch64
+tauri android build --apk --target aarch64
 # → gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
 
 # Release APKs must be signed to install — generate a keystore ONCE and keep
 # it forever (Android refuses updates signed with a different key):
 keytool -genkeypair -v -keystore lifelogr-release.keystore -alias lifelogr \
   -keyalg RSA -keysize 2048 -validity 10000
-zipalign -f 4 app-universal-release-unsigned.apk LifeLogr.apk
-apksigner sign --ks lifelogr-release.keystore LifeLogr.apk   # (build-tools/<v>/)
+APK=gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+zipalign -f 4 $APK LifeLogr.apk
+apksigner sign --ks lifelogr-release.keystore LifeLogr.apk
 
 # Dev on a connected device (adb debugging on); live reload over
 # `adb reverse tcp:5173 tcp:5173`:
-cargo tauri android dev
+tauri android dev
 ```
 
 The frontend ships **embedded in the Rust library** (`tauri::generate_context!`),
@@ -96,7 +100,7 @@ config for the Kotlin wrapper.
   apply to `docs/schema/mobile-store.sql` edits.
 - Adding a command: implement it in `core/src/commands/`, register it in
   `dispatch` + `COMMANDS`, add the row to `route-manifest.json`, and add the
-  typed wrapper + `generate_handler!` entry in `src-tauri/src/main.rs`. The
+  typed wrapper + `generate_handler!` entry in `src-tauri/src/lib.rs`. The
   Rust-side contract test fails until the first three agree (the vitest
   check against `router.ts` lands with Phase C, per the plan §8).
 - **FTS5 update triggers differ per build**: the phone's bundled SQLite
