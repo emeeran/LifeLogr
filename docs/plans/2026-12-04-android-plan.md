@@ -289,7 +289,11 @@ sync of a 500-entry / 1 GB-media journal with zero loss or duplication.
   locally, `id_map` adoption for create-wins.
 - [ ] **E4** Media transfer: thumbnail-first, lazy full blobs, 1 MiB chunks
   with sha256 + resume (desktop side done in Phase A); 90-day retention
-  default + toggle.
+  default + toggle. **Encrypted staging on the desktop**: pushed chunks of
+  an encrypted entry's attachments currently stage as 0600 plaintext parts
+  in `DATA_DIR/tmp` (PR #28 review); the LLM1 codec work here must also
+  encrypt the staging path so interrupted pushes leave no cleartext on
+  disk.
 - [ ] **E5** Sync triggers: app start, foreground transition, manual "Sync
   now"; WorkManager in background — never a foreground service.
 - [ ] **E6** Sync activity UI + conflict resolution screen (merge markers),
