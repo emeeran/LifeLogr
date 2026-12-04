@@ -24,6 +24,9 @@ class Event(Base):
         # it; start_at orders the occurrences, until bounds the series scan.
         Index("ix_events_window", "start_at", "until"),
         Index("ix_events_deleted", "is_deleted"),
+        # Keyset-pull ordering (mobile sync): the incremental pull walks
+        # (updated_at, id) — keep it an index walk, not a scan+sort per page.
+        Index("ix_events_updated", "updated_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

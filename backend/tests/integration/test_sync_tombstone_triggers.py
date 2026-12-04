@@ -110,3 +110,60 @@ async def test_idempotent_reinstall(db_session: AsyncSession) -> None:
     await _install_triggers(db_session)
     await db_session.execute(delete(Tag).where(1 == 0))
     await db_session.commit()
+
+
+# ---------------------------------------------------------------------------
+# Phase A (Android plan): events/tasks/enrichment tables joined the trigger
+# set — purges and entry-cascade deletes must reach the phone as tombstones.
+# ---------------------------------------------------------------------------
+
+
+async def test_event_and_task_purge_write_tombstones(db_session: AsyncSession) -> None:
+    from datetime import datetime
+
+    from app.models.event import Event
+    from app.models.task import Task
+
+    await _install_triggers(db_session)
+    event = Event(title="e", start_at=datetime(2026, 12, 1, 9, 0, 0))
+    task = Task(title="t", status="todo", position=0.0)
+    db_session.add_all([event, task])
+    await db_session.commit()
+
+    # The hard-delete path the purge endpoints and the daily trash sweep use.
+    await db_session.execute(delete(Event).where(Event.id == event.id))
+    await db_session.execute(delete(Task).where(Task.id == task.id))
+    await db_session.commit()
+
+    _, event_uuid = await _tombstone(db_session, "events", event.id)
+    _, task_uuid = await _tombstone(db_session, "tasks", task.id)
+    assert event_uuid is not None, "purged events must tombstone by uuid"
+    assert task_uuid is not None
+
+
+async def test_entry_purge_cascades_enrichment_tombstones(db_session: AsyncSession) -> None:
+    """Deleting an entry CASCADEs to its enrichment rows — each cascade delete
+    fires its own trigger, so the phone learns the weather/prompt/sentiment
+    rows are gone (FR-21 propagation through entry purge)."""
+    from datetime import date
+
+    from app.models.entry_event import EntryEvent
+    from app.models.reflection_prompt import EntryPrompt
+    from app.models.sentiment import EntrySentiment
+
+    await _install_triggers(db_session)
+    entry = Entry(entry_date=date(2026, 12, 1), title="e", body="body")
+    db_session.add(entry)
+    await db_session.flush()
+    ee = EntryEvent(entry_id=entry.id, kind="weather", content="84 / 74 °F")
+    ep = EntryPrompt(entry_id=entry.id, prompt_text="p")
+    es = EntrySentiment(entry_id=entry.id, primary_emotion="calm", intensity=5, valence=0.2)
+    db_session.add_all([ee, ep, es])
+    await db_session.commit()
+
+    await db_session.execute(delete(Entry).where(Entry.id == entry.id))
+    await db_session.commit()
+
+    await _tombstone(db_session, "entry_events", ee.id)
+    await _tombstone(db_session, "entry_prompts", ep.id)
+    await _tombstone(db_session, "entry_sentiments", es.id)

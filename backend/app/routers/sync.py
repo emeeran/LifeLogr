@@ -125,6 +125,24 @@ async def media_manifest(request: Request, x_sync_session: str = Header(default=
     return sync_service.seal_response(session_id, {"items": await sync_service.media_manifest(db)})
 
 
+@router.post("/media/push")
+async def media_push(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Phone → desktop chunked media upload (protocol §media transfer).
+
+    Enveloped JSON (base64 chunks) rather than the raw-byte media-pull
+    deviation: pushes are 1 MiB chunks, small enough that the envelope's
+    ~33% base64 overhead beats a second HMAC-authenticated binary route.
+    Finalize responses may carry ``ocr_text`` — the desktop OCRs the image
+    on arrival so the phone can embed it in its entry body.
+    """
+    session_id, payload = await _open_session_payload(request, x_sync_session, db)
+    try:
+        result = await sync_service.media_push(db, payload)
+    except SyncError as e:
+        raise _sync_error(e) from e
+    return sync_service.seal_response(session_id, result)
+
+
 @router.post("/bootstrap/manifest")
 async def bootstrap_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)

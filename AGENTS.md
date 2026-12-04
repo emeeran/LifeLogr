@@ -78,6 +78,18 @@ lifelogr/
   entry purge paths must clear them (`EntryService._bulk_delete_children`).
   Batch reorder (`POST /tasks/reorder`) is all-or-nothing and cycle-checked
   against the batch's own edges plus the stored tree.
+- **Mobile sync entities are registry-driven:** the synced entity set is
+  `_SYNC_TABLES` in `services/sync_service.py` and MUST stay in lockstep with
+  `docs/schema/mobile-store.sql` (the phone's store schema). A new synced
+  entity needs, in the same PR: `uuid` + `updated_at` on the model **and** in
+  `_COLUMN_MIGRATIONS`, a backfill entry in both `_migrate_schema` passes
+  (uuid + updated_at), a keyset index `(updated_at, id)` in `_INDEX_MIGRATIONS`,
+  and — for tables with no soft delete — a `_TOMBSTONE_TABLES` entry (purge
+  paths hard-delete soft-delete tables too: entries/notes/note_folders/
+  events/tasks are all listed). Phone push (`_FIELD_GROUPS`) covers only
+  entries/notes until the mobile Phase F engine lands. The desktop pairing
+  UI is Settings → Data → Devices (`GET/PUT /settings/device-sync`,
+  `POST /sync/pair/init`, `GET /sync/devices`, `POST /sync/devices/{id}/revoke`).
 - **FTS5 setup runs in all builds** (including PyInstaller): the `pysqlite3` swap in `app/main.py` fixes the qualified-column bug that previously forced skipping FTS in frozen builds.
 - **Tags are split by entity:** **journal entries carry explicit tags** — the
   chip row at the bottom of `EntryEditor` is the tag editor, sent as `tag_ids`

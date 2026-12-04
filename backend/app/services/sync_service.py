@@ -26,6 +26,7 @@ import secrets
 import time
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 from cryptography.exceptions import InvalidTag
@@ -37,12 +38,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.entry import Entry
+from app.models.entry_event import EntryEvent
+from app.models.event import Event
 from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
 from app.models.recording import VoiceRecording
+from app.models.reflection_prompt import EntryPrompt
+from app.models.sentiment import EntrySentiment
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
+from app.models.task import Task
 from app.models.template import Template
 from app.services.entry_service import _word_count
 
@@ -291,6 +297,14 @@ def media_secret_key() -> str:
 # Pull: changes since cursor
 # ---------------------------------------------------------------------------
 
+# The synced entity set. Phase A of the Android plan (docs/plans/
+# android-build-plan.md §5 Phase A) extends it from the original journal+
+# notes core to the Calendar & Tasks entities and the desktop-computed
+# enrichment rows the phone displays read-only (summary/sentiment/prompt
+# pills, Diarium-imported per-entry events). Push (§push) still covers only
+# entries/notes: phone-side write paths for events/tasks land with the
+# mobile Phase F engine, and the field-group conflict contract for them is
+# designed there — pull + bootstrap + tombstones cover them fully now.
 _SYNC_TABLES: dict[str, Any] = {
     "entries": Entry,
     "tags": Tag,
@@ -303,6 +317,11 @@ _SYNC_TABLES: dict[str, Any] = {
     "media": Media,
     "voice_recordings": VoiceRecording,
     "templates": Template,
+    "events": Event,
+    "tasks": Task,
+    "entry_events": EntryEvent,
+    "entry_prompts": EntryPrompt,
+    "entry_sentiments": EntrySentiment,
 }
 
 
@@ -466,6 +485,202 @@ async def media_manifest(db: AsyncSession) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Media push (phone → desktop): chunked, resumable, sha256-verified
+# ---------------------------------------------------------------------------
+
+# Protocol chunks are 1 MiB; this is only a hard bound on one request body
+# (an enveloped JSON blob carrying base64), not a chunking requirement.
+_PUSH_CHUNK_CAP_BYTES = 4 * 1024 * 1024
+
+
+def _is_hex(value: str, length: int) -> bool:
+    return len(value) == length and all(c in "0123456789abcdef" for c in value)
+
+
+def _push_staging_paths(media_uuid: str) -> tuple[Path, Path]:
+    """Staging paths for an in-flight push, under ``DATA_DIR/tmp``.
+
+    Top-level files with the ``sync-push-`` prefix — the daily tmp sweep
+    (SchedulerService, 24 h min age) removes parts orphaned by a phone that
+    never finished, so a half-pushed photo can never wedge the desktop.
+    """
+    tmp = Path(settings.DATA_DIR) / "tmp"
+    return (
+        tmp / f"sync-push-{media_uuid}.part",
+        tmp / f"sync-push-{media_uuid}.meta.json",
+    )
+
+
+def _load_push_meta(part_path: Path, meta_path: Path) -> dict[str, Any]:
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SyncError(409, "push meta missing or unreadable — restart the push") from exc
+    if not part_path.exists():
+        raise SyncError(409, "push part vanished — restart the push")
+    return cast(dict[str, Any], meta)
+
+
+async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply one chunk of a phone → desktop media upload (protocol §push).
+
+    The first chunk carries the file meta (``entry_uuid``, ``filename``,
+    ``mime``, ``size``, whole-file ``sha256``, optional ``caption`` /
+    ``ocr_lang``); chunks append to the staging part and must arrive in
+    order — the response's ``received`` offset is the resume point, a
+    mismatched offset or bad chunk sha256 is a 409 the phone retries. The
+    final chunk verifies the assembled file and routes it through
+    ``MediaService.upload``, so phone-pushed media gets the same magic-
+    number check, WebP conversion, per-entry media encryption and thumb
+    path as a desktop upload. Idempotent: a media row already carrying the
+    uuid answers ``duplicate`` without re-storing. When ``ocr_lang`` is
+    set and the file is an image, OCR runs on arrival and the text rides
+    the finalize response — the phone embeds it in its entry body (the
+    opt-in auto-OCR flow the desktop SPA runs after upload), which makes
+    the photo searchable on both devices.
+    """
+    media_uuid = str(payload.get("uuid", "")).lower()
+    if not _is_hex(media_uuid, 32):
+        raise SyncError(400, "uuid must be 32 hex chars")
+    offset = payload.get("offset")
+    if not isinstance(offset, int) or offset < 0:
+        raise SyncError(400, "offset must be a non-negative integer")
+    chunk = base64.b64decode(str(payload.get("chunk_b64", "")), validate=False)
+    chunk_sha = str(payload.get("chunk_sha256", ""))
+    if len(chunk) > _PUSH_CHUNK_CAP_BYTES:
+        raise SyncError(413, "chunk exceeds the push cap")
+    if hashlib.sha256(chunk).hexdigest() != chunk_sha:
+        raise SyncError(409, "chunk sha256 mismatch — resend this chunk")
+
+    # Idempotency gate first: a finished push answers duplicate, whatever
+    # the phone sends afterwards (retry storms after a lost response).
+    existing = (
+        (await db.execute(select(Media).where(Media.uuid == media_uuid))).scalar_one_or_none()
+    )
+    if existing is not None:
+        return {"status": "duplicate", "id": existing.id}
+
+    part_path, meta_path = _push_staging_paths(media_uuid)
+    if offset == 0:
+        meta = payload.get("meta")
+        if not isinstance(meta, dict):
+            raise SyncError(400, "first chunk must carry the file meta")
+        entry_uuid = str(meta.get("entry_uuid", "")).lower()
+        size = meta.get("size")
+        file_sha = str(meta.get("sha256", ""))
+        filename = str(meta.get("filename", ""))
+        mime = str(meta.get("mime", ""))
+        if not _is_hex(entry_uuid, 32):
+            raise SyncError(400, "meta.entry_uuid must be 32 hex chars")
+        if not isinstance(size, int) or size <= 0:
+            raise SyncError(400, "meta.size must be a positive integer")
+        if not _is_hex(file_sha, 64):
+            raise SyncError(400, "meta.sha256 must be a 64-char hex digest")
+        if not filename or not mime:
+            raise SyncError(400, "meta.filename and meta.mime are required")
+        part_path.parent.mkdir(parents=True, exist_ok=True)
+        # A restart at offset 0 overwrites any earlier attempt wholesale.
+        part_path.write_bytes(b"")
+        meta_path.write_text(
+            json.dumps(
+                {
+                    "entry_uuid": entry_uuid,
+                    "filename": filename,
+                    "mime": mime,
+                    "size": size,
+                    "sha256": file_sha,
+                    "caption": meta.get("caption"),
+                    "ocr_lang": meta.get("ocr_lang"),
+                }
+            )
+        )
+    meta = _load_push_meta(part_path, meta_path)
+
+    current = part_path.stat().st_size
+    if offset != current:
+        raise SyncError(409, f"offset mismatch: next expected chunk at {current}")
+    if current + len(chunk) > int(meta["size"]):
+        raise SyncError(409, "chunk overflows the announced size")
+    with part_path.open("ab") as fh:
+        fh.write(chunk)
+    received = part_path.stat().st_size
+    if received < int(meta["size"]):
+        return {"status": "partial", "received": received}
+
+    # Final chunk: verify the assembled whole, then reuse the desktop upload
+    # pipeline. Reads the ≤ 25 MiB part fully into memory — the same bound
+    # every desktop upload already pays.
+    data = part_path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != str(meta["sha256"]):
+        part_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        raise SyncError(409, "whole-file sha256 mismatch — restart the push")
+    entry = (
+        (await db.execute(select(Entry).where(Entry.uuid == str(meta["entry_uuid"]))))
+        .scalar_one_or_none()
+    )
+    if entry is None:
+        part_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        raise SyncError(409, "entry not found on the desktop — push the entry first")
+
+    from app.services.media_service import MediaService
+
+    try:
+        media = await MediaService(db).upload(
+            entry.id,
+            str(meta["filename"]),
+            str(meta["mime"]),
+            data,
+            caption=meta.get("caption"),
+        )
+    except Exception as exc:
+        # Upload validation (bad signature, oversize, disallowed MIME) —
+        # surface the message, and clear staging so the phone doesn't retry
+        # into the same wall forever.
+        part_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        raise SyncError(422, f"upload rejected: {exc}") from exc
+
+    # The phone's uuid is the sync join key — adopt it on the stored row.
+    media.uuid = media_uuid
+    await db.commit()
+    part_path.unlink(missing_ok=True)
+    meta_path.unlink(missing_ok=True)
+    logger.info("sync: stored pushed media %s on entry %s", media_uuid, entry.id)
+
+    ocr_text: str | None = None
+    if media.media_type == "image" and meta.get("ocr_lang"):
+        ocr_text = await _ocr_pushed_image(data, str(meta["ocr_lang"]))
+    result: dict[str, Any] = {"status": "stored", "id": media.id, "media_type": media.media_type}
+    if ocr_text is not None:
+        result["ocr_text"] = ocr_text
+    return result
+
+
+async def _ocr_pushed_image(data: bytes, lang: str) -> str | None:
+    """OCR a phone-pushed image; never fatal (the upload is already stored).
+
+    Mirrors the graceful-degradation rule of the enrichment pipeline: a
+    missing tesseract binary or language pack logs a warning and the push
+    simply completes without OCR text — the phone embeds nothing, exactly
+    like the desktop SPA degrades when the OCR endpoint 500s.
+    """
+    from app.services.ocr_service import SUPPORTED_OCR_LANGS, ocr_image_bytes
+
+    if lang not in SUPPORTED_OCR_LANGS:
+        logger.warning("sync: ignoring push OCR request for unsupported lang %r", lang)
+        return None
+    try:
+        import asyncio
+
+        return await asyncio.to_thread(ocr_image_bytes, data, lang)
+    except Exception:
+        logger.warning("sync: OCR of pushed media failed (tesseract unavailable?)", exc_info=True)
+        return None
 
 
 # ---------------------------------------------------------------------------
