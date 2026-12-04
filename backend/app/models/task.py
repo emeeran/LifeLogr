@@ -28,6 +28,9 @@ class Task(Base):
         Index("ix_tasks_status", "status"),
         Index("ix_tasks_deleted", "is_deleted"),
         Index("ix_tasks_due", "due_date"),
+        # Keyset-pull ordering (mobile sync): the incremental pull walks
+        # (updated_at, id) — keep it an index walk, not a scan+sort per page.
+        Index("ix_tasks_updated", "updated_at", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
