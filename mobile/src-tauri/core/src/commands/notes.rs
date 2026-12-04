@@ -25,17 +25,30 @@ const COLOR_MAX_CHARS: usize = 20;
 
 // ── Tag extraction (#hashtag → tag rows) ────────────────────────────────────
 
-/// Unique `#token` names from the body, first-seen order — the port of
-/// `hashtag.extract_hashtags`. A token is `#` + non-whitespace (the
-/// leading `#` stripped); trailing punctuation stays part of the name,
-/// matching the desktop regex's behaviour of stopping at whitespace.
+/// Unique `#token` names from the body, first-seen order — the exact port
+/// of the desktop regex `(?<![\w-])#([\w-]+)`: a `#` not preceded by a
+/// word character or hyphen, followed by word chars/hyphens. Punctuation
+/// adjacent to a tag therefore ends the token instead of joining it
+/// (`#tag,` → `tag`, `see#tag` → no match) — same rules as the desktop.
 fn extract_hashtags(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut out: Vec<String> = Vec::new();
-    for tok in body.split_whitespace() {
-        if let Some(name) = tok.strip_prefix('#') {
-            if !name.is_empty() && !out.iter().any(|n| n == name) {
-                out.push(name.to_owned());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '#' && (i == 0 || !(is_word(chars[i - 1]) || chars[i - 1] == '-')) {
+            let mut j = i + 1;
+            let mut name = String::new();
+            while j < chars.len() && (is_word(chars[j]) || chars[j] == '-') {
+                name.push(chars[j]);
+                j += 1;
             }
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+            i = j;
+        } else {
+            i += 1;
         }
     }
     out
@@ -392,8 +405,10 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
     )
     .map_err(WireError::from)?;
     let id = tx.last_insert_rowid();
-    // A child inherits its parent's notebook (desktop service rule).
-    if parent_note_id.is_some() && folder_id.is_none() {
+    // A child ALWAYS inherits its parent's notebook (desktop service rule):
+    // a nested note can never be filed in a different folder from its
+    // parent, even if folder_id was supplied.
+    if parent_note_id.is_some() {
         tx.execute(
             "UPDATE notes SET folder_id = \
              (SELECT folder_id FROM notes WHERE id = ?2) WHERE id = ?1",
@@ -401,9 +416,11 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
         )
         .map_err(WireError::from)?;
     }
+    // Tags + body in ONE transaction: a crash can no longer leave a saved
+    // body with stale tag associations.
+    sync_note_tags(&tx, id, &body)?;
     tx.commit().map_err(WireError::from)?;
     let conn: &Connection = &guard;
-    sync_note_tags(conn, id, &body)?;
     match get_note_row(conn, id, false)? {
         None => Err(WireError::internal("created note not readable")),
         Some(n) => note_json_full(conn, &n),
@@ -442,6 +459,12 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let parent_note_id = arg_opt_i64(payload, "parent_note_id")?;
+    // Desktop NoteUpdate carries an explicit clear_parent_note flag (a bare
+    // null parent_note_id means "unset", not "detach").
+    let clear_parent_note = payload
+        .get("clear_parent_note")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let color = match payload.get("color") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -514,10 +537,21 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         )
         .map_err(WireError::from)?;
     }
-    if let Some(p) = parent_note_id {
+    if clear_parent_note {
+        tx.execute("UPDATE notes SET parent_note_id = NULL WHERE id = ?1", [id])
+            .map_err(WireError::from)?;
+    } else if let Some(p) = parent_note_id {
         tx.execute(
             "UPDATE notes SET parent_note_id = ?1 WHERE id = ?2",
             rusqlite::params![p, id],
+        )
+        .map_err(WireError::from)?;
+        // "the note moves into the parent's notebook" (desktop schema note)
+        // — keeping the child with its parent prevents cross-folder splits.
+        tx.execute(
+            "UPDATE notes SET folder_id = \
+             (SELECT folder_id FROM notes WHERE id = ?2) WHERE id = ?1",
+            rusqlite::params![id, p],
         )
         .map_err(WireError::from)?;
     }
@@ -535,6 +569,9 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         )
         .map_err(WireError::from)?;
     }
+    if let Some(b) = &body {
+        sync_note_tags(&tx, id, b)?;
+    }
     tx.execute(
         "UPDATE notes SET updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
         [id],
@@ -542,9 +579,6 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
     .map_err(WireError::from)?;
     tx.commit().map_err(WireError::from)?;
     let conn: &Connection = &guard;
-    if let Some(b) = &body {
-        sync_note_tags(conn, id, b)?;
-    }
     match get_note_row(conn, id, false)? {
         None => Err(WireError::internal("updated note not readable")),
         Some(n) => note_json_full(conn, &n),
@@ -557,6 +591,16 @@ pub fn delete(store: &Store, args: &Value) -> CmdResult {
         if get_note_row(conn, id, false)?.is_none() {
             return Err(WireError::not_found("Note not found"));
         }
+        // Desktop: soft delete re-parents the note's children into its slot,
+        // so they stay live and visible instead of dangling under deleted
+        // rows.
+        conn.execute(
+            "UPDATE notes SET parent_note_id = \
+             (SELECT parent_note_id FROM notes WHERE id = ?1) \
+             WHERE parent_note_id = ?1",
+            [id],
+        )
+        .map_err(WireError::from)?;
         conn.execute(
             "UPDATE notes SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
              updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
@@ -804,28 +848,34 @@ pub fn folders_update(store: &Store, args: &Value) -> CmdResult {
 
 pub fn folders_delete(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    store.with(|conn| {
+    let mut guard = store.conn();
+    {
+        let conn: &Connection = &guard;
         require_folder(conn, id)?;
-        // Desktop: soft-deleting a folder un-files its notes (children
-        // folders become roots).
-        conn.execute(
-            "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE folder_id = ?1",
-            [id],
-        )
-        .map_err(WireError::from)?;
-        conn.execute(
-            "UPDATE note_folders SET parent_id = NULL WHERE parent_id = ?1",
-            [id],
-        )
-        .map_err(WireError::from)?;
-        conn.execute(
-            "UPDATE note_folders SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
-             updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
-            [id],
-        )
-        .map_err(WireError::from)?;
-        Ok(Value::Null)
-    })
+    }
+    // All three writes in ONE transaction: a crash mid-way can no longer
+    // leave a deleted folder with its notes still filed under it.
+    let tx = guard.transaction().map_err(WireError::from)?;
+    // Desktop: soft-deleting a folder un-files its notes (children
+    // folders become roots).
+    tx.execute(
+        "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE folder_id = ?1",
+        [id],
+    )
+    .map_err(WireError::from)?;
+    tx.execute(
+        "UPDATE note_folders SET parent_id = NULL WHERE parent_id = ?1",
+        [id],
+    )
+    .map_err(WireError::from)?;
+    tx.execute(
+        "UPDATE note_folders SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
+         updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
+        [id],
+    )
+    .map_err(WireError::from)?;
+    tx.commit().map_err(WireError::from)?;
+    Ok(Value::Null)
 }
 
 // ── Pages ───────────────────────────────────────────────────────────────────
@@ -857,7 +907,12 @@ pub fn pages_create(store: &Store, args: &Value) -> CmdResult {
     let title = opt_len(payload.get("title"), "title", TITLE_MAX_CHARS)?;
     let body = match payload.get("body") {
         None | Some(Value::Null) => String::new(),
-        Some(Value::String(s)) => s.clone(),
+        Some(Value::String(s)) => {
+            if s.chars().count() > BODY_MAX_CHARS {
+                return Err(WireError::validation("body exceeds 1,000,000 characters"));
+            }
+            s.clone()
+        }
         Some(_) => return Err(WireError::validation("body must be a string")),
     };
     let color = opt_len(payload.get("color"), "color", COLOR_MAX_CHARS)?;
@@ -905,7 +960,12 @@ pub fn pages_update(store: &Store, args: &Value) -> CmdResult {
     };
     let body = match payload.get("body") {
         None => None,
-        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::String(s)) => {
+            if s.chars().count() > BODY_MAX_CHARS {
+                return Err(WireError::validation("body exceeds 1,000,000 characters"));
+            }
+            Some(s.clone())
+        }
         Some(_) => return Err(WireError::validation("body must be a string")),
     };
     let sort_order = payload.get("sort_order").and_then(Value::as_i64);

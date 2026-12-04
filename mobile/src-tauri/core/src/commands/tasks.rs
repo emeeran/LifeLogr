@@ -196,8 +196,19 @@ pub fn list(store: &Store, args: &Value) -> CmdResult {
         .unwrap_or(false);
 
     store.with(|conn| {
+        // include_deleted must actually surface trash rows: load every id
+        // and let the post-filter decide (with the row fetch itself
+        // including deleted rows so they are readable).
+        let live_only = if include_deleted {
+            ""
+        } else {
+            " WHERE is_deleted = 0"
+        };
         let mut stmt = conn
-            .prepare("SELECT id FROM tasks WHERE is_deleted = 0 ORDER BY parent_id IS NULL DESC, parent_id, position, id")
+            .prepare(&format!(
+                "SELECT id FROM tasks{live_only} \
+                 ORDER BY parent_id IS NULL DESC, parent_id, position, id"
+            ))
             .map_err(WireError::from)?;
         let ids: Vec<i64> = stmt
             .query_map([], |r| r.get(0))
@@ -206,7 +217,7 @@ pub fn list(store: &Store, args: &Value) -> CmdResult {
             .collect();
         let rows: Vec<TaskRow> = ids
             .iter()
-            .filter_map(|id| get_task_row(conn, *id, false).ok().flatten())
+            .filter_map(|id| get_task_row(conn, *id, true).ok().flatten())
             .filter(|t| {
                 (include_deleted || !t.is_deleted)
                     && (include_done || t.status != "done")
@@ -442,6 +453,14 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             }
         },
     };
+    // Desktop rule: linked_entity_type and linked_entity_id move together.
+    // When either key is present the other must be too (null to clear) —
+    // otherwise the pair can be left half-set (type with no id).
+    if linked_type.is_some() != linked_id.is_some() {
+        return Err(WireError::validation(
+            "linked_entity_type and linked_entity_id must be set together",
+        ));
+    }
 
     store.with(|conn| {
         if get_task_row(conn, id, false)?.is_none() {
@@ -510,9 +529,19 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             .map_err(WireError::from)?;
         }
         if let Some(p) = parent_id {
+            // A moved task lands at the end of its new sibling group — the
+            // fractional position is service-managed (desktop rule), so a
+            // reparent can never silently keep a stale sibling position.
+            let next: f64 = conn
+                .query_row(
+                    "SELECT COALESCE(MAX(position) + 1, 0.0) FROM tasks WHERE parent_id IS ?1",
+                    rusqlite::params![p],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0.0);
             conn.execute(
-                "UPDATE tasks SET parent_id = ?1 WHERE id = ?2",
-                rusqlite::params![p, id],
+                "UPDATE tasks SET parent_id = ?1, position = ?2 WHERE id = ?3",
+                rusqlite::params![p, next, id],
             )
             .map_err(WireError::from)?;
         }
@@ -574,16 +603,19 @@ pub fn restore(store: &Store, args: &Value) -> CmdResult {
         if get_task_row(conn, id, true)?.is_none() {
             return Err(WireError::not_found("Task not found"));
         }
-        // Restore walks up: the chain of ancestors must be live for this
-        // branch to come back (a restore never resurrects sibling branches
-        // that were deleted separately).
-        let mut chain: Vec<i64> = vec![id];
+        // Desktop semantics: the requested task's whole subtree comes back
+        // (delete removed the subtree, so restore is lossless for it), plus
+        // the ancestor chain so the branch is reachable again — but never
+        // sibling branches that were deleted separately.
+        let mut ids: Vec<i64> = subtree_ids(conn, id)?;
         let mut cur = get_task_row(conn, id, true)?.map(|t| t.parent_id);
         while let Some(Some(p)) = cur {
-            chain.push(p);
+            if !ids.contains(&p) {
+                ids.push(p);
+            }
             cur = get_task_row(conn, p, true)?.map(|t| t.parent_id);
         }
-        let list = chain
+        let list = ids
             .iter()
             .map(|i| i.to_string())
             .collect::<Vec<_>>()
@@ -648,11 +680,39 @@ pub fn reorder(store: &Store, args: &Value) -> CmdResult {
                 if get_task_row(conn, *p, false)?.is_none() {
                     return Err(WireError::not_found(format!("Parent task {p} not found")));
                 }
-                if in_subtree(conn, *id, *p)? {
+            }
+        }
+        // Cycle-check the PROPOSED graph: stored parents overlaid with the
+        // batch's own edges. Checking each edge against the stored tree
+        // alone misses cycles formed inside the batch (A→B plus B→A).
+        let mut parent_of: std::collections::HashMap<i64, Option<i64>> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT id, parent_id FROM tasks")
+                .map_err(WireError::from)?;
+            let rows: Vec<(i64, Option<i64>)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(WireError::from)?
+                .filter_map(Result::ok)
+                .collect();
+            for (tid, pid) in rows {
+                parent_of.insert(tid, pid);
+            }
+        }
+        for (id, parent, _) in &items {
+            parent_of.insert(*id, *parent);
+        }
+        for start in parent_of.keys().copied().collect::<Vec<_>>() {
+            let mut seen = std::collections::HashSet::new();
+            let mut cur = Some(start);
+            while let Some(c) = cur {
+                if !seen.insert(c) {
                     return Err(WireError::conflict(
                         "reorder would create a cycle (task under its own descendant)",
                     ));
                 }
+                cur = parent_of.get(&c).copied().flatten();
             }
         }
         {

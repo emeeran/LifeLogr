@@ -1022,7 +1022,7 @@ fn notes_lifecycle_folders_pages_hashtags() {
     assert!(list["items"][0].get("body_snippet").is_some());
     assert!(list["items"][0].get("body").is_none());
 
-    // Update: body rewrite re-derives tags; clear_folder un-files.
+    // Update: body rewrite re-derives tags.
     let updated = cmd(
         &store,
         "notes_update",
@@ -1036,21 +1036,18 @@ fn notes_lifecycle_folders_pages_hashtags() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     assert_eq!(tag_names, vec!["fresh"], "tags re-derive from the new body");
-    cmd(
-        &store,
-        "notes_update",
-        json!({ "id": note_id, "payload": { "clear_folder": true } }),
-    )
-    .expect("unfile");
+    // While the note is still FILED, the unfiled bucket is empty…
     let unfiled = cmd(
         &store,
         "notes_list",
         json!({ "offset": 0, "limit": 50, "folderId": -1, "isPinned": null }),
     )
     .expect("unfiled list");
-    assert_eq!(unfiled["total"], 1, "-1 selects the unfiled bucket");
+    assert_eq!(unfiled["total"], 0, "-1 selects the unfiled bucket");
 
-    // Folder update refuses a self-nesting; delete un-files notes.
+    // Folder update refuses a self-nesting; delete un-files notes — tested
+    // through the REAL path (the note is still filed at delete time, so the
+    // folder-delete un-filing is what must make the next assertions pass).
     let err = cmd(
         &store,
         "notes_folders_update",
@@ -1061,6 +1058,18 @@ fn notes_lifecycle_folders_pages_hashtags() {
     cmd(&store, "notes_folders_delete", json!({ "id": folder_id })).expect("folder delete");
     let got = cmd(&store, "notes_get", json!({ "id": note_id })).expect("survives");
     assert_eq!(got["folder_id"], Value::Null, "delete un-files the note");
+    let unfiled = cmd(
+        &store,
+        "notes_list",
+        json!({ "offset": 0, "limit": 50, "folderId": -1, "isPinned": null }),
+    )
+    .expect("unfiled list");
+    assert_eq!(
+        unfiled["total"], 1,
+        "the un-filed note lands in the -1 bucket"
+    );
+    let folders = cmd(&store, "notes_folders_list", json!({})).expect("folders");
+    assert_eq!(folders.as_array().unwrap().len(), 0, "folder is gone");
 
     // Trash + restore, page update/delete.
     cmd(&store, "notes_delete", json!({ "id": note_id })).expect("delete");
@@ -1147,6 +1156,27 @@ fn tasks_tree_kanban_reorder_and_subtree_trash() {
     )
     .unwrap_err();
     assert_eq!(err.status, 409);
+    // A cycle formed INSIDE the batch (A→B plus B→A) is also caught, even
+    // though every edge is individually valid against the stored tree.
+    let err = cmd(
+        &store,
+        "tasks_reorder",
+        json!({
+            "items": [
+                { "id": child_id, "parent_id": gc_id, "position": 0.0 },
+                { "id": gc_id, "parent_id": child_id, "position": 0.0 },
+            ]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+    // The rejected batch mutated nothing.
+    let after = cmd(&store, "tasks_get", json!({ "id": child_id })).expect("child");
+    assert_eq!(
+        after["parent_id"],
+        json!(root_id),
+        "rejected batch does not mutate"
+    );
     // Valid batch applies.
     let applied = cmd(
         &store,
@@ -1195,10 +1225,56 @@ fn tasks_tree_kanban_reorder_and_subtree_trash() {
         trashed["is_deleted"], true,
         "GET keeps soft-deleted rows (trash needs them)"
     );
-    // Restore the child alone: its parent chain is deleted, so the child
-    // comes back live (desktop rule: restore the chain's live ancestors).
+    // The trash list (includeDeleted) surfaces soft-deleted rows.
+    let trash = cmd(
+        &store,
+        "tasks_list",
+        json!({ "status": null, "includeDone": true, "includeDeleted": true }),
+    )
+    .expect("trash list");
+    assert_eq!(trash.as_array().unwrap().len(), 3, "trash rows are visible");
+    assert!(trash[0]["is_deleted"] == true, "rows are flagged deleted");
+
+    // Restore the child alone: its own subtree (the grandchild) AND the
+    // ancestor chain (the root) come back with it — delete removed the
+    // subtree, restore is lossless for it; ancestors return so the branch
+    // is reachable.
     let restored = cmd(&store, "tasks_restore", json!({ "id": child_id })).expect("restore");
     assert_eq!(restored["title"], "Write engine");
+    let all = cmd(
+        &store,
+        "tasks_list",
+        json!({ "status": null, "includeDone": true, "includeDeleted": false }),
+    )
+    .expect("live after restore");
+    assert_eq!(
+        all.as_array().unwrap().len(),
+        3,
+        "restored task brings its subtree and ancestors back live"
+    );
+
+    // Sibling branches deleted separately are NOT resurrected.
+    let root2 = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "Sibling A", "parent_id": root_id } }),
+    )
+    .expect("sibling A");
+    let root2_id = root2["id"].as_i64().unwrap();
+    let sibling_b = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "Sibling B", "parent_id": root_id } }),
+    )
+    .expect("sibling B");
+    let sb_id = sibling_b["id"].as_i64().unwrap();
+    cmd(&store, "tasks_delete", json!({ "id": root2_id })).expect("delete A");
+    cmd(&store, "tasks_delete", json!({ "id": sb_id })).expect("delete B");
+    cmd(&store, "tasks_restore", json!({ "id": root2_id })).expect("restore A");
+    let a = cmd(&store, "tasks_get", json!({ "id": root2_id })).expect("A live");
+    assert_eq!(a["is_deleted"], false);
+    let b = cmd(&store, "tasks_get", json!({ "id": sb_id })).expect("B stays trashed");
+    assert_eq!(b["is_deleted"], true, "sibling branches stay deleted");
 }
 
 #[test]
@@ -1241,8 +1317,19 @@ fn global_search_covers_entries_and_notes() {
     )
     .unwrap_err();
     assert_eq!(err.status, 501);
+    // Hybrid — the SPA's DEFAULT mode — degrades to the keyword layout
+    // instead of erroring (embeddings land in Phase H).
+    let hybrid = cmd(
+        &store,
+        "search_all",
+        json!({ "q": "chai", "offset": 0, "limit": 30, "mode": "hybrid" }),
+    )
+    .expect("hybrid search");
+    assert!(!hybrid["items"].as_array().unwrap().is_empty());
+    assert!(hybrid["total"].as_i64().unwrap() >= 2);
 
-    // A partial-word query falls back to LIKE on both sides.
+    // A partial-word query falls back to LIKE on the notes side (desktop
+    // parity: only the note search has the ILIKE fallback).
     let partial = cmd(
         &store,
         "search_all",
@@ -1259,4 +1346,268 @@ fn global_search_covers_entries_and_notes() {
         partial_types.contains(&"note"),
         "substring matches find the note"
     );
+}
+
+#[test]
+fn notes_nesting_inherits_folder_and_reparents_children() {
+    let store = store();
+    let folder_a = cmd(
+        &store,
+        "notes_folders_create",
+        json!({ "payload": { "name": "A" } }),
+    )
+    .expect("folder A");
+    let fa = folder_a["id"].as_i64().unwrap();
+    let folder_b = cmd(
+        &store,
+        "notes_folders_create",
+        json!({ "payload": { "name": "B" } }),
+    )
+    .expect("folder B");
+    let fb = folder_b["id"].as_i64().unwrap();
+
+    let parent = cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Parent", "body": "p", "folder_id": fa } }),
+    )
+    .expect("parent");
+    let pid = parent["id"].as_i64().unwrap();
+
+    // A nested note ALWAYS lands in its parent's notebook — even when a
+    // (different) folder_id is supplied.
+    let child = cmd(
+        &store,
+        "notes_create",
+        json!({
+            "payload": { "title": "Child", "body": "c", "parent_note_id": pid, "folder_id": fb }
+        }),
+    )
+    .expect("child");
+    let cid = child["id"].as_i64().unwrap();
+    assert_eq!(
+        child["folder_id"],
+        json!(fa),
+        "a nested note inherits its parent's notebook, supplied folder or not"
+    );
+
+    // Reparenting via update moves the note into the new parent's notebook.
+    let other = cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Other", "body": "o", "folder_id": fb } }),
+    )
+    .expect("other");
+    let oid = other["id"].as_i64().unwrap();
+    let moved = cmd(
+        &store,
+        "notes_update",
+        json!({ "id": cid, "payload": { "parent_note_id": oid } }),
+    )
+    .expect("move");
+    assert_eq!(
+        moved["folder_id"],
+        json!(fb),
+        "reparenting moves the notebook"
+    );
+    assert_eq!(moved["parent_note_id"], json!(oid));
+
+    // clear_parent_note detaches (a bare null parent means "unset").
+    let detached = cmd(
+        &store,
+        "notes_update",
+        json!({ "id": cid, "payload": { "clear_parent_note": true } }),
+    )
+    .expect("detach");
+    assert_eq!(detached["parent_note_id"], Value::Null);
+
+    // Soft-deleting a parent re-parents its children into its slot, so
+    // they stay live and reachable.
+    cmd(
+        &store,
+        "notes_update",
+        json!({ "id": cid, "payload": { "parent_note_id": pid } }),
+    )
+    .expect("re-nest");
+    cmd(&store, "notes_delete", json!({ "id": pid })).expect("delete parent");
+    // notes_get 404s soft-deleted rows, so a successful GET IS the
+    // liveness proof for the child.
+    let orphan = cmd(&store, "notes_get", json!({ "id": cid })).expect("child survives");
+    assert_eq!(
+        orphan["parent_note_id"],
+        Value::Null,
+        "the child was promoted into the deleted note's slot"
+    );
+    assert_eq!(orphan["folder_id"], json!(fa), "the child keeps its folder");
+}
+
+#[test]
+fn hashtags_match_the_desktop_regex() {
+    let store = store();
+    // Punctuation ends a token; a preceding word character kills the match
+    // (desktop: `(?<![\w-])#([\w-]+)`).
+    let note = cmd(
+        &store,
+        "notes_create",
+        json!({
+            "payload": {
+                "title": "Tags",
+                "body": "first #alpha, then #beta. mid-word#nope #gamma-stop #"
+            }
+        }),
+    )
+    .expect("note");
+    let tag_names: Vec<&str> = note["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        tag_names,
+        vec!["alpha", "beta", "gamma-stop"],
+        "punctuation ends a tag, hyphens stay part of it, no bare-# or mid-word matches"
+    );
+}
+
+#[test]
+fn task_updates_move_links_and_caps() {
+    let store = store();
+    let task = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "T" } }),
+    )
+    .expect("task");
+    let tid = task["id"].as_i64().unwrap();
+
+    // The linked-entity pair moves together: one half alone is a 422.
+    let err = cmd(
+        &store,
+        "tasks_update",
+        json!({ "id": tid, "payload": { "linked_entity_type": "entry" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422);
+    let both = cmd(
+        &store,
+        "tasks_update",
+        json!({
+            "id": tid,
+            "payload": { "linked_entity_type": "entry", "linked_entity_id": 7 }
+        }),
+    )
+    .expect("pair set");
+    assert_eq!(both["linked_entity_type"], "entry");
+    assert_eq!(both["linked_entity_id"], json!(7));
+
+    // A moved task lands at the END of its new sibling group (the position
+    // is service-managed on reparent, never a stale sibling slot).
+    let other_root = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "R" } }),
+    )
+    .expect("other root");
+    let orid = other_root["id"].as_i64().unwrap();
+    cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "R1", "parent_id": orid } }),
+    )
+    .expect("first child");
+    let moved = cmd(
+        &store,
+        "tasks_update",
+        json!({ "id": tid, "payload": { "parent_id": orid } }),
+    )
+    .expect("move under R");
+    assert_eq!(moved["parent_id"], json!(orid));
+    assert!(
+        moved["position"].as_f64().unwrap() >= 1.0,
+        "reparented task gets an end-of-group position"
+    );
+}
+
+#[test]
+fn pages_reject_oversized_bodies() {
+    let store = store();
+    let note = cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "N", "body": "b" } }),
+    )
+    .expect("note");
+    let nid = note["id"].as_i64().unwrap();
+    let huge = "x".repeat(1_000_001);
+    let err = cmd(
+        &store,
+        "notes_pages_create",
+        json!({ "noteId": nid, "payload": { "title": "Big", "body": huge } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422, "page bodies carry the 1M cap too");
+}
+
+#[test]
+fn search_results_carry_rank_updated_at_and_centered_snippets() {
+    let store = store();
+    create(
+        &store,
+        "2026-12-04",
+        Some("Chai log"),
+        "Drank masala chai today",
+    );
+    cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Chai recipe", "body": "Steep the chai leaves" } }),
+    )
+    .expect("note");
+    let hits = cmd(
+        &store,
+        "search_all",
+        json!({ "q": "chai", "offset": 0, "limit": 30, "mode": "keyword" }),
+    )
+    .expect("search");
+    let note_item = hits["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "note")
+        .expect("note hit");
+    assert!(
+        note_item["updated_at"].as_str().is_some(),
+        "note results carry updated_at"
+    );
+    assert!(
+        note_item["rank"].as_f64().is_some(),
+        "FTS hits carry a real bm25 rank"
+    );
+    // A long body's snippet is centred on the match, not the leading edge.
+    let long_body = format!("{}chai brews here{}", "a".repeat(500), "b".repeat(500));
+    cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Long", "body": long_body } }),
+    )
+    .expect("long note");
+    let centered = cmd(
+        &store,
+        "search_all",
+        json!({ "q": "brews", "offset": 0, "limit": 30, "mode": "keyword" }),
+    )
+    .expect("centered search");
+    let item = centered["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "note")
+        .expect("long note hit");
+    let snippet = item["snippet"].as_str().unwrap();
+    assert!(
+        snippet.contains("chai brews here"),
+        "the snippet is centred on the match: {snippet}"
+    );
+    assert!(snippet.starts_with('…'), "leading context is ellipsised");
 }
