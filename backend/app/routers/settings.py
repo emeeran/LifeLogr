@@ -356,6 +356,16 @@ async def update_storage_path(
     return {"status": "ok", **result}
 
 
+@router.get("/device-sync")
+async def get_device_sync() -> dict[str, Any]:
+    """Report the device-sync LAN listener state (Settings → Devices)."""
+    return {
+        "enabled": settings.ALLOW_DEVICE_SYNC,
+        "persisted": False,
+        "detail": "Session-scoped until the settings persistence layer gains a sync section.",
+    }
+
+
 @router.put("/device-sync")
 async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     """Toggle the device-sync LAN listener (D4, default off).
