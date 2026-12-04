@@ -318,5 +318,65 @@
     "command": "notes_decrypt",
     "method": "POST",
     "path": "/notes/{id}/decrypt"
+  },
+  {
+    "command": "entries_encrypt",
+    "method": "POST",
+    "path": "/entries/{id}/encryption/encrypt"
+  },
+  {
+    "command": "entries_encryption_status",
+    "method": "GET",
+    "path": "/entries/{id}/encryption/status"
+  },
+  {
+    "command": "notes_encrypt",
+    "method": "POST",
+    "path": "/notes/{id}/encryption/encrypt"
+  },
+  {
+    "command": "notes_encryption_status",
+    "method": "GET",
+    "path": "/notes/{id}/encryption/status"
+  },
+  {
+    "command": "encrypt_text",
+    "method": "POST",
+    "path": "/encryption/encrypt-text"
+  },
+  {
+    "command": "decrypt_text",
+    "method": "POST",
+    "path": "/encryption/decrypt-text"
+  },
+  {
+    "command": "applock_is_set",
+    "method": "GET",
+    "path": "/applock"
+  },
+  {
+    "command": "applock_set",
+    "method": "PUT",
+    "path": "/applock"
+  },
+  {
+    "command": "applock_verify",
+    "method": "POST",
+    "path": "/applock/verify"
+  },
+  {
+    "command": "events_notify_plan",
+    "method": "GET",
+    "path": "/events/notify/plan"
+  },
+  {
+    "command": "events_notify_stamped",
+    "method": "POST",
+    "path": "/events/notify/stamped"
+  },
+  {
+    "command": "wipe_device_data",
+    "method": "POST",
+    "path": "/settings/wipe-device"
   }
 ]

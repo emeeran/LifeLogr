@@ -365,6 +365,7 @@ fn system_integrity(store: State<'_, Store>) -> R {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // The store lives in the app's private data directory (the
             // plan's §6 storage rule: app sandbox only). Android maps this
@@ -440,9 +441,117 @@ pub fn run() {
             sync_media_sync_files,
             entries_decrypt,
             notes_decrypt,
+            entries_encrypt,
+            notes_encrypt,
+            entries_encryption_status,
+            notes_encryption_status,
+            encrypt_text,
+            decrypt_text,
+            applock_is_set,
+            applock_set,
+            applock_verify,
+            events_notify_plan,
+            events_notify_stamped,
+            wipe_device_data,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LifeLogr mobile");
+}
+
+// ── Encryption + applock + notify-plan + wipe (H5/G1/F4/G3): the crypto
+// and store logic live in the core's sync module; the shell exposes them
+// like any other command (no transport needed).
+
+async fn sync_local_command(app: tauri::AppHandle, command: &'static str, args: Value) -> R {
+    match tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<Store>();
+        lifelogr_mobile_core::sync::dispatch(&store, &NOOP_TRANSPORT, None, command, &args)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(e) => Err(WireError::internal(format!("command task failed: {e}"))),
+    }
+}
+
+#[tauri::command]
+async fn entries_encrypt(app: tauri::AppHandle, id: i64, passphrase: String) -> R {
+    sync_local_command(
+        app,
+        "entries_encrypt",
+        json!({ "id": id, "passphrase": passphrase }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn notes_encrypt(app: tauri::AppHandle, id: i64, passphrase: String) -> R {
+    sync_local_command(
+        app,
+        "notes_encrypt",
+        json!({ "id": id, "passphrase": passphrase }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn entries_encryption_status(app: tauri::AppHandle, id: i64) -> R {
+    sync_local_command(app, "entries_encryption_status", json!({ "id": id })).await
+}
+
+#[tauri::command]
+async fn notes_encryption_status(app: tauri::AppHandle, id: i64) -> R {
+    sync_local_command(app, "notes_encryption_status", json!({ "id": id })).await
+}
+
+#[tauri::command]
+async fn encrypt_text(app: tauri::AppHandle, text: String, passphrase: String) -> R {
+    sync_local_command(
+        app,
+        "encrypt_text",
+        json!({ "text": text, "passphrase": passphrase }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn decrypt_text(app: tauri::AppHandle, encrypted_text: String, passphrase: String) -> R {
+    sync_local_command(
+        app,
+        "decrypt_text",
+        json!({ "encrypted_text": encrypted_text, "passphrase": passphrase }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn applock_is_set(app: tauri::AppHandle) -> R {
+    sync_local_command(app, "applock_is_set", json!({})).await
+}
+
+#[tauri::command]
+async fn applock_set(app: tauri::AppHandle, passcode: String) -> R {
+    sync_local_command(app, "applock_set", json!({ "passcode": passcode })).await
+}
+
+#[tauri::command]
+async fn applock_verify(app: tauri::AppHandle, passcode: String) -> R {
+    sync_local_command(app, "applock_verify", json!({ "passcode": passcode })).await
+}
+
+#[tauri::command]
+async fn events_notify_plan(app: tauri::AppHandle) -> R {
+    sync_local_command(app, "events_notify_plan", json!({})).await
+}
+
+#[tauri::command]
+async fn events_notify_stamped(app: tauri::AppHandle, ids: Vec<i64>) -> R {
+    sync_local_command(app, "events_notify_stamped", json!({ "ids": ids })).await
+}
+
+#[tauri::command]
+async fn wipe_device_data(app: tauri::AppHandle) -> R {
+    sync_local_command(app, "wipe_device_data", json!({})).await
 }
 
 // ── Sync (Phase E) — the engine lives in the core; the shell owns the
@@ -453,6 +562,10 @@ pub fn run() {
 // ────────────────────────────────────────────────────────────────────────────
 
 use lifelogr_mobile_core::sync::transport::SyncTransport;
+
+mod noop_transport;
+use noop_transport::NoopTransport;
+static NOOP_TRANSPORT: NoopTransport = NoopTransport;
 use std::time::Duration;
 
 struct HttpTransport {

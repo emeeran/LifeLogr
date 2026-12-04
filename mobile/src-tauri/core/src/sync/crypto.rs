@@ -174,3 +174,18 @@ pub fn hex_eq(a: &str, b: &str) -> bool {
         .fold(0u8, |acc, (x, y)| acc | (x ^ y))
         == 0
 }
+
+/// Encrypt plaintext into the at-rest token format — `_encrypt`:
+/// base64(12-byte random nonce ‖ AES-256-GCM ct), empty AAD.
+pub fn encrypt_entry_token(plaintext: &[u8], key: &[u8; 32]) -> String {
+    let nonce = random_bytes(12);
+    let ct = aes_gcm_encrypt(key, &nonce, plaintext, &[]);
+    let mut raw = nonce;
+    raw.extend_from_slice(&ct);
+    b64().encode(&raw)
+}
+
+/// A fresh scrypt v2 salt: 16 random bytes in the wire form "v2:<b64>".
+pub fn fresh_v2_salt() -> String {
+    format!("{KDF_V2_PREFIX}{}", b64().encode(random_bytes(16)))
+}

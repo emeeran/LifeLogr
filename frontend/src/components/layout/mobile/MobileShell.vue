@@ -3,7 +3,7 @@
 // compose FAB + full-screen sheet host. Desktop chrome (sidebar, tool
 // drawer, splitter) is intentionally absent — capability flags hide the
 // desktop-only features inside the shared views themselves.
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUiStore } from '../../../stores/ui'
 import { Plus } from 'lucide-vue-next'
@@ -11,11 +11,17 @@ import MobileTabBar from './MobileTabBar.vue'
 import MobileSheetHost from './MobileSheetHost.vue'
 import SearchPalette from '../../search/SearchPalette.vue'
 import ErrorBoundary from '../../common/ErrorBoundary.vue'
+import LockGate from './LockGate.vue'
+import { syncMobileNotifications } from '../../../composables/useMobileNotifications'
 
 const ui = useUiStore()
 const route = useRoute()
 
 // FAB only on the Journal tab (G1: ≤2 taps from open to writing).
+// F4: re-arm event reminders from the store on every app start (schedules
+// die on reboot; the store is the source of truth).
+onMounted(syncMobileNotifications)
+
 const showCompose = computed(() => route.name === 'timeline' && !ui.showEditor)
 
 function compose() {
@@ -26,6 +32,8 @@ function compose() {
 
 <template>
   <div class="mobile-shell">
+    <!-- G1: the passcode gate sits above everything when a lock is set. -->
+    <LockGate />
     <main class="mobile-content">
       <ErrorBoundary>
         <router-view />

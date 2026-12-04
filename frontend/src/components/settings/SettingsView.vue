@@ -4,6 +4,7 @@ import { useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../stores/ui'
 import { isMobile } from '../../utils/runtime'
 import SyncPanel from '../layout/mobile/SyncPanel.vue'
+import SecurityPanel from '../layout/mobile/SecurityPanel.vue'
 import {
   CheckCircle2,
   AlertTriangle,
@@ -539,6 +540,8 @@ const showSyncPanel = isMobile
     <!-- The mobile sync surface (Phase E): pairing + sync cycles + conflict
          resolution, mounted above the tabs. -->
     <SyncPanel v-if="showSyncPanel" />
+    <!-- G1/G3: the app lock + storage + device wipe, mobile only. -->
+    <SecurityPanel v-if="showSyncPanel" />
     <div class="px-4 py-2.5 border-b border-border">
       <h2 class="text-xs font-semibold text-text-primary tracking-wide">
         Settings

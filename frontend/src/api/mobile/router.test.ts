@@ -81,7 +81,6 @@ describe('mobile router — route table', () => {
     ['GET', '/settings'],
     // Still desktop-only until the P4 crypto work: per-item note encryption
     // and backend-side recording capture.
-    ['POST', '/notes/9/encryption/encrypt'],
     ['POST', '/recordings/start'],
     ['POST', '/recordings/stop'],
     ['POST', '/media/from-path'],
@@ -91,6 +90,34 @@ describe('mobile router — route table', () => {
       status: 404,
     })
   })
+  it('routes on-phone encryption (H5) to the core commands', async () => {
+    // api/encryption.ts shapes: entries/notes encrypt + decrypt + status +
+    // the free-text selection tools all hit the mobile router now.
+    await req('/entries/9/encryption/encrypt', {
+      method: 'POST',
+      body: JSON.stringify({ passphrase: 'pw' }),
+    })
+    expect(invokeMock).toHaveBeenCalledWith('entries_encrypt', {
+      id: 9,
+      passphrase: 'pw',
+    })
+    await req('/notes/9/encryption/encrypt', {
+      method: 'POST',
+      body: JSON.stringify({ passphrase: 'pw' }),
+    })
+    expect(invokeMock).toHaveBeenCalledWith('notes_encrypt', { id: 9, passphrase: 'pw' })
+    await req('/entries/9/encryption/status')
+    expect(invokeMock).toHaveBeenCalledWith('entries_encryption_status', { id: 9 })
+    await req('/encryption/encrypt-text', {
+      method: 'POST',
+      body: JSON.stringify({ text: 'sel', passphrase: 'pw' }),
+    })
+    expect(invokeMock).toHaveBeenCalledWith('encrypt_text', {
+      text: 'sel',
+      passphrase: 'pw',
+    })
+  })
+
 })
 
 describe('mobile router — argument mapping', () => {

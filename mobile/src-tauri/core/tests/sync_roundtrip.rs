@@ -828,7 +828,7 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
 
     // The command surface is registered.
-    assert_eq!(COMMANDS.len(), 12);
+    assert_eq!(COMMANDS.len(), 24);
 
     // ── Phone-local writes BEFORE pairing (the outbox guarantees them) ──
     let created = lifelogr_mobile_core::commands::dispatch(
@@ -1502,4 +1502,184 @@ fn sync_engine_pushes_tasks_and_events_with_uuid_fks() {
         desk_child["completed_at"].as_str().is_some(),
         "completed_at is service-managed on the push"
     );
+}
+
+#[test]
+fn applock_encryption_notify_and_wipe() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+
+    // ── App lock: set, gate, verify (wrong + right). ──
+    let st = sync_cmd(&store, &transport, "applock_is_set", json!({}));
+    assert_eq!(st["is_set"], false);
+    let err = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        None,
+        "applock_set",
+        &json!({ "passcode": "123" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422, "a 3-char passcode is rejected");
+    sync_cmd(
+        &store,
+        &transport,
+        "applock_set",
+        json!({ "passcode": "4321" }),
+    );
+    let st = sync_cmd(&store, &transport, "applock_is_set", json!({}));
+    assert_eq!(st["is_set"], true);
+    let err = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        None,
+        "applock_verify",
+        &json!({ "passcode": "9999" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+    let ok = sync_cmd(
+        &store,
+        &transport,
+        "applock_verify",
+        json!({ "passcode": "4321" }),
+    );
+    assert_eq!(ok["verified"], true);
+
+    // ── Encryption round-trip on a synced entry (H5). ──
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let id = local_row_id(&store, "entries", "entry-one-uuid");
+    let st = sync_cmd(
+        &store,
+        &transport,
+        "entries_encryption_status",
+        json!({ "id": id }),
+    );
+    assert_eq!(st["is_encrypted"], false);
+    sync_cmd(
+        &store,
+        &transport,
+        "entries_encrypt",
+        json!({ "id": id, "passphrase": "hunter2" }),
+    );
+    let st = sync_cmd(
+        &store,
+        &transport,
+        "entries_encryption_status",
+        json!({ "id": id }),
+    );
+    assert_eq!(st["is_encrypted"], true);
+    let body: String = store
+        .conn()
+        .query_row("SELECT body FROM entries WHERE id = ?1", [id], |x| x.get(0))
+        .unwrap();
+    assert_ne!(body, "Drank masala chai", "the body is ciphertext");
+    // Decrypt with the wrong passphrase fails; the right one restores.
+    let err = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        None,
+        "entries_decrypt",
+        &json!({ "id": id, "passphrase": "nope" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422);
+    sync_cmd(
+        &store,
+        &transport,
+        "entries_decrypt",
+        json!({ "id": id, "passphrase": "hunter2" }),
+    );
+    let body: String = store
+        .conn()
+        .query_row("SELECT body FROM entries WHERE id = ?1", [id], |x| x.get(0))
+        .unwrap();
+    assert_eq!(body, "Drank masala chai");
+    // The FTS index followed encrypt + decrypt.
+    let hits = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "search_all",
+        &json!({ "q": "masala", "offset": 0, "limit": 10, "mode": "keyword" }),
+    )
+    .expect("search");
+    assert!(hits["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["id"].as_i64() == Some(id)));
+
+    // Free-text selection crypto (the editor's encrypt-selection tool).
+    let enc = sync_cmd(
+        &store,
+        &transport,
+        "encrypt_text",
+        json!({ "text": "secret selection", "passphrase": "pw" }),
+    );
+    let token = enc["encrypted"].as_str().unwrap();
+    let dec = sync_cmd(
+        &store,
+        &transport,
+        "decrypt_text",
+        json!({ "encrypted_text": token, "passphrase": "pw" }),
+    );
+    assert_eq!(dec["decrypted"], "secret selection");
+
+    // ── The notification plan (F4): catch-up + upcoming windows. ──
+    let created = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "events_create",
+        &json!({ "payload": {
+            "title": "Dentist", "start_at": "2026-12-10T09:00:00",
+            "notify_at": "2026-12-10T08:00:00"
+        } }),
+    )
+    .expect("event");
+    let ev_id = created["id"].as_i64().unwrap();
+    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
+    assert_eq!(
+        plan["upcoming"].as_array().unwrap().len(),
+        1,
+        "the future reminder is scheduled"
+    );
+    assert_eq!(plan["due"].as_array().unwrap().len(), 0);
+    // A passed unnotified reminder (inside the 24h grace) is due.
+    store
+        .conn()
+        .execute(
+            "UPDATE events SET notify_at = '2026-12-04T08:00:00' WHERE id = ?1",
+            [ev_id],
+        )
+        .unwrap();
+    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
+    assert_eq!(plan["due"].as_array().unwrap().len(), 1);
+    sync_cmd(
+        &store,
+        &transport,
+        "events_notify_stamped",
+        json!({ "ids": [ev_id] }),
+    );
+    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
+    assert_eq!(
+        plan["due"].as_array().unwrap().len(),
+        0,
+        "stamped reminders never re-fire"
+    );
+
+    // ── Wipe: everything local goes, the app lock stays. ──
+    sync_cmd(&store, &transport, "wipe_device_data", json!({}));
+    let entries: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM entries", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(entries, 0);
+    let st = sync_cmd(&store, &transport, "applock_is_set", json!({}));
+    assert_eq!(st["is_set"], true, "the app lock survives the wipe");
 }

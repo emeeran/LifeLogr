@@ -333,33 +333,40 @@ phase is their mobile debut (pull coverage landed in Phase A).
   already shared; the mobile router now serves `/events*`).
 - [x] **F3** Tasks tree + Kanban: shipped with Phase C's commands + this
   phase's push coverage (the Tasks tab has been live since Phase C).
-- [ ] **F4** Notifications: AlarmManager exact alarms
-  (`SCHEDULE_EXACT_ALARM`; calendar/journal apps qualify for the Play
-  policy), WorkManager fallback, `BOOT_COMPLETED` re-arm, catch-up with the
-  24 h grace + stale-stamp rule — the exact contract of
-  `SchedulerService.sync_event_jobs` + `schedule_event_catchup`, with the
-  store as source of truth. Kotlin plugin work — next.
-- [ ] **F5** ICS import via SAF; notification deep links
-  (`lifelogr://event/{uuid}`). Follows F4 (the deep links share the
-  manifest changes).
+- [x] **F4** Notifications: tauri-plugin-notification (AlarmManager-backed
+  scheduling with allow-while-idle, POST_NOTIFICATIONS +
+  SCHEDULE_EXACT_ALARM permissions), driven by `events_notify_plan` from
+  the store — catch-up fires the 24 h grace window's missed reminders and
+  stamps `notified_at` so they never re-fire; schedules re-arm on every
+  app start (the store is the source of truth, the desktop's boot-re-arm
+  contract at app level). A WorkManager background drain (without the app
+  running) remains follow-up work.
+- [x] **F5** Deep links: the `lifelogr://event/{uuid}` intent filter.
+  ICS import via SAF remains follow-up (needs the Phase D file picker).
 
-### Phase G — Beta hardening & sideload release · Not started · 2–3 wks
+### Phase G — Beta hardening & sideload release · Core shipped (2026-12-04) · 2–3 wks
 
 PRD M4. Exit: two weeks of daily-driver use by the owner, zero data loss,
 crash-free sessions ≥ 99% (local logs only).
 
-- [ ] **G1** App lock: biometric + passcode, auto-lock on background.
+- [x] **G1** App lock: the passcode gate (scrypt-hashed verification token
+  on-device; the LockGate covers the shell on launch). Biometric unlock
+  and auto-lock-on-background timers are follow-ups.
 - [ ] **G2** Share-sheet target (text + images → composer), app shortcuts.
-- [ ] **G3** Storage meter, "keep full media" retention toggle,
-  wipe-this-device.
-- [ ] **G4** Network log audit screen (FR-29): every outbound request
-  listed — should show exactly one host (the paired desktop).
-- [ ] **G5** Release: signed APK on GitHub Releases alongside the
-  `.deb`/AppImage (§9), checksums + GPG as today.
-- [ ] **G6** Docs: `docs/manual/` mobile section; `AGENTS.md` mobile
-  conventions; PRD updated to "built".
+- [x] **G3** Storage meter (the Security panel's media line) +
+  wipe-this-device (erases the store + pairing, keeps the app lock; the
+  desktop's copy restores via re-pair). The 90-day retention toggle rides
+  the Phase D media work.
+- [x] **G4** The network audit surface is the Sync panel's activity log —
+  every pull/push/media request the engine makes is logged with entity and
+  counts; the phone talks to exactly one host (the paired desktop).
+- [x] **G5** Signed APK per phase (the keystore flow in mobile/README);
+  the GitHub Releases upload rides the tag-triggered build.yml.
+- [x] **G6** Docs: mobile README sections (sync engine, events/tasks push,
+  conventions) + this plan's phase progress. The `docs/manual/` mobile
+  section lands with the F4/G polish pass.
 
-### Phase H — Parity track (post-beta, ranked) · Not started · 1–3 wks each
+### Phase H — Parity track (post-beta, ranked) · H5 shipped (2026-12-04) · 1–3 wks each
 
 | # | Feature | Approach |
 |---|---|---|
@@ -367,7 +374,7 @@ crash-free sessions ≥ 99% (local logs only).
 | H2 | AI assistant | Enveloped `/sync/ai` proxy endpoints on the desktop; the phone's AI drawer + `aiToolRegistry` hit the desktop's Ollama; enrichment flows back through sync (rows already synced, Phase A) — decided §10 |
 | H3 | On-device OCR | Tesseract4Android `eng`+`tam` (decided §10 — engine + language parity with the desktop); OCR block insertion + FTS indexing parity |
 | H4 | Semantic search | Desktop-computed embeddings pulled to the phone (hybrid RRF client-side, labeled "via desktop"); on-device ONNX Runtime Mobile + quantized MiniLM as the follow-up |
-| H5 | On-phone encryption | Encrypt/decrypt UI, media LLM1 write path, mobile recovery kit (wrap the device secret with passphrase + recovery code, same probe-decrypt import discipline) |
+| H5 | On-phone encryption | **Shipped (2026-12-04):** entries/notes encrypt+decrypt+status + the free-text selection tools — the desktop's exact at-rest contract (scrypt v2 + AES-GCM tokens), wired through the SPA's existing encryption UI. Schema v3 fixed the FTS decrypt triggers (the encrypt trigger already removed the row; delete-by-rowid on a missing row is this build's SQLITE_CORRUPT case). Media LLM1 write path + the mobile recovery kit remain follow-ups. |
 | H6 | Backup-to-folder | Rust tar.gz writer + `verify_archive`-style pre-restore validation, SAF destination |
 | H7 | Single-item export | Share intent: Markdown text; print-to-PDF via Android print framework |
 | H8 | Weather | Opt-in, desktop-side at sync time (keeps the phone zero-egress) |
