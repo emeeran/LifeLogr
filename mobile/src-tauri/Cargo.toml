@@ -1,0 +1,21 @@
+[package]
+name = "lifelogr-mobile"
+version = "0.21.2"
+edition = "2021"
+license = "MIT"
+description = "LifeLogr Android shell (Tauri v2) — typed wrappers over the on-device core"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The store + command surface: pure Rust, no Tauri types, host-testable.
+lifelogr-mobile-core = { path = "core" }
+
+# The mobile app's plugins stay deliberately minimal (PRD §12): camera,
+# microphone and notifications use Android intents / the shell, added with
+# Phase D/F — not baked in up front.
+

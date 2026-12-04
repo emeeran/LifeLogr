@@ -1,0 +1,95 @@
+//! The command surface: the single dispatch entry the Tauri shell wraps.
+//!
+//! Command names, argument names and response JSON mirror
+//! `frontend/src/api/mobile/router.ts` (the route table IS the contract) and
+//! the desktop's FastAPI response shapes. `mobile/route-manifest.json` pins
+//! the set; `tests/contract.rs` fails CI if the manifest and this module
+//! drift apart. Args arrive exactly as Tauri delivers them: one JSON object
+//! whose keys are the invoke argument names (e.g. `{"payload": {...}}`).
+
+pub mod drafts;
+pub mod entries;
+pub mod system;
+
+use serde_json::Value;
+
+use crate::error::{CmdResult, WireError};
+use crate::Store;
+
+/// Every command the core implements. Kept in route-manifest order and
+/// asserted against the manifest by the contract test.
+pub const COMMANDS: &[&str] = &[
+    "entries_list",
+    "entries_get",
+    "entries_create",
+    "entries_update",
+    "entries_delete",
+    "entries_restore",
+    "entries_purge",
+    "entries_trash",
+    "entries_trash_empty",
+    "entries_merge",
+    "entries_search",
+    "entries_calendar",
+    "entries_on_this_day",
+    "entries_stats",
+    "drafts_get",
+    "drafts_save",
+    "system_integrity",
+];
+
+/// Dispatch a command by name. The shell's typed wrappers build the same
+/// argument objects the tests build, so there is exactly one code path.
+pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
+    match command {
+        "entries_list" => entries::list(store, args),
+        "entries_get" => entries::get(store, args),
+        "entries_create" => entries::create(store, args),
+        "entries_update" => entries::update(store, args),
+        "entries_delete" => entries::delete(store, args),
+        "entries_restore" => entries::restore(store, args),
+        "entries_purge" => entries::purge(store, args),
+        "entries_trash" => entries::trash(store, args),
+        "entries_trash_empty" => entries::trash_empty(store),
+        "entries_merge" => entries::merge(store, args),
+        "entries_search" => entries::search(store, args),
+        "entries_calendar" => entries::calendar(store, args),
+        "entries_on_this_day" => entries::on_this_day(store),
+        "entries_stats" => entries::stats(store, args),
+        "drafts_get" => drafts::get(store),
+        "drafts_save" => drafts::save(store, args),
+        "system_integrity" => system::integrity(store),
+        other => Err(WireError::not_found(format!("unknown command: {other}"))),
+    }
+}
+
+// ── Argument helpers (invoke args are always a JSON object) ────────────────
+
+pub(crate) fn arg_i64(args: &Value, key: &str) -> Result<i64, WireError> {
+    args.get(key)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| WireError::validation(format!("missing or non-integer argument: {key}")))
+}
+
+pub(crate) fn arg_opt_i64(args: &Value, key: &str) -> Result<Option<i64>, WireError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| WireError::validation(format!("non-integer argument: {key}"))),
+    }
+}
+
+pub(crate) fn arg_str(args: &Value, key: &str) -> Result<String, WireError> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| WireError::validation(format!("missing or non-string argument: {key}")))
+}
+
+/// The `payload` object of POST/PATCH commands (router.ts wraps the body).
+pub(crate) fn arg_payload(args: &Value) -> Result<&Value, WireError> {
+    args.get("payload")
+        .ok_or_else(|| WireError::validation("missing argument: payload"))
+}

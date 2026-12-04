@@ -92,3 +92,6 @@ mobile/src-tauri/gen/android/*.iml
 mobile/src-tauri/gen/android/captures/
 mobile/src-tauri/gen/schemas/
 mobile/src-tauri/target/
+
+# Cargo workspace target dir (cargo builds at the workspace root, not per-crate)
+mobile/target/

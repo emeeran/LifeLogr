@@ -1,0 +1,19 @@
+[
+  { "command": "entries_list", "method": "GET", "path": "/entries" },
+  { "command": "entries_get", "method": "GET", "path": "/entries/{id}" },
+  { "command": "entries_create", "method": "POST", "path": "/entries" },
+  { "command": "entries_update", "method": "PATCH", "path": "/entries/{id}" },
+  { "command": "entries_delete", "method": "DELETE", "path": "/entries/{id}" },
+  { "command": "entries_restore", "method": "POST", "path": "/entries/{id}/restore" },
+  { "command": "entries_purge", "method": "DELETE", "path": "/entries/{id}/purge" },
+  { "command": "entries_trash", "method": "GET", "path": "/entries/trash" },
+  { "command": "entries_trash_empty", "method": "DELETE", "path": "/entries/trash" },
+  { "command": "entries_merge", "method": "POST", "path": "/entries/merge" },
+  { "command": "entries_search", "method": "GET", "path": "/entries/search" },
+  { "command": "entries_calendar", "method": "GET", "path": "/entries/calendar/{year}/{month}" },
+  { "command": "entries_on_this_day", "method": "GET", "path": "/entries/on-this-day" },
+  { "command": "entries_stats", "method": "GET", "path": "/entries/stats" },
+  { "command": "drafts_get", "method": "GET", "path": "/drafts" },
+  { "command": "drafts_save", "method": "PUT", "path": "/drafts" },
+  { "command": "system_integrity", "method": "GET", "path": "/system/integrity" }
+]
