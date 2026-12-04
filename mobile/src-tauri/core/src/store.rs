@@ -100,5 +100,58 @@ fn migrate(conn: &Connection) -> Result<(), WireError> {
             "schema version mismatch after migrate: {applied} != {SCHEMA_VERSION}"
         )));
     }
+    seed_builtin_templates(conn)?;
+    Ok(())
+}
+
+/// Seed the desktop's four built-in templates — the mirror of the desktop's
+/// every-boot `_seed_builtin_templates`.
+///
+/// Deliberately OUTSIDE the `user_version` gate: a store created by an
+/// earlier build (which had no seed) already carries `user_version = 1`,
+/// and an in-place app upgrade must still gain the built-ins — the gate
+/// would skip it forever (PR #32 review). Idempotent via the builtin count,
+/// and transactional so a crash mid-seed cannot leave a partial set the
+/// count check would then treat as complete.
+fn seed_builtin_templates(conn: &Connection) -> Result<(), WireError> {
+    let seeded: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM templates WHERE is_builtin = 1",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(WireError::from)?;
+    if seeded > 0 {
+        return Ok(());
+    }
+    // `&Connection` transaction (migrate runs at open, before any command
+    // touches the store — the guard is not yet shared).
+    let tx = conn.unchecked_transaction().map_err(WireError::from)?;
+    for (name, body) in [
+        (
+            "Daily Reflection",
+            "## How I'm feeling\n\n\n## What I did today\n\n\n## Grateful for\n\n",
+        ),
+        (
+            "Gratitude Journal",
+            "## Three things I'm grateful for\n\n1. \n2. \n3. \n\n## Why\n\n",
+        ),
+        (
+            "Travel Log",
+            "## Location\n\n\n## Highlights\n\n\n## Photos & Memories\n\n",
+        ),
+        (
+            "Weekly Review",
+            "## Wins this week\n\n\n## Challenges\n\n\n## Goals for next week\n\n",
+        ),
+    ] {
+        tx.execute(
+            "INSERT INTO templates (uuid, name, body, is_builtin) \
+             VALUES (lower(hex(randomblob(16))), ?1, ?2, 1)",
+            rusqlite::params![name, body],
+        )
+        .map_err(WireError::from)?;
+    }
+    tx.commit().map_err(WireError::from)?;
     Ok(())
 }
