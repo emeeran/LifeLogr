@@ -21,10 +21,10 @@ echo "Building mobile frontend (VITE_APP_PLATFORM=mobile, VITE_APP_VERSION=$VER,
 cd "$MOBILE_DIR/../frontend"
 
 if [ "$MODE" = "--dev" ]; then
-  # Dev server for `tauri android dev` — bind on all interfaces so a USB
-  # device on the same network can reach it (or use `adb reverse
-  # tcp:5173 tcp:5173`, which works regardless of the network).
-  VITE_APP_PLATFORM=mobile VITE_APP_VERSION="$VER" npx vite --host
+  # Dev server for `tauri android dev`. Loopback-only: a USB device reaches
+  # it through `adb reverse tcp:5173 tcp:5173`, which needs no network and
+  # never exposes the dev proxy (and its trusted-Host backend) to LAN peers.
+  VITE_APP_PLATFORM=mobile VITE_APP_VERSION="$VER" npx vite
 else
   VITE_APP_PLATFORM=mobile VITE_APP_VERSION="$VER" npm run build
 fi

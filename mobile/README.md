@@ -55,7 +55,7 @@ rustup target add aarch64-linux-android
 cargo install tauri-cli --version '^2'   # or: npm i -g @tauri-apps/cli
 
 # Generate the Android project + adaptive icons (gitignored under gen/)
-cd src-tauri && cargo tauri android init && cargo tauri icon ../../../desktop/src-tauri/icons/icon.png
+cd src-tauri && cargo tauri android init && cargo tauri icon ../../desktop/src-tauri/icons/icon.png
 
 # Build / run on a connected device (adb debugging on)
 cargo tauri android build            # -> universal APK under gen/android
@@ -73,4 +73,12 @@ Dev-server mode (`--dev`) runs `vite --host`; a USB device reaches it via
 - Adding a command: implement it in `core/src/commands/`, register it in
   `dispatch` + `COMMANDS`, add the row to `route-manifest.json`, and add the
   typed wrapper + `generate_handler!` entry in `src-tauri/src/main.rs`. The
-  contract test fails until all four agree.
+  Rust-side contract test fails until the first three agree (the vitest
+  check against `router.ts` lands with Phase C, per the plan §8).
+- **FTS5 update triggers differ per build**: the phone's bundled SQLite
+  requires the FTS5 `'delete'` command with OLD values (delete-by-rowid on
+  a content-changed row returns SQLITE_CORRUPT), while the desktop's
+  pysqlite3 rejects the command form. `mobile-store.sql` and
+  `backend/app/core/fts.py` each use their own working form — the shared
+  contract is "the index tracks insert/soft-delete/restore/update", not
+  the trigger bodies.

@@ -217,7 +217,11 @@ the host — what remains is the Android toolchain + device leg (B4).
   triggers keep the index in step through insert/soft-delete/restore —
   `mobile/src-tauri/core/tests/roundtrip.rs`. The §12 risk is retired. The
   core also caught and fixed a real drift: `mobile-store.sql` lacked the
-  desktop's `entries.word_count`.
+  desktop's `entries.word_count` — plus a subtler one: the phone's bundled
+  SQLite needs the FTS5 `'delete'`-command form in the UPDATE trigger
+  (delete-by-rowid on a content-changed row returns SQLITE_CORRUPT), the
+  exact opposite of the desktop's pysqlite3 constraint — the canonical
+  schema now carries the phone's form, with the divergence documented.
 - [x] **B3** **The SPA↔Rust contract round-trips**: 17 commands (the full
   entries surface + drafts + system integrity) return the desktop FastAPI
   response shapes verbatim — `EntryResponse`/`EntryListItem`/

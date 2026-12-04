@@ -344,11 +344,11 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
         .get("entry_date")
         .and_then(Value::as_str)
         .ok_or_else(|| WireError::validation("entry_date is required (YYYY-MM-DD)"))?;
-    if parse_date(entry_date).is_none() {
-        return Err(WireError::validation(
-            "entry_date must be a valid YYYY-MM-DD date",
-        ));
-    }
+    let day = parse_date(entry_date)
+        .ok_or_else(|| WireError::validation("entry_date must be a valid YYYY-MM-DD date"))?;
+    // Store the canonical zero-padded form: unpadded components would break
+    // the fixed-width string ordering the calendar range queries rely on.
+    let entry_date = util::format_date(day);
     let title = opt_string(payload.get("title"), "title", TITLE_MAX_CHARS)?;
     let body = match payload.get("body") {
         None | Some(Value::Null) => String::new(),
@@ -424,7 +424,12 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
     )
     .map_err(WireError::from)?;
     let id = tx.last_insert_rowid();
-    for tid in tag_ids {
+    // Duplicate ids in the payload are collapsed (the junction PK would
+    // reject a repeat).
+    let mut unique_tag_ids = tag_ids;
+    unique_tag_ids.sort_unstable();
+    unique_tag_ids.dedup();
+    for tid in unique_tag_ids {
         tx.execute(
             "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, ?2, lower(hex(randomblob(16))))",
             rusqlite::params![id, tid],
@@ -518,9 +523,23 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         .map_err(WireError::from)?;
     }
     if let Some(b) = &body {
+        // Encrypted rows count 0 (desktop rule: every read path reports 0
+        // for ciphertext bodies).
+        let encrypted: bool = tx
+            .query_row(
+                "SELECT is_encrypted FROM entries WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        let wc = if encrypted {
+            0
+        } else {
+            util::word_count(Some(b))
+        };
         tx.execute(
             "UPDATE entries SET body = ?1, word_count = ?2 WHERE id = ?3",
-            rusqlite::params![b, util::word_count(Some(b)), id],
+            rusqlite::params![b, wc, id],
         )
         .map_err(WireError::from)?;
     }
@@ -539,17 +558,33 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         .map_err(WireError::from)?;
     }
     if let Some(tags) = &tag_ids {
+        // Retained associations keep their rows untouched — a delete-and-
+        // reinsert would erase imported tracker readings
+        // (entry_tags.tracking_value) on every ordinary save. Duplicate ids
+        // in the payload are collapsed (the junction PK would reject them).
+        let new_ids: Vec<i64> = {
+            let mut v = tags.clone();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let keep = new_ids
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
         tx.execute(
-            "DELETE FROM entry_tags WHERE entry_id = ?1",
+            &format!("DELETE FROM entry_tags WHERE entry_id = ?1 AND tag_id NOT IN ({keep})"),
             rusqlite::params![id],
         )
         .map_err(WireError::from)?;
-        for tid in tags {
+        for tid in new_ids {
             tx.execute(
-                    "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, ?2, lower(hex(randomblob(16))))",
-                    rusqlite::params![id, tid],
-                )
-                .map_err(WireError::from)?;
+                "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, uuid) \
+                 VALUES (?1, ?2, lower(hex(randomblob(16))))",
+                rusqlite::params![id, tid],
+            )
+            .map_err(WireError::from)?;
         }
     }
     tx.execute(
@@ -623,6 +658,14 @@ pub fn purge(store: &Store, args: &Value) -> CmdResult {
         if !exists {
             return Err(WireError::not_found("Entry not found in trash"));
         }
+        // AGENTS.md: task links are polymorphic with no DB FK — clear them
+        // BEFORE the delete, or tasks keep pointing at a missing entry.
+        conn.execute(
+            "UPDATE tasks SET linked_entity_type = NULL, linked_entity_id = NULL \
+             WHERE linked_entity_type = 'entry' AND linked_entity_id = ?1",
+            [id],
+        )
+        .map_err(WireError::from)?;
         // FK ON DELETE CASCADE clears media/recordings/entry_events rows;
         // files don't exist on the phone until Phase D's media store lands.
         conn.execute("DELETE FROM entries WHERE id = ?1", [id])
@@ -694,6 +737,15 @@ pub fn trash(store: &Store, args: &Value) -> CmdResult {
 
 pub fn trash_empty(store: &Store) -> CmdResult {
     store.with(|conn| {
+        // Clear polymorphic task links first (see purge) — the links carry
+        // no DB FK and would otherwise dangle past the set delete.
+        conn.execute(
+            "UPDATE tasks SET linked_entity_type = NULL, linked_entity_id = NULL \
+             WHERE linked_entity_type = 'entry' AND linked_entity_id IN \
+             (SELECT id FROM entries WHERE is_deleted = 1)",
+            [],
+        )
+        .map_err(WireError::from)?;
         let purged = conn
             .execute("DELETE FROM entries WHERE is_deleted = 1", [])
             .map_err(WireError::from)?;
@@ -726,7 +778,7 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
     let mut guard = store.conn();
     // Reads and the merge plan happen on an immutable borrow; the writes
     // below need the guard mutable for the transaction.
-    let (survivor_id, source_ids, merged_body, merged_title, merged_mood, date) = {
+    let (survivor_id, source_ids, merged_body, merged_title, merged_mood) = {
         let conn: &Connection = &guard;
         let mut entries = Vec::new();
         for id in &unique {
@@ -754,10 +806,22 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
             .map(|(_, b)| b.as_str())
             .collect::<Vec<_>>()
             .join("\n\n---\n\n");
-        let merged_title = entries.iter().find_map(|(e, _)| e.title.clone());
-        let merged_mood = match &entries[0].0.mood {
-            Some(m) => Some(m.clone()),
-            None => entries[1..].iter().find_map(|(e, _)| e.mood.clone()),
+        // Desktop parity: Python's truthiness skips EMPTY strings too —
+        // only a non-empty title/mood from an earlier entry wins.
+        let merged_title = entries.iter().find_map(|(e, _)| {
+            e.title
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+        });
+        let merged_mood = match entries[0].0.mood.as_deref() {
+            Some(m) if !m.is_empty() => Some(m.to_owned()),
+            _ => entries[1..].iter().find_map(|(e, _)| {
+                e.mood
+                    .as_deref()
+                    .filter(|m| !m.is_empty())
+                    .map(str::to_owned)
+            }),
         };
         (
             survivor_id,
@@ -765,7 +829,6 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
             merged_body,
             merged_title,
             merged_mood,
-            date,
         )
     };
 
@@ -782,12 +845,23 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
         ],
     )
     .map_err(WireError::from)?;
-    // Union every source's tags onto the survivor.
+    // Union the MERGED entries' tags onto the survivor — strictly the
+    // selected ids, never every live entry on the date (an unrelated
+    // same-day entry's tags must not leak onto the survivor). The
+    // tracking_value rides along, so merged tracker readings survive.
+    let merged_ids = [survivor_id]
+        .into_iter()
+        .chain(source_ids.iter().copied())
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     tx.execute(
-        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, uuid) \
-         SELECT ?1, tag_id, lower(hex(randomblob(16))) FROM entry_tags \
-         WHERE entry_id IN (SELECT id FROM entries WHERE entry_date = ?2 AND is_deleted = 0)",
-        rusqlite::params![survivor_id, date],
+        &format!(
+            "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, tracking_value, uuid) \
+             SELECT ?1, tag_id, tracking_value, lower(hex(randomblob(16))) FROM entry_tags \
+             WHERE entry_id IN ({merged_ids})"
+        ),
+        rusqlite::params![survivor_id],
     )
     .map_err(WireError::from)?;
     // Re-point children so the merged entry keeps the day's media,
@@ -851,7 +925,10 @@ pub fn search(store: &Store, args: &Value) -> CmdResult {
              ORDER BY bm25(entries_fts) LIMIT {limit} OFFSET {offset}"
         );
         let items = match select_list_items(conn, &fts_sql, &[&fts_query as &dyn rusqlite::ToSql]) {
-            Ok(items) => {
+            // Zero hits is NOT final (desktop contract): a substring query
+            // like "cha" matches no FTS token but ILIKE finds "chai" — run
+            // the fallback on an empty result set, exactly like the desktop.
+            Ok(items) if !items.is_empty() => {
                 let total: i64 = conn
                     .query_row(
                         "SELECT COUNT(*) FROM entries_fts fts JOIN entries e ON e.id = fts.rowid \
@@ -862,7 +939,9 @@ pub fn search(store: &Store, args: &Value) -> CmdResult {
                     .unwrap_or(0);
                 (items, total)
             }
-            Err(_) => {
+            // An FTS error OR an empty FTS result both fall through to the
+            // LIKE fallback (the desktop's contract).
+            Err(_) | Ok(_) => {
                 let pattern = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
                 let like_sql = format!(
                     "SELECT e.id, e.entry_date, e.title, e.summary, e.mood, e.is_deleted, \
@@ -914,7 +993,13 @@ pub fn calendar(store: &Store, args: &Value) -> CmdResult {
         let mut items = Vec::new();
         for row in rows {
             let (entry, word_count) = row.map_err(WireError::from)?;
-            items.push(entry_json_calendar(conn, &entry, word_count.unwrap_or(0)));
+            // Encrypted rows report 0 (ciphertext is not words).
+            let wc = if entry.is_encrypted {
+                0
+            } else {
+                word_count.unwrap_or(0)
+            };
+            items.push(entry_json_calendar(conn, &entry, wc));
         }
         Ok(Value::Array(items))
     })
@@ -955,7 +1040,13 @@ pub fn on_this_day(store: &Store) -> CmdResult {
         let mut items = Vec::new();
         for row in rows {
             let (entry, word_count) = row.map_err(WireError::from)?;
-            items.push(entry_json_calendar(conn, &entry, word_count.unwrap_or(0)));
+            // Encrypted rows report 0 (ciphertext is not words).
+            let wc = if entry.is_encrypted {
+                0
+            } else {
+                word_count.unwrap_or(0)
+            };
+            items.push(entry_json_calendar(conn, &entry, wc));
         }
         Ok(Value::Array(items))
     })

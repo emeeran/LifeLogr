@@ -107,14 +107,14 @@ pub fn week_start(day: i64) -> i64 {
     day - weekday(day)
 }
 
-/// Today as a day number, from the system clock (UTC — the phone app is
-/// single-user local time; the stats window only needs a stable "today").
+/// Today as a day number, from the DEVICE-LOCAL calendar day (the desktop
+/// uses `date.today()`, i.e. local time — a UTC day boundary would shift
+/// streaks, weekly buckets and on-this-day by hours near midnight).
 pub fn today_days() -> i64 {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system clock before 1970")
-        .as_secs() as i64;
-    secs.div_euclid(86_400)
+    // Format→parse avoids the accessor-method availability differences
+    // between chrono feature sets; the format is fixed-width YYYY-MM-DD.
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    parse_date(&today).expect("chrono formats a valid calendar date")
 }
 
 #[cfg(test)]

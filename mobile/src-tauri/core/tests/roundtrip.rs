@@ -470,3 +470,280 @@ fn wire_errors_carry_status_and_detail() {
     .unwrap_err();
     assert_eq!(err.status, 422);
 }
+
+// ---------------------------------------------------------------------------
+// PR #29 review regressions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn merge_does_not_leak_unrelated_same_day_tags() {
+    let store = store();
+    let a = create(&store, "2026-12-04", Some("a"), "body a");
+    let b = create(&store, "2026-12-04", None, "body b");
+    let c = create(&store, "2026-12-04", Some("unrelated"), "body c");
+    {
+        // Raw SQL seeding needs the guard; create() above must NOT run
+        // inside it (it locks the store itself).
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO tags (name, is_tracker, uuid) VALUES ('mine', 0, lower(hex(randomblob(16))))",
+            [],
+        )
+        .expect("tag a");
+        conn.execute(
+            "INSERT INTO tags (name, is_tracker, uuid) VALUES ('theirs', 0, lower(hex(randomblob(16))))",
+            [],
+        )
+        .expect("tag b");
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, 1, lower(hex(randomblob(16))))",
+            [a["id"].as_i64().unwrap()],
+        )
+        .expect("tag on a");
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, 2, lower(hex(randomblob(16))))",
+            [c["id"].as_i64().unwrap()],
+        )
+        .expect("tag on c");
+    }
+
+    let merged = cmd(
+        &store,
+        "entries_merge",
+        json!({ "entryIds": [a["id"], b["id"]] }),
+    )
+    .expect("merge");
+    let tag_names: Vec<&str> = merged["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        tag_names,
+        vec!["mine"],
+        "only the merged entries' tags union onto the survivor"
+    );
+}
+
+#[test]
+fn search_falls_back_to_like_on_zero_fts_hits() {
+    let store = store();
+    create(
+        &store,
+        "2026-12-04",
+        Some("Chai"),
+        "Drank masala chai today",
+    );
+
+    // "cha" matches no FTS token (not a whole word) — the desktop contract
+    // falls back to ILIKE, which finds the substring.
+    let hits = cmd(
+        &store,
+        "entries_search",
+        json!({ "q": "cha", "offset": 0, "limit": 20 }),
+    )
+    .expect("search");
+    assert_eq!(
+        hits["total"], 1,
+        "partial-word queries must find substring matches"
+    );
+    assert_eq!(hits["items"][0]["title"], "Chai");
+}
+
+#[test]
+fn update_preserves_tracker_readings_and_dedups_tag_ids() {
+    let store = store();
+    let e = create(&store, "2026-12-04", Some("t"), "body");
+    let id = e["id"].as_i64().unwrap();
+    {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO tags (name, is_tracker, uuid) VALUES ('mood', 1, lower(hex(randomblob(16))))",
+            [],
+        )
+        .expect("tracker tag");
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, tracking_value, uuid) \
+             VALUES (?1, 1, '7/10', lower(hex(randomblob(16))))",
+            [id],
+        )
+        .expect("tracker reading");
+    }
+
+    // An ordinary save that RETAINS the tag must not erase the reading; a
+    // duplicated id in the payload must not fail the junction PK.
+    let updated = cmd(
+        &store,
+        "entries_update",
+        json!({ "id": id, "payload": { "body": "new body", "tag_ids": [1, 1] } }),
+    )
+    .expect("update");
+    let reading: String = store
+        .conn()
+        .query_row(
+            "SELECT tracking_value FROM entry_tags WHERE entry_id = ?1 AND tag_id = 1",
+            [id],
+            |r| r.get(0),
+        )
+        .expect("reading survives");
+    assert_eq!(reading, "7/10");
+    assert_eq!(updated["tags"].as_array().unwrap().len(), 1);
+
+    // Removing the tag does clear the association.
+    cmd(
+        &store,
+        "entries_update",
+        json!({ "id": id, "payload": { "tag_ids": [] } }),
+    )
+    .expect("update clears");
+    let n: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM entry_tags WHERE entry_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[test]
+fn encrypted_entries_report_zero_words_in_calendar() {
+    let store = store();
+    let e = create(&store, "2026-12-04", None, "words words words");
+    {
+        let conn = store.conn();
+        conn.execute(
+            "UPDATE entries SET is_encrypted = 1, word_count = 3 WHERE id = ?1",
+            [e["id"].as_i64().unwrap()],
+        )
+        .expect("encrypt");
+    }
+
+    let cal = cmd(
+        &store,
+        "entries_calendar",
+        json!({ "year": 2026, "month": 12 }),
+    )
+    .expect("cal");
+    assert_eq!(cal[0]["word_count"], 0, "ciphertext is not words");
+}
+
+#[test]
+fn purge_clears_task_links_to_the_entry() {
+    let store = store();
+    let e = create(&store, "2026-12-04", Some("t"), "body");
+    let id = e["id"].as_i64().unwrap();
+    {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO tasks (title, status, priority, position, linked_entity_type, linked_entity_id, uuid) \
+             VALUES ('linked task', 'todo', 'normal', 0.0, 'entry', ?1, lower(hex(randomblob(16))))",
+            [id],
+        )
+        .expect("linked task");
+    }
+
+    cmd(&store, "entries_delete", json!({ "id": id })).expect("delete");
+    cmd(&store, "entries_purge", json!({ "id": id })).expect("purge");
+    let link: (Option<String>, Option<i64>) = store
+        .conn()
+        .query_row(
+            "SELECT linked_entity_type, linked_entity_id FROM tasks",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("task row");
+    assert_eq!(link, (None, None), "the polymorphic link must not dangle");
+}
+
+#[test]
+fn trash_empty_clears_task_links_too() {
+    let store = store();
+    let e = create(&store, "2026-12-04", Some("t"), "body");
+    let id = e["id"].as_i64().unwrap();
+    {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO tasks (title, status, priority, position, linked_entity_type, linked_entity_id, uuid) \
+             VALUES ('linked task', 'todo', 'normal', 0.0, 'entry', ?1, lower(hex(randomblob(16))))",
+            [id],
+        )
+        .expect("linked task");
+    }
+    cmd(&store, "entries_delete", json!({ "id": id })).expect("delete");
+    let emptied = cmd(&store, "entries_trash_empty", json!({})).expect("empty");
+    assert_eq!(emptied["purged"], 1);
+    let link: (Option<String>, Option<i64>) = store
+        .conn()
+        .query_row(
+            "SELECT linked_entity_type, linked_entity_id FROM tasks",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("task row");
+    assert_eq!(link, (None, None));
+}
+
+#[test]
+fn unpadded_dates_are_stored_canonically() {
+    let store = store();
+    let e = create(&store, "2026-12-4", None, "body");
+    assert_eq!(e["entry_date"], "2026-12-04", "stored form is zero-padded");
+    // And the calendar range query finds it.
+    let cal = cmd(
+        &store,
+        "entries_calendar",
+        json!({ "year": 2026, "month": 12 }),
+    )
+    .expect("cal");
+    assert_eq!(cal.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn merge_prefers_nonempty_titles_and_orders_chronologically() {
+    let store = store();
+    // Created out of selection order: b is older (lower created_at tie is
+    // broken by id — insert order), a has an EMPTY title, b has the real one.
+    let b = create(&store, "2026-12-04", Some("real title"), "older body");
+    let a = create(&store, "2026-12-04", Some(""), "newer body");
+
+    let merged = cmd(
+        &store,
+        "entries_merge",
+        // Deliberately reversed: the caller's id order must not drive the
+        // merge's chronology (earliest created_at survives).
+        json!({ "entryIds": [a["id"], b["id"]] }),
+    )
+    .expect("merge");
+    assert_eq!(merged["title"], "real title", "an empty title must not win");
+    // Bodies concatenate chronologically: b (older) first.
+    assert_eq!(merged["body"], "older body\n\n---\n\nnewer body");
+    // The survivor is b — the earliest created row.
+    assert_eq!(merged["id"], b["id"]);
+}
+
+#[test]
+fn drafts_survive_a_real_restart() {
+    // A file-backed store: save, DROP the store entirely, reopen the same
+    // file — the draft must come back (the in-memory test proved nothing).
+    let dir = std::env::temp_dir().join(format!("lifelogr-draft-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let db = dir.join("lifelogr.db");
+    {
+        let store = Store::open(&db).expect("open");
+        cmd(
+            &store,
+            "drafts_save",
+            json!({ "payload": { "title": null, "body": "an unsent thought" } }),
+        )
+        .expect("save");
+    }
+    {
+        let store = Store::open(&db).expect("reopen");
+        let draft = cmd(&store, "drafts_get", json!({})).expect("read back");
+        assert_eq!(draft["body"], "an unsent thought");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

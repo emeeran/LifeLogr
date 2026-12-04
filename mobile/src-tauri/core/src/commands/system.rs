@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::error::CmdResult;
+use crate::error::{CmdResult, WireError};
 use crate::Store;
 
 struct Check {
@@ -39,20 +39,29 @@ pub fn integrity(store: &Store) -> CmdResult {
             Check { id: "db", label: "Database", status: "error", detail: quick }
         };
 
-        // PRAGMA foreign_key_check returns one row per violation.
-        let fk_violations: i64 = conn
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM pragma_foreign_key_check('entries')) \
-                 + (SELECT COUNT(*) FROM pragma_foreign_key_check('entry_tags')) \
-                 + (SELECT COUNT(*) FROM pragma_foreign_key_check('media'))",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(-1);
+        // PRAGMA foreign_key_check returns one row per violation across
+        // EVERY table (not just the three we happen to know about).
+        let mut fk_stmt = conn
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(WireError::from)?;
+        let fk_violations: i64 = fk_stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map(|rows| rows.filter_map(Result::ok).count() as i64)
+            .map_err(WireError::from)?;
         let fk_check = if fk_violations == 0 {
-            Check { id: "fk", label: "Referential integrity", status: "ok", detail: "no violations".into() }
+            Check {
+                id: "fk",
+                label: "Referential integrity",
+                status: "ok",
+                detail: "no violations".into(),
+            }
         } else {
-            Check { id: "fk", label: "Referential integrity", status: "error", detail: format!("{fk_violations} foreign key violation(s)") }
+            Check {
+                id: "fk",
+                label: "Referential integrity",
+                status: "error",
+                detail: format!("{fk_violations} foreign key violation(s)"),
+            }
         };
 
         let fts_present: bool = conn

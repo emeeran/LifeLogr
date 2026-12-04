@@ -13,7 +13,7 @@
 
 use lifelogr_mobile_core::{commands::dispatch, Store, WireError};
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Manager, State};
 
 type R = Result<Value, WireError>;
 
@@ -129,8 +129,13 @@ fn drafts_get(store: State<'_, Store>) -> R {
 }
 
 #[tauri::command]
-fn drafts_save(store: State<'_, Store>, payload: Value) -> R {
-    run(&store, "drafts_save", json!({ "payload": payload }))
+fn drafts_save(store: State<'_, Store>, title: Option<String>, body: String) -> R {
+    // router.ts sends top-level { title, body } — not a payload object.
+    run(
+        &store,
+        "drafts_save",
+        json!({ "payload": { "title": title, "body": body } }),
+    )
 }
 
 #[tauri::command]

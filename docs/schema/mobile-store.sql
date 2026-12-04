@@ -349,9 +349,16 @@ CREATE INDEX IF NOT EXISTS ix_entry_sentiments_updated ON entry_sentiments(updat
 
 -- ---------------------------------------------------------------------------
 -- FTS5 shadows — same contract as backend/app/core/fts.py: only live
--- (is_deleted = 0) plaintext (is_encrypted = 0) rows are indexed; UPDATE does
--- delete-by-rowid + INSERT rather than the FTS5 'delete' command (the bundled
--- SQLite build throws "SQL logic error" on it).
+-- (is_deleted = 0) plaintext (is_encrypted = 0) rows are indexed. The two
+-- builds need OPPOSITE update strategies: the desktop's pysqlite3 throws
+-- "SQL logic error" on the FTS5 'delete' command (hence delete-by-rowid in
+-- core/fts.py), while the phone's newer bundled SQLite returns
+-- SQLITE_CORRUPT on delete-by-rowid for a row whose content ALREADY
+-- changed (external-content tables consult the content row for delete
+-- tokens). The phone therefore uses the 'delete' command with the OLD
+-- values, which is the contract-correct external-content sync anyway.
+-- Soft-delete/restore triggers keep delete-by-rowid: their updates never
+-- touch title/body, so the tokens still match.
 -- ---------------------------------------------------------------------------
 
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
@@ -374,7 +381,8 @@ CREATE TRIGGER IF NOT EXISTS fts_entry_au AFTER UPDATE ON entries
 WHEN NEW.is_deleted = 0 AND OLD.is_deleted = 0
    AND NEW.is_encrypted = 0 AND OLD.is_encrypted = 0
 BEGIN
-    DELETE FROM entries_fts WHERE rowid = NEW.id;
+    INSERT INTO entries_fts(entries_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
     INSERT INTO entries_fts(rowid, title, body)
     VALUES (NEW.id, COALESCE(NEW.title, ''), NEW.body);
 END;
@@ -422,7 +430,8 @@ CREATE TRIGGER IF NOT EXISTS fts_note_au AFTER UPDATE ON notes
 WHEN NEW.is_deleted = 0 AND OLD.is_deleted = 0
    AND NEW.is_encrypted = 0 AND OLD.is_encrypted = 0
 BEGIN
-    DELETE FROM notes_fts WHERE rowid = NEW.id;
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
     INSERT INTO notes_fts(rowid, title, body)
     VALUES (NEW.id, COALESCE(NEW.title, ''), NEW.body);
 END;
