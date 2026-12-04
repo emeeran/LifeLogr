@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../../frontend/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "../scripts/build-frontend.sh --dev",
-    "beforeBuildCommand": "../scripts/build-frontend.sh"
+    "beforeDevCommand": "bash scripts/build-frontend.sh --dev",
+    "beforeBuildCommand": "bash scripts/build-frontend.sh"
   },
   "app": {
     "windows": [
@@ -23,7 +23,6 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["apk"],
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
