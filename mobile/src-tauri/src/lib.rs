@@ -163,6 +163,183 @@ fn templates_create(store: State<'_, Store>, payload: Value) -> R {
     dispatch_via(&store, "templates_create", json!({ "payload": payload }))
 }
 
+// ── Notes (Notes tab: rail, list, editor with tabbed pages) ─────────────────
+
+#[tauri::command]
+fn notes_list(
+    store: State<'_, Store>,
+    offset: i64,
+    limit: i64,
+    folder_id: Option<i64>,
+    is_pinned: Option<bool>,
+) -> R {
+    dispatch_via(
+        &store,
+        "notes_list",
+        json!({ "offset": offset, "limit": limit, "folderId": folder_id, "isPinned": is_pinned }),
+    )
+}
+
+#[tauri::command]
+fn notes_get(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "notes_get", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn notes_create(store: State<'_, Store>, payload: Value) -> R {
+    dispatch_via(&store, "notes_create", json!({ "payload": payload }))
+}
+
+#[tauri::command]
+fn notes_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "notes_update",
+        json!({ "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn notes_delete(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "notes_delete", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn notes_restore(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "notes_restore", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn notes_set_pinned(store: State<'_, Store>, id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "notes_set_pinned",
+        json!({ "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn notes_folders_list(store: State<'_, Store>) -> R {
+    dispatch_via(&store, "notes_folders_list", json!({}))
+}
+
+#[tauri::command]
+fn notes_folders_create(store: State<'_, Store>, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "notes_folders_create",
+        json!({ "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn notes_folders_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "notes_folders_update",
+        json!({ "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn notes_folders_delete(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "notes_folders_delete", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn notes_pages_create(store: State<'_, Store>, note_id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "notes_pages_create",
+        json!({ "noteId": note_id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn notes_pages_update(store: State<'_, Store>, note_id: i64, page_id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "notes_pages_update",
+        json!({ "noteId": note_id, "pageId": page_id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn notes_pages_delete(store: State<'_, Store>, note_id: i64, page_id: i64) -> R {
+    dispatch_via(
+        &store,
+        "notes_pages_delete",
+        json!({ "noteId": note_id, "pageId": page_id }),
+    )
+}
+
+// ── Tasks (Tasks tab: tree + Kanban) ────────────────────────────────────────
+
+#[tauri::command]
+fn tasks_list(
+    store: State<'_, Store>,
+    status: Option<String>,
+    include_done: Option<bool>,
+    include_deleted: Option<bool>,
+) -> R {
+    dispatch_via(
+        &store,
+        "tasks_list",
+        json!({ "status": status, "includeDone": include_done, "includeDeleted": include_deleted }),
+    )
+}
+
+#[tauri::command]
+fn tasks_get(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "tasks_get", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn tasks_create(store: State<'_, Store>, payload: Value) -> R {
+    dispatch_via(&store, "tasks_create", json!({ "payload": payload }))
+}
+
+#[tauri::command]
+fn tasks_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "tasks_update",
+        json!({ "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn tasks_delete(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "tasks_delete", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn tasks_restore(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "tasks_restore", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn tasks_reorder(store: State<'_, Store>, items: Value) -> R {
+    dispatch_via(&store, "tasks_reorder", json!({ "items": items }))
+}
+
+// ── Global search (Search tab palette) ──────────────────────────────────────
+
+#[tauri::command]
+fn search_all(
+    store: State<'_, Store>,
+    q: String,
+    offset: i64,
+    limit: i64,
+    mode: Option<String>,
+) -> R {
+    dispatch_via(
+        &store,
+        "search_all",
+        json!({ "q": q, "offset": offset, "limit": limit, "mode": mode }),
+    )
+}
+
 // ── Drafts + system ─────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -221,6 +398,28 @@ pub fn run() {
             tags_delete,
             templates_list,
             templates_create,
+            notes_list,
+            notes_get,
+            notes_create,
+            notes_update,
+            notes_delete,
+            notes_restore,
+            notes_set_pinned,
+            notes_folders_list,
+            notes_folders_create,
+            notes_folders_update,
+            notes_folders_delete,
+            notes_pages_create,
+            notes_pages_update,
+            notes_pages_delete,
+            tasks_list,
+            tasks_get,
+            tasks_create,
+            tasks_update,
+            tasks_delete,
+            tasks_restore,
+            tasks_reorder,
+            search_all,
             system_integrity,
         ])
         .run(tauri::generate_context!())

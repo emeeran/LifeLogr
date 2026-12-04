@@ -278,6 +278,35 @@ const deleteNotePage: Handler = async ({ params }) =>
   invoke('notes_pages_delete', { noteId: num(params.id), pageId: num(params.pageId) })
 
 // ---------------------------------------------------------------------------
+// Handlers — tasks (Phase C route-table extension: the Tasks tab previously
+// had no mobile routes at all and 404'd at the router level)
+// ---------------------------------------------------------------------------
+
+const listTasks: Handler = async ({ query }) =>
+  invoke('tasks_list', {
+    status: query.get('status'),
+    includeDone: query.get('include_done') === 'false' ? false : null,
+    includeDeleted: query.get('include_deleted') === 'true' ? true : null,
+  })
+
+const getTask: Handler = async ({ params }) => invoke('tasks_get', { id: num(params.id) })
+
+const createTask: Handler = async ({ body }) => invoke('tasks_create', { payload: body ?? {} })
+
+const updateTask: Handler = async ({ params, body }) =>
+  invoke('tasks_update', { id: num(params.id), payload: body ?? {} })
+
+const deleteTask: Handler = async ({ params }) => invoke('tasks_delete', { id: num(params.id) })
+
+const restoreTask: Handler = async ({ params }) =>
+  invoke('tasks_restore', { id: num(params.id) })
+
+const reorderTasks: Handler = async ({ body }) => {
+  const payload = (body ?? {}) as { items?: unknown[] }
+  return invoke('tasks_reorder', { items: payload.items ?? [] })
+}
+
+// ---------------------------------------------------------------------------
 // Route table
 // ---------------------------------------------------------------------------
 
@@ -349,6 +378,14 @@ const ROUTES: Route[] = [
   // without a fork (desktop backend ignores these paths).
   { method: 'GET', pattern: /^\/drafts$/, handler: getDraft },
   { method: 'PUT', pattern: /^\/drafts$/, handler: saveDraft },
+
+  { method: 'GET', pattern: /^\/tasks$/, handler: listTasks },
+  { method: 'POST', pattern: /^\/tasks$/, handler: createTask },
+  { method: 'POST', pattern: /^\/tasks\/reorder$/, handler: reorderTasks },
+  { method: 'GET', pattern: /^\/tasks\/(?<id>\d+)$/, handler: getTask },
+  { method: 'PATCH', pattern: /^\/tasks\/(?<id>\d+)$/, handler: updateTask },
+  { method: 'DELETE', pattern: /^\/tasks\/(?<id>\d+)$/, handler: deleteTask },
+  { method: 'POST', pattern: /^\/tasks\/(?<id>\d+)\/restore$/, handler: restoreTask },
 
   { method: 'GET', pattern: /^\/system\/integrity$/, handler: systemIntegrity },
   { method: 'GET', pattern: /^\/search$/, handler: globalSearch },

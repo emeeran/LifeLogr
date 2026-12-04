@@ -113,5 +113,115 @@
     "command": "templates_create",
     "method": "POST",
     "path": "/templates"
+  },
+  {
+    "command": "notes_list",
+    "method": "GET",
+    "path": "/notes"
+  },
+  {
+    "command": "notes_get",
+    "method": "GET",
+    "path": "/notes/{id}"
+  },
+  {
+    "command": "notes_create",
+    "method": "POST",
+    "path": "/notes"
+  },
+  {
+    "command": "notes_update",
+    "method": "PATCH",
+    "path": "/notes/{id}"
+  },
+  {
+    "command": "notes_delete",
+    "method": "DELETE",
+    "path": "/notes/{id}"
+  },
+  {
+    "command": "notes_restore",
+    "method": "POST",
+    "path": "/notes/{id}/restore"
+  },
+  {
+    "command": "notes_set_pinned",
+    "method": "POST",
+    "path": "/notes/{id}/pin"
+  },
+  {
+    "command": "notes_folders_list",
+    "method": "GET",
+    "path": "/notes/folders"
+  },
+  {
+    "command": "notes_folders_create",
+    "method": "POST",
+    "path": "/notes/folders"
+  },
+  {
+    "command": "notes_folders_update",
+    "method": "PATCH",
+    "path": "/notes/folders/{id}"
+  },
+  {
+    "command": "notes_folders_delete",
+    "method": "DELETE",
+    "path": "/notes/folders/{id}"
+  },
+  {
+    "command": "notes_pages_create",
+    "method": "POST",
+    "path": "/notes/{id}/pages"
+  },
+  {
+    "command": "notes_pages_update",
+    "method": "PATCH",
+    "path": "/notes/{id}/pages/{pageId}"
+  },
+  {
+    "command": "notes_pages_delete",
+    "method": "DELETE",
+    "path": "/notes/{id}/pages/{pageId}"
+  },
+  {
+    "command": "tasks_list",
+    "method": "GET",
+    "path": "/tasks"
+  },
+  {
+    "command": "tasks_get",
+    "method": "GET",
+    "path": "/tasks/{id}"
+  },
+  {
+    "command": "tasks_create",
+    "method": "POST",
+    "path": "/tasks"
+  },
+  {
+    "command": "tasks_update",
+    "method": "PATCH",
+    "path": "/tasks/{id}"
+  },
+  {
+    "command": "tasks_delete",
+    "method": "DELETE",
+    "path": "/tasks/{id}"
+  },
+  {
+    "command": "tasks_restore",
+    "method": "POST",
+    "path": "/tasks/{id}/restore"
+  },
+  {
+    "command": "tasks_reorder",
+    "method": "POST",
+    "path": "/tasks/reorder"
+  },
+  {
+    "command": "search_all",
+    "method": "GET",
+    "path": "/search"
   }
 ]
