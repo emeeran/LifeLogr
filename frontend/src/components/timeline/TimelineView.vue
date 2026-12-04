@@ -52,6 +52,9 @@ const virtualizer = useVirtualizer(
     getScrollElement: () => scrollEl.value,
     estimateSize: () => 100,
     overscan: 5,
+    // The viewport before the scroll element measures (first paint and the
+    // happy-dom test renderer): without it the initial range is empty.
+    initialRect: { width: 390, height: 844 },
     // Dynamic row heights: journal bodies vary 1-6 preview lines (and
     // thumbnails arrive async). The measureElement ref tracks each row's
     // real height; the fixed estimate alone made taller rows overlap
@@ -61,10 +64,12 @@ const virtualizer = useVirtualizer(
 )
 
 /// Row ref adapter: Vue's VNodeRef passes Element | ComponentPublicInstance
-/// | null; the virtualizer's measureElement takes Element | null and reads
-/// data-index off the node. (virtualizer is a Ref in the Vue binding.)
+/// | null; the virtualizer's measureElement takes Element | null. null is
+/// FORWARDED — virtual-core uses it to sweep disconnected rows out of the
+/// elements cache (unmount cleanup), so guarding it away would leak the
+/// cache. (virtualizer is a Ref in the Vue binding.)
 const measureRow = (el: Element | ComponentPublicInstance | null) => {
-  if (el instanceof Element) virtualizer.value.measureElement(el)
+  virtualizer.value.measureElement(el instanceof Element ? el : null)
 }
 
 // Lazy media thumbnail cache: entryId → first media URL
