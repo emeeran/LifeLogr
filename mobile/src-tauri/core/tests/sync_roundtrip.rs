@@ -182,6 +182,9 @@ struct FakeDesktop {
     next_desktop_id: i64,
     /// Test hook: re-serve every row regardless of cursor (idempotency).
     force_refull: bool,
+    /// Test hook: an older desktop — events/tasks changes 400 and pushes
+    /// reject (pre-Phase-A build).
+    reject_events_entities: bool,
     /// Entities already re-served in force_refull mode — the refull fires
     /// ONCE per entity so the pull loop's cursor still advances.
     refulled: std::collections::HashSet<String>,
@@ -192,6 +195,7 @@ impl FakeDesktop {
         let mut d = Self {
             pairing_device_name: String::new(),
             session: None,
+            reject_events_entities: false,
             refulled: std::collections::HashSet::new(),
             entities: HashMap::new(),
             tombstones: vec![],
@@ -514,6 +518,10 @@ impl FakeDesktop {
             let entity = change.get("entity").and_then(Value::as_str).unwrap_or("");
             let uuid = change.get("uuid").and_then(Value::as_str).unwrap_or("");
             self.push_results_seen.push(change.clone());
+            if self.reject_events_entities && (entity == "events" || entity == "tasks") {
+                results.push(json!({ "uuid": uuid, "status": "rejected" }));
+                continue;
+            }
             if entity != "entries" && entity != "notes" && entity != "events" && entity != "tasks" {
                 results.push(json!({ "uuid": uuid, "status": "rejected" }));
                 continue;
@@ -741,8 +749,14 @@ fn fake_post(
     let response = if path == "secret/media" {
         json!({ "secret_key": "desk-secret-key-1" })
     } else if path == "changes" {
-        let cursor = payload.get("cursor").and_then(Value::as_str).unwrap_or("");
         let entity = payload.get("entity").and_then(Value::as_str).unwrap_or("");
+        if d.reject_events_entities && (entity == "events" || entity == "tasks") {
+            return (
+                400,
+                json!({ "detail": format!("unknown entity: {entity}") }),
+            );
+        }
+        let cursor = payload.get("cursor").and_then(Value::as_str).unwrap_or("");
         let tomb_cursor = payload
             .get("tombstone_cursor")
             .and_then(Value::as_str)

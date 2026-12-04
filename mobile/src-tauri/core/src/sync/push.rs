@@ -22,6 +22,10 @@ use crate::store::Store;
 /// Outbox batch per request — the desktop's push is one transaction; 50 ops
 /// keeps the envelope and the conflict-resolution granularity small.
 const BATCH: i64 = 50;
+/// A "rejected" op (unsupported entity — an older desktop) parks after this
+/// many attempts instead of retrying every run; it stays queued so a
+/// desktop update can pick it up.
+const REJECT_PARK_ATTEMPTS: i64 = 5;
 
 /// Enqueue one outbox op (called inside the mutating command's own
 /// transaction — a crash between mutation and enqueue is impossible).
@@ -69,11 +73,11 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
             let mut stmt = conn
                 .prepare(
                     "SELECT id, entity, op, local_id, payload, base_updated_at \
-                     FROM sync_outbox ORDER BY id LIMIT ?1",
+                     FROM sync_outbox WHERE attempts < ?1 ORDER BY id LIMIT ?2",
                 )
                 .map_err(WireError::from)?;
             let mapped = stmt
-                .query_map([BATCH], |r| {
+                .query_map(rusqlite::params![REJECT_PARK_ATTEMPTS, BATCH], |r| {
                     Ok((
                         r.get(0)?,
                         r.get(1)?,
@@ -134,9 +138,8 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
                         mark_conflict(&conn, entity, *local_id, payload, base.as_deref())?;
                         dequeue(&conn, *outbox_id)?;
                     }
-                    _ => {
-                        // "missing" (desktop row gone) / "rejected"
-                        // (unsupported) — permanent for this op.
+                    "missing" => {
+                        // The desktop row is gone — permanent for this op.
                         let _ = uuid;
                         conn.execute(
                             "INSERT INTO sync_log (direction, entity, count, detail) \
@@ -145,6 +148,27 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
                         )
                         .map_err(WireError::from)?;
                         dequeue(&conn, *outbox_id)?;
+                    }
+                    _ => {
+                        // "rejected" — the DESKTOP VERSION doesn't support
+                        // this entity (an older build without events/tasks
+                        // push). The op PARKS: attempts++ and stays queued,
+                        // so a desktop update picks it up instead of the
+                        // phone silently dropping a queued write forever.
+                        conn.execute(
+                            "UPDATE sync_outbox SET attempts = attempts + 1 WHERE id = ?1",
+                            [outbox_id],
+                        )
+                        .map_err(WireError::from)?;
+                        conn.execute(
+                            "INSERT INTO sync_log (direction, entity, count, detail) \
+                             VALUES ('push-parked', ?1, 1, ?2)",
+                            rusqlite::params![
+                                entity,
+                                format!("op parked (unsupported on this desktop): {status}")
+                            ],
+                        )
+                        .map_err(WireError::from)?;
                     }
                 }
             }
