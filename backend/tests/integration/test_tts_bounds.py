@@ -35,6 +35,8 @@ def _install_fake_edge_tts(monkeypatch) -> dict:
 
     fake = SimpleNamespace(Communicate=FakeCommunicate, list_voices=_noop_list_voices)
     monkeypatch.setitem(sys.modules, "edge_tts", fake)
+    calls["communicate_cls"] = FakeCommunicate
+    calls["fake"] = fake
     return calls
 
 
@@ -90,7 +92,21 @@ class TestPrewarmTaskLifecycle:
     async def test_completed_prewarm_task_is_discarded(
         self, client: AsyncClient, tmp_path, monkeypatch
     ):
-        _install_fake_edge_tts(monkeypatch)
+        # DETERMINISTIC in-flight window: the fake synthesis blocks on a gate
+        # the test controls. The bare race (fast task completes + its discard
+        # callback runs before the in-flight assertion) made this test flake
+        # under CI load — the strong-reference claim needs the task provably
+        # still running at the assertion point.
+        gate = asyncio.Event()
+        calls = _install_fake_edge_tts(monkeypatch)
+
+        class GatedCommunicate(calls["communicate_cls"]):
+            async def stream(self):
+                await gate.wait()
+                async for chunk in super().stream():
+                    yield chunk
+
+        calls["fake"].Communicate = GatedCommunicate
         monkeypatch.setattr(tts.settings, "TTS_CACHE_DIR", tmp_path)
         tts._prewarm_tasks.clear()
 
@@ -99,6 +115,7 @@ class TestPrewarmTaskLifecycle:
         assert r.json() == {"cached": False}
         assert tts._prewarm_tasks, "the in-flight task must hold a strong reference"
 
+        gate.set()
         await _await_prewarm_tasks()
         assert not tts._prewarm_tasks, (
             "a completed prewarm task must be discarded, not kept for the process lifetime"
