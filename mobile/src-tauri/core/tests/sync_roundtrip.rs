@@ -105,7 +105,8 @@ fn crypto_matches_the_desktop_python() {
     // A wrong-length nonce must be a clean error, NOT a panic: the panic
     // would happen before the GCM tag check (no key needed to trigger it),
     // poison the sync RUN_LOCK and brick sync until restart.
-    let short_nonce = json!({ "v": 1, "nonce": b64str(b"AAAA"), "ct": b64str(&DESKTOP_ENVELOPE_CT) });
+    let short_nonce =
+        json!({ "v": 1, "nonce": b64str(b"AAAA"), "ct": b64str(&DESKTOP_ENVELOPE_CT) });
     assert!(crypto::open_envelope(&key, "7:1", &short_nonce).is_err());
     let long_nonce = [0u8; 16];
     let long = json!({ "v": 1, "nonce": b64str(&long_nonce), "ct": b64str(&DESKTOP_ENVELOPE_CT) });
@@ -476,7 +477,7 @@ impl FakeDesktop {
     /// after the first.
     fn bootstrap_page(&self, entity: &str, after_id: Option<&Value>) -> Value {
         let mut rows = self.entities.get(entity).cloned().unwrap_or_default();
-        let junction = rows.first().map_or(false, |r| r.get("id").is_none());
+        let junction = rows.first().is_some_and(|r| r.get("id").is_none());
         if junction {
             let key = |r: &Value| {
                 (
@@ -496,7 +497,7 @@ impl FakeDesktop {
             });
             let items: Vec<Value> = rows
                 .into_iter()
-                .filter(|r| after.map_or(true, |a| key(r) > a))
+                .filter(|r| after.is_none_or(|a| key(r) > a))
                 .take(200)
                 .collect();
             let next = items.last().map(|r| {
@@ -903,10 +904,7 @@ fn fake_media_get(
                 let last = served.len() - 1;
                 served[last] ^= 0xFF;
             }
-            let headers = vec![(
-                "x-sync-media-sha256".to_string(),
-                crypto::sha256_hex(blob),
-            )];
+            let headers = vec![("x-sync-media-sha256".to_string(), crypto::sha256_hex(blob))];
             (200, "image/jpeg".into(), headers, served)
         }
     }
@@ -1229,7 +1227,10 @@ fn skipped_parent_dependents_finish_the_run() {
     // With the bug this call never returns.
     let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
     let pulled = r["pulled"].as_i64().unwrap();
-    assert!(pulled >= 10, "everything but tags + dependents applied: {r}");
+    assert!(
+        pulled >= 10,
+        "everything but tags + dependents applied: {r}"
+    );
 
     let tags_local: i64 = store
         .conn()
@@ -1365,7 +1366,10 @@ fn sync_media_pull_verifies_digest() {
             |x| x.get(0),
         )
         .unwrap();
-    assert_eq!(still, 1, "the row keeps its last good state (missing→ready only on success)");
+    assert_eq!(
+        still, 1,
+        "the row keeps its last good state (missing→ready only on success)"
+    );
 
     std::fs::remove_dir_all(&dir).ok();
 }
