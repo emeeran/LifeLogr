@@ -25,9 +25,11 @@ OCR, embeddings) instead of being cut. The honest exceptions —
 screen-snipping, bulk import/export, audio denoise — are inherently desktop
 and are retained there.
 
-**Decisions needed from the owner:** the five in §10 (AI routing, OCR engine,
-calendar surface, distribution, semantic-search timing). Everything else is
-decided in this document.
+**Decisions:** all five §10 recommendations were accepted on 2026-12-04 —
+AI routes through the encrypted desktop proxy, Tesseract4Android OCR
+(`eng`+`tam`), a sixth Calendar tab, GitHub-Releases-first distribution,
+and desktop-computed embeddings before any on-device model. Everything
+else is decided in this document.
 
 ---
 
@@ -158,7 +160,7 @@ track. "Out" = not retained on Android (see §11).
 | | Enrichment (summary, sentiment, prompts, tag pills) | Desktop-side on sync; **sync rows: Phase A (done)** | A/H2 |
 | | Cloud AI provider (opt-in) | Opt-in on mobile later, with the egress-report warning pattern | H11 |
 | **Read-aloud** | Edge TTS + voice/rate/pitch controls | Android TTS engine (offline) with the same controls; Edge TTS as network opt-in | H1 / H11 |
-| **OCR** | Tesseract, `eng`/`tam`, auto-OCR on upload | **Desktop OCRs phone-pushed photos (Phase A, done)**; on-device engine (decision §10) | A / H3 |
+| **OCR** | Tesseract, `eng`/`tam`, auto-OCR on upload | **Desktop OCRs phone-pushed photos (Phase A, done)**; on-device Tesseract4Android `eng`+`tam` (§10) | A / H3 |
 | **Backup** | Local + Drive/OneDrive/Dropbox/Box/WebDAV | Phone data reaches every desktop backup via sync; direct-from-phone cloud backup deferred | E |
 | | Backup-to-folder | Rust `tar.gz` writer with the same verify-before-restore contract | H6 |
 | **Import/Export** | Diarium/Day One/Daylio/MD/JSON/native in; MD/HTML/PDF/`.diary`/Obsidian out | **Desktop-only by design** (FR-35); single-item share (Markdown) + print-to-PDF | H7 |
@@ -284,8 +286,8 @@ phase is their mobile debut (pull coverage landed in Phase A).
 - [ ] **F1** `events_*`/`tasks_*` commands + recurrence expansion ported to
   Rust (daily/weekly/monthly/yearly, interval, weekdays, until) with the
   desktop's unit tests mirrored.
-- [ ] **F2** Calendar UI on mobile (surface decision §10) with event chips,
-  agenda, colours; event editor as a sheet.
+- [ ] **F2** Calendar UI as a sixth bottom tab (Calendar, per §10) with
+  event chips, agenda, colours; event editor as a sheet.
 - [ ] **F3** Tasks tree + Kanban on mobile: `useTaskTree` reuse, subtree
   semantics, fractional reorder via long-press drag.
 - [ ] **F4** Notifications: AlarmManager exact alarms
@@ -318,8 +320,8 @@ crash-free sessions ≥ 99% (local logs only).
 | # | Feature | Approach |
 |---|---|---|
 | H1 | Read-aloud | Android TTS engine (offline): voice/rate/pitch controls, same player UI |
-| H2 | AI assistant | Enveloped `/sync/ai` proxy endpoints on the desktop; the phone's AI drawer + `aiToolRegistry` hit the desktop's Ollama; enrichment flows back through sync (rows already synced, Phase A) |
-| H3 | On-device OCR | Engine decision §10; OCR block insertion + FTS indexing parity (`eng`/`tam`) |
+| H2 | AI assistant | Enveloped `/sync/ai` proxy endpoints on the desktop; the phone's AI drawer + `aiToolRegistry` hit the desktop's Ollama; enrichment flows back through sync (rows already synced, Phase A) — decided §10 |
+| H3 | On-device OCR | Tesseract4Android `eng`+`tam` (decided §10 — engine + language parity with the desktop); OCR block insertion + FTS indexing parity |
 | H4 | Semantic search | Desktop-computed embeddings pulled to the phone (hybrid RRF client-side, labeled "via desktop"); on-device ONNX Runtime Mobile + quantized MiniLM as the follow-up |
 | H5 | On-phone encryption | Encrypt/decrypt UI, media LLM1 write path, mobile recovery kit (wrap the device secret with passphrase + recovery code, same probe-decrypt import discipline) |
 | H6 | Backup-to-folder | Rust tar.gz writer + `verify_archive`-style pre-restore validation, SAF destination |
@@ -433,7 +435,10 @@ mobile/
   (conventional commits, no AI co-author trailers, feature branches — `main`
   is protected).
 
-## 10. Decisions needed from the owner
+## 10. Decisions — settled 2026-12-04 (all recommendations accepted)
+
+The options and default columns stay as the audit trail; the accepted
+recommendation in each row is the recorded decision.
 
 | # | Decision | Options | Recommendation | Default if unanswered |
 |---|---|---|---|---|
