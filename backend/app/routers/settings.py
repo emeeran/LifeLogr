@@ -369,6 +369,24 @@ async def update_storage_path(
     return {"status": "ok", **result}
 
 
+@router.get("/device-sync")
+async def get_device_sync() -> dict[str, Any]:
+    """Report the device-sync LAN listener state (Settings → Devices).
+
+    ``listener_running`` reports what actually happened: a bind failure
+    (port taken, no LAN address) leaves the flag on but the listener dead —
+    the panel surfaces that instead of pretending sync is reachable.
+    """
+    from app.services.sync_listener import listener_running
+
+    return {
+        "enabled": settings.ALLOW_DEVICE_SYNC,
+        "listener_running": listener_running(),
+        "persisted": False,
+        "detail": "Session-scoped until the settings persistence layer gains a sync section.",
+    }
+
+
 @router.put("/device-sync")
 async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     """Toggle the device-sync LAN listener (D4, default off).
@@ -381,4 +399,16 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     settings.ALLOW_DEVICE_SYNC = bool(data.get("enabled"))
     ensure_sync_listener()
     persist_runtime_settings()
-    return {**sync_status(), "persisted": True}
+    status = sync_status()
+    # One response serves both settings surfaces: the newer Sync tab reads
+    # running/host/port, the older Devices panel reads listener_running/detail.
+    return {
+        **status,
+        "persisted": True,
+        "listener_running": status["running"],
+        "detail": (
+            "Sync listener is running."
+            if status["running"]
+            else "The listener is ENABLED but not running — check the logs (LAN address/port bind failure)."
+        ),
+    }

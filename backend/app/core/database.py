@@ -675,6 +675,36 @@ _COLUMN_MIGRATIONS = [
     # them; NULL afterwards also marks out-of-band SQL writes until the next
     # boot heals them.
     ("entries", "word_count", "ALTER TABLE entries ADD COLUMN word_count INTEGER"),
+    # Mobile-sync pull coverage for Calendar & Tasks + the desktop-computed
+    # enrichment rows (Android plan Phase A, docs/plans/
+    # 2026-12-04-android-plan.md §5): every synced entity needs (uuid,
+    # updated_at) for the keyset pull. events/tasks declared both at birth
+    # (plan D4), so these are skipped on every modern DB — they exist to
+    # converge a database that created the tables before the columns.
+    # entry_events/entry_prompts/entry_sentiments predate sync entirely.
+    # NULL rows are backfilled by the uuid/updated_at passes in _migrate_schema.
+    ("events", "uuid", "ALTER TABLE events ADD COLUMN uuid VARCHAR(36)"),
+    ("events", "updated_at", "ALTER TABLE events ADD COLUMN updated_at DATETIME"),
+    ("tasks", "uuid", "ALTER TABLE tasks ADD COLUMN uuid VARCHAR(36)"),
+    ("tasks", "updated_at", "ALTER TABLE tasks ADD COLUMN updated_at DATETIME"),
+    ("entry_events", "uuid", "ALTER TABLE entry_events ADD COLUMN uuid VARCHAR(36)"),
+    (
+        "entry_events",
+        "updated_at",
+        "ALTER TABLE entry_events ADD COLUMN updated_at DATETIME",
+    ),
+    ("entry_prompts", "uuid", "ALTER TABLE entry_prompts ADD COLUMN uuid VARCHAR(36)"),
+    (
+        "entry_prompts",
+        "updated_at",
+        "ALTER TABLE entry_prompts ADD COLUMN updated_at DATETIME",
+    ),
+    ("entry_sentiments", "uuid", "ALTER TABLE entry_sentiments ADD COLUMN uuid VARCHAR(36)"),
+    (
+        "entry_sentiments",
+        "updated_at",
+        "ALTER TABLE entry_sentiments ADD COLUMN updated_at DATETIME",
+    ),
 ]
 
 # Tables that get a hard-delete tombstone trigger (mobile sync FR-21). Maps
@@ -694,6 +724,15 @@ _TOMBSTONE_TABLES: dict[str, str] = {
     "entries": "id",
     "notes": "id",
     "note_folders": "id",
+    # Phase A (Android plan): events/tasks are soft-delete tables, but the
+    # purge endpoints (explicit purge + the daily trash sweep) hard-delete
+    # them — same reason entries/notes/note_folders are listed. The three
+    # enrichment tables only ever hard-delete (CASCADE on entry purge).
+    "events": "id",
+    "tasks": "id",
+    "entry_events": "id",
+    "entry_prompts": "id",
+    "entry_sentiments": "id",
 }
 
 _INDEX_MIGRATIONS = [
@@ -831,6 +870,27 @@ _INDEX_MIGRATIONS = [
         "ix_note_media_updated",
         "CREATE INDEX IF NOT EXISTS ix_note_media_updated ON note_media (updated_at, id)",
     ),
+    # Phase A (Android plan): keyset-pull ordering for the Calendar & Tasks
+    # entities + enrichment mirrors (same names the models declare, so a
+    # fresh DB and a migrated legacy DB converge on one shape).
+    ("ix_events_updated", "CREATE INDEX IF NOT EXISTS ix_events_updated ON events (updated_at, id)"),
+    ("ix_tasks_updated", "CREATE INDEX IF NOT EXISTS ix_tasks_updated ON tasks (updated_at, id)"),
+    (
+        "ix_entry_events_updated",
+        "CREATE INDEX IF NOT EXISTS ix_entry_events_updated ON entry_events (updated_at, id)",
+    ),
+    (
+        "ix_entry_prompts_updated",
+        "CREATE INDEX IF NOT EXISTS ix_entry_prompts_updated ON entry_prompts (updated_at, id)",
+    ),
+    (
+        "ix_entry_sentiments_updated",
+        "CREATE INDEX IF NOT EXISTS ix_entry_sentiments_updated ON entry_sentiments (updated_at, id)",
+    ),
+    # Non-unique uuid lookups (entries pattern — the ALTER-added column on a
+    # legacy DB carries no UNIQUE constraint).
+    ("ix_events_uuid", "CREATE INDEX IF NOT EXISTS ix_events_uuid ON events (uuid)"),
+    ("ix_tasks_uuid", "CREATE INDEX IF NOT EXISTS ix_tasks_uuid ON tasks (uuid)"),
 ]
 
 
@@ -1097,6 +1157,15 @@ async def _migrate_schema(conn: Any) -> None:
         "media",
         "voice_recordings",
         "templates",
+        # Phase A (Android plan): Calendar & Tasks + enrichment mirrors. The
+        # columns normally arrive via _COLUMN_MIGRATIONS above (or the models
+        # at create_all) — this loop is the every-boot NULL backfill that
+        # keeps rows written by out-of-band SQL visible to the pull.
+        "events",
+        "tasks",
+        "entry_events",
+        "entry_prompts",
+        "entry_sentiments",
     ):
         cols = {
             row[1]
@@ -1140,6 +1209,13 @@ async def _migrate_schema(conn: Any) -> None:
         ("note_media", "created_at"),
         ("entry_tags", "'1970-01-01 00:00:00'"),
         ("note_tags", "'1970-01-01 00:00:00'"),
+        # Phase A (Android plan): created_at where the table has one; the
+        # created_at-less entry_events gets the epoch (junction pattern).
+        ("events", "created_at"),
+        ("tasks", "created_at"),
+        ("entry_events", "'1970-01-01 00:00:00'"),
+        ("entry_prompts", "created_at"),
+        ("entry_sentiments", "created_at"),
     ):
         # f-string is safe by construction: `table`/`backfill` come from the
         # hardcoded list above, never from user input.
@@ -1186,7 +1262,10 @@ async def _migrate_schema(conn: Any) -> None:
 # migration run, so a partial/crashed run stays detectable on the next startup
 # (the previous, lower stamp remains; the idempotent migrations then re-run and
 # heal). NOTE: ``PRAGMA user_version`` is reserved for FTS-index rebuild tracking.
-_SCHEMA_VERSION = 7
+# v8: Calendar & Tasks + enrichment tables join the mobile-sync pull set —
+# uuid/updated_at columns, keyset indexes, tombstone triggers (Android plan
+# Phase A).
+_SCHEMA_VERSION = 8
 
 
 async def _stamp_schema_version(conn: Any) -> None:

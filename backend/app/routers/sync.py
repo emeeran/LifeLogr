@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import hmac as hmac_mod
 import mimetypes
-import secrets
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -37,19 +37,22 @@ def _sync_error(e: SyncError) -> HTTPException:
 
 @router.post("/pair/init")
 async def pair_init(payload: dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Generate a pairing code. Only reachable from loopback — the desktop's
-    own settings UI calls this; a LAN caller must never see the code."""
+    """Open a pairing window bound to a desktop-generated code.
+
+    Only the loopback caller (the desktop's own settings UI) ever receives
+    the code; a LAN caller gets the pairing id + salt and must read the code
+    off the desktop screen. The window's server-side state stores the
+    expected code-derived secret, so a LAN caller cannot self-pair with a
+    code of its choosing.
+    """
     host = (request.client.host if request.client else "") or ""
-    # secrets, never random: the 6-digit code is the root of the sync trust
-    # chain (everything the phone stores is derived from it), so it must not
-    # be predictable the way an MTR-seeded random.randint is.
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    result = await sync_service.pair_init(db, str(payload.get("device_name", "phone")))
-    # The code goes ONLY to loopback callers (the desktop's own settings UI);
-    # a LAN caller gets the pairing window + salt but never the code.
-    if host in ("127.0.0.1", "::1", "localhost"):
-        result["code"] = code
-    return result
+    from app.core.config import is_loopback_host
+
+    return await sync_service.pair_init(
+        db,
+        str(payload.get("device_name", "phone")),
+        loopback=is_loopback_host(host),
+    )
 
 
 @router.post("/pair/confirm")
@@ -120,7 +123,12 @@ async def secret_media(request: Request, x_sync_session: str = Header(default=""
 async def changes(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
-        result = await sync_service.changes(db, str(payload.get("cursor", "")), str(payload.get("entity", "")))
+        result = await sync_service.changes(
+            db,
+            str(payload.get("cursor", "")),
+            str(payload.get("entity", "")),
+            str(payload.get("tombstone_cursor", "")),
+        )
     except SyncError as e:
         raise _sync_error(e) from e
     return sync_service.seal_response(session_id, result)
@@ -139,6 +147,42 @@ async def media_manifest(request: Request, x_sync_session: str = Header(default=
     return sync_service.seal_response(session_id, {"items": await sync_service.media_manifest(db)})
 
 
+@router.post("/media/push")
+async def media_push(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Phone → desktop chunked media upload (protocol §media transfer).
+
+    Enveloped JSON (base64 chunks) rather than the raw-byte media-pull
+    deviation: pushes are 1 MiB chunks, small enough that the envelope's
+    ~33% base64 overhead beats a second HMAC-authenticated binary route.
+    Finalize responses may carry ``ocr_text`` — the desktop OCRs the image
+    on arrival so the phone can embed it in its entry body.
+
+    The session is validated BEFORE the request body is read (an
+    unauthenticated LAN caller cannot make this route buffer anything), and
+    the buffered body is capped at the push limit.
+    """
+    try:
+        await sync_service.validate_session(db, x_sync_session)
+    except SyncError as e:
+        raise _sync_error(e) from e
+    raw = await request.body()
+    if len(raw) > sync_service._PUSH_BODY_CAP_BYTES:
+        raise HTTPException(status_code=413, detail="push request body exceeds the cap")
+    try:
+        envelope = json.loads(raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail="request body is not JSON") from e
+    try:
+        payload, _device, _aad = await sync_service.open_session_envelope(db, x_sync_session, envelope)
+    except SyncError as e:
+        raise _sync_error(e) from e
+    try:
+        result = await sync_service.media_push(db, payload)
+    except SyncError as e:
+        raise _sync_error(e) from e
+    return sync_service.seal_response(x_sync_session, result)
+
+
 @router.post("/bootstrap/manifest")
 async def bootstrap_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)
@@ -150,7 +194,11 @@ async def bootstrap_entity(entity: str, request: Request, x_sync_session: str = 
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
         result = await sync_service.bootstrap_entity(
-            db, entity, int(payload.get("offset", 0)), int(payload.get("limit", 200))
+            db,
+            entity,
+            int(payload.get("offset", 0)),
+            int(payload.get("limit", 200)),
+            after_id=payload.get("after_id"),
         )
     except SyncError as e:
         raise _sync_error(e) from e

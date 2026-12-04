@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import { isMobile } from '../../../utils/runtime'
 import { useLocalStorage } from '@vueuse/core'
-import { HardDrive, FileUp, FileDown, Cloud, Wrench, ShieldCheck } from 'lucide-vue-next'
+import { HardDrive, FileUp, FileDown, Cloud, Wrench, ShieldCheck, Smartphone } from 'lucide-vue-next'
 import StoragePanel from '../panels/StoragePanel.vue'
 import ImportPanel from '../panels/ImportPanel.vue'
 import ExportPanel from '../panels/ExportPanel.vue'
 import BackupRestorePanel from '../panels/BackupRestorePanel.vue'
 import MaintenancePanel from '../panels/MaintenancePanel.vue'
 import SecurityPanel from '../panels/SecurityPanel.vue'
+import DevicesPanel from '../panels/DevicesPanel.vue'
 
 type ToastType = 'success' | 'error' | 'info'
 const emit = defineEmits<{ toast: [type: ToastType, message: string] }>()
@@ -22,10 +24,14 @@ const legacyPillIds: Record<string, string> = {
   diagnostics: 'maintenance',
 }
 
+// The Devices panel manages the desktop's pairing trust chain — its API
+// has no mobile-router routes, so the pill is desktop-only (a mobile tap
+// would mount a panel that can only error).
 const pills = [
   { id: 'import', label: 'Import', icon: FileUp },
   { id: 'export', label: 'Export', icon: FileDown },
   { id: 'backup-restore', label: 'Backup & Restore', icon: Cloud },
+  ...(isMobile ? [] : [{ id: 'devices', label: 'Devices', icon: Smartphone }]),
   { id: 'security', label: 'Security', icon: ShieldCheck },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
   { id: 'storage', label: 'Storage', icon: HardDrive },
@@ -94,6 +100,7 @@ function forward(type: ToastType, message: string) {
       v-else-if="activePill === 'backup-restore'"
       @toast="forward"
     />
+    <DevicesPanel v-else-if="activePill === 'devices'" @toast="forward" />
     <MaintenancePanel
       v-else-if="activePill === 'maintenance'"
       @toast="forward"

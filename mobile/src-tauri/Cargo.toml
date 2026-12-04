@@ -1,0 +1,30 @@
+[package]
+name = "lifelogr-mobile"
+version = "0.21.2"
+edition = "2021"
+license = "MIT"
+description = "LifeLogr Android shell (Tauri v2) — typed wrappers over the on-device core"
+
+[lib]
+name = "lifelogr_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The store + command surface: pure Rust, no Tauri types, host-testable.
+lifelogr-mobile-core = { path = "core" }
+# The sync engine's LAN transport: plain HTTP to the desktop listener (the
+# payload is AES-GCM enveloped end to end; TLS is defense-in-depth, not the
+# privacy boundary — sync-protocol.md §0). Blocking client inside
+# spawn_blocking: the engine is synchronous by design.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+
+# The mobile app's plugins stay deliberately minimal (PRD §12): camera,
+# microphone and notifications use Android intents / the shell, added with
+# Phase D/F — not baked in up front.
+

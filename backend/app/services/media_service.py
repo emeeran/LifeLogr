@@ -399,7 +399,12 @@ class MediaService:
         stored_name: str,
         file_size: int,
         caption: str | None,
+        sync_uuid: str | None = None,
     ) -> Media:
+        # ``sync_uuid`` lets a caller that owns a stable identity (the
+        # mobile-sync push) persist it in the SAME transaction as the row —
+        # a later UPDATE would leave a window where a crash strands a row
+        # the caller cannot recognise on retry (PR #28 review).
         media = Media(
             entry_id=entry_id,
             filename=safe_name,
@@ -407,6 +412,7 @@ class MediaService:
             file_size=file_size,
             storage_path=f"{media_type}s/{stored_name}",
             caption=caption,
+            uuid=sync_uuid,
         )
         self.db.add(media)
         await self.db.commit()
@@ -420,8 +426,13 @@ class MediaService:
         content_type: str,
         file_data: bytes,
         caption: str | None = None,
+        sync_uuid: str | None = None,
     ) -> Media:
-        """Store file on disk and create media record; reject > 25 MB."""
+        """Store file on disk and create media record; reject > 25 MB.
+
+        ``sync_uuid`` (optional) pins the row's mobile-sync identity
+        atomically with the insert instead of a follow-up commit.
+        """
         safe_name = self._validate_upload_meta(filename, content_type, len(file_data))
         check_signature(file_data, filename)
         entry = await get_entry_or_raise(self.db, entry_id, include_deleted=True)
@@ -461,6 +472,7 @@ class MediaService:
             stored_name,
             file_size,
             caption,
+            sync_uuid=sync_uuid,
         )
 
     async def upload_file(

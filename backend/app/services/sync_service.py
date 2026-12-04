@@ -17,7 +17,10 @@ changes.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import binascii
+import io
 import logging
 import hashlib
 import hmac as hmac_mod
@@ -26,25 +29,32 @@ import secrets
 import time
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from sqlalchemy import func, select, text
+from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.entry import Entry
+from app.models.entry_event import EntryEvent
+from app.models.event import Event
 from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
 from app.models.recording import VoiceRecording
+from app.models.reflection_prompt import EntryPrompt
+from app.models.sentiment import EntrySentiment
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
+from app.models.task import Task
 from app.models.template import Template
 from app.services.entry_service import _word_count
+from app.services.hashtag import extract_hashtags as _extract_hashtags_raw
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +62,32 @@ PBKDF2_ITERATIONS = 600_000
 SESSION_TTL_MINUTES = 60
 PAIRING_ATTEMPTS = 5
 PAIRING_WINDOW_MINUTES = 60
+
+
+async def _sync_note_tags(db: AsyncSession, note_id: int, tag_ids: list[int]) -> None:
+    """Replace a note's tag associations (the notes save path's rule)."""
+    await db.execute(
+        text("DELETE FROM note_tags WHERE note_id = :nid AND tag_id NOT IN :tids")
+        .bindparams(bindparam("tids", expanding=True)),
+        {"nid": note_id, "tids": tag_ids or [-1]},
+    )
+    for tid in tag_ids:
+        await db.execute(
+            text(
+                "INSERT OR IGNORE INTO note_tags (note_id, tag_id, uuid) "
+                "VALUES (:nid, :tid, lower(hex(randomblob(16))))"
+            ),
+            {"nid": note_id, "tid": tid},
+        )
+
+
+def extract_hashtag_names(body: str) -> list[str]:
+    """Unique `#token` names, first-seen order (hashtag.py's contract)."""
+    out: list[str] = []
+    for name in _extract_hashtags_raw(body):
+        if name not in out:
+            out.append(name)
+    return out
 
 
 class SyncError(Exception):
@@ -149,19 +185,57 @@ def _new_pairing_salt() -> str:
 # ---------------------------------------------------------------------------
 
 
-async def pair_init(db: AsyncSession, device_name: str) -> dict[str, Any]:
-    """Desktop displays the code + QR; this opens the pairing window."""
+async def pair_init(db: AsyncSession, device_name: str, *, loopback: bool) -> dict[str, Any]:
+    """Desktop displays the code + QR; this opens the pairing window.
+
+    The window is BOUND to the desktop-generated code: the state stores the
+    expected code-derived secret, and ``pair_confirm`` rejects any other
+    code. Without that binding, a LAN caller could start its own window and
+    self-pair with a code of its choosing (Sourcery review, PR #28) — the
+    displayed code was decorative. The code itself only ever returns to a
+    loopback caller (the desktop's own settings UI); LAN callers get the
+    pairing id + salt and must obtain the code from the desktop screen.
+
+    A LAN caller whose phone is pairing MANUALLY receives the ACTIVE
+    loopback-opened window (the one whose code the desktop is displaying)
+    instead of a fresh one — a phone-opened window could never confirm,
+    because its code is never shown anywhere. Without this, manual pairing
+    is dead: the phone would confirm the displayed code against its own
+    (different, invisible) window and always 401. The binding stays intact:
+    the returned window's expected secret still derives from the code on
+    the desktop's screen.
+    """
     global _active_pairing_id
 
+    if not loopback:
+        for pid, entry in _pairing_state.items():
+            if entry.get("loopback") and time.monotonic() - entry["created"] <= 300:
+                # The confirming phone's name replaces the placeholder the
+                # desktop UI opened the window with — the proof AND the
+                # stored device record must carry the phone's own name.
+                entry["device_name"] = device_name[:100]
+                return {
+                    "pairing_id": pid,
+                    "salt": entry["salt"],
+                    "device_name": entry["device_name"],
+                }
     pairing_id = secrets.token_hex(8)
     salt = _new_pairing_salt()
+    code = f"{secrets.randbelow(1_000_000):06d}"
     _pairing_state[pairing_id] = {
         "device_name": device_name[:100],
         "salt": salt,
         "created": time.monotonic(),
+        "loopback": loopback,
+        # The verifier the confirm step must match — derived from the code
+        # THIS desktop generated, never from the phone's claim.
+        "expected": derive_pairing_secret(code, salt),
     }
     _active_pairing_id = pairing_id
-    return {"pairing_id": pairing_id, "salt": salt}
+    result: dict[str, Any] = {"pairing_id": pairing_id, "salt": salt}
+    if loopback:
+        result["code"] = code
+    return result
 
 
 def active_pairing() -> dict[str, Any] | None:
@@ -194,17 +268,21 @@ def active_pairing() -> dict[str, Any] | None:
 async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str) -> dict[str, Any]:
     """Phone proved knowledge of the code → store the device (verifier only)."""
     global _active_pairing_id
-
     entry = _pairing_state.pop(pairing_id, None)
     if _active_pairing_id == pairing_id:
         _active_pairing_id = None
     if entry is None or time.monotonic() - entry["created"] > _PAIRING_WINDOW_SECONDS:
         raise SyncError(404, "pairing window expired — start again from the desktop")
     secret = derive_pairing_secret(code, entry["salt"])
+    if not hmac_mod.compare_digest(secret, entry["expected"]):
+        # Wrong code: only FAILED attempts consume the rate limit (successful
+        # pairings must never poison the window for a legitimate device).
+        if _rate_limited("pair"):
+            raise SyncError(429, "too many pairing attempts — try again later")
+        raise SyncError(401, "pairing code rejected")
     expected = proof_of(secret, f"{pairing_id}:{entry['device_name']}")
     if not hmac_mod.compare_digest(proof, expected):
-        # Only FAILED attempts consume the rate limit (successful pairings
-        # must never poison the window for a legitimate device).
+        # Correct code, bad proof — still a failed attempt.
         if _rate_limited("pair"):
             raise SyncError(429, "too many pairing attempts — try again later")
         raise SyncError(401, "pairing code rejected")
@@ -251,6 +329,25 @@ async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, 
             datetime.now(UTC) + timedelta(minutes=SESSION_TTL_MINUTES)
         ).isoformat(),
     }
+
+
+async def validate_session(
+    db: AsyncSession, session_id: str
+) -> tuple[dict[str, Any], SyncDevice]:
+    """Cheap pre-body session check (401 before any request body is read).
+
+    ``open_session_envelope`` still enforces the counter/replay guard once
+    the body is parsed; this split exists so heavy routes (media push) can
+    reject unauthenticated callers before buffering anything.
+    """
+    sess = _sessions.get(session_id)
+    if sess is None or time.monotonic() > sess["expires"]:
+        raise SyncError(401, "session expired — reopen")
+    device = (await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))).scalar_one()
+    if device.revoked_at is not None:
+        _sessions.pop(session_id, None)
+        raise SyncError(401, "device revoked")
+    return sess, device
 
 
 async def open_session_envelope(
@@ -329,6 +426,14 @@ def media_secret_key() -> str:
 # Pull: changes since cursor
 # ---------------------------------------------------------------------------
 
+# The synced entity set. Phase A of the Android plan (docs/plans/
+# android-build-plan.md §5 Phase A) extends it from the original journal+
+# notes core to the Calendar & Tasks entities and the desktop-computed
+# enrichment rows the phone displays read-only (summary/sentiment/prompt
+# pills, Diarium-imported per-entry events). Push (§push) still covers only
+# entries/notes: phone-side write paths for events/tasks land with the
+# mobile Phase F engine, and the field-group conflict contract for them is
+# designed there — pull + bootstrap + tombstones cover them fully now.
 _SYNC_TABLES: dict[str, Any] = {
     "entries": Entry,
     "tags": Tag,
@@ -341,6 +446,11 @@ _SYNC_TABLES: dict[str, Any] = {
     "media": Media,
     "voice_recordings": VoiceRecording,
     "templates": Template,
+    "events": Event,
+    "tasks": Task,
+    "entry_events": EntryEvent,
+    "entry_prompts": EntryPrompt,
+    "entry_sentiments": EntrySentiment,
 }
 
 
@@ -404,7 +514,8 @@ def _keyset_condition(entity: str, keys: tuple[str, ...]) -> str:
     return f"({entity}.updated_at > :cur) OR ({entity}.updated_at = :cur AND {' OR '.join(terms)})"
 
 
-async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
+async def changes(db: AsyncSession, cursor: str, entity: str,
+                   tombstone_cursor: str = "") -> dict[str, Any]:
     """All rows of `entity` after the cursor's (updated_at, key) + tombstones.
 
     Keyset pagination: order by ``(updated_at, tiebreaker)`` and resume
@@ -461,13 +572,25 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
                     d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
             items.append(d)
             last_updated = raw_updated
+    # Tombstones page on their own high-water mark when the phone sends one
+    # (Phase E engine); otherwise the legacy entity-cursor filter applies.
+    # max() of the two: a tombstone newer than the entity cursor but OLDER
+    # than the phone's processed mark must not re-deliver forever. The
+    # comparison runs on the SECOND-resolution serialized form (the response
+    # serializes deleted_at with isoformat, which drops zero microseconds —
+    # a raw column compare would strand the boundary row forever).
+    tomb_cur = max(cursor, tombstone_cursor)
     tomb = (
         await db.execute(
             select(SyncTombstone)
-            .where(text("sync_tombstones.deleted_at > :cur"))
+            .where(
+                text(
+                    "strftime('%Y-%m-%d %H:%M:%S', sync_tombstones.deleted_at) > :cur"
+                )
+            )
             .order_by(SyncTombstone.deleted_at)
             .limit(_TOMBSTONE_CAP)
-            .params({"cur": cursor})
+            .params({"cur": tomb_cur})
         )
     ).scalars().all()
     tomb_items = [
@@ -483,7 +606,7 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
         page_cursor = f"{last_updated}|" + ",".join(str(items[-1][k]) for k in keys)
     tomb_new = max((t["deleted_at"] for t in tomb_items), default="")
     return {"cursor": str(page_cursor), "items": items, "tombstones": tomb_items,
-            "tombstone_cursor": str(tomb_new) if page_cursor == cursor else ""}
+            "tombstone_cursor": str(tomb_new)}
 
 
 async def media_manifest(db: AsyncSession) -> list[dict[str, Any]]:
@@ -504,6 +627,284 @@ async def media_manifest(db: AsyncSession) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Media push (phone → desktop): chunked, resumable, sha256-verified
+# ---------------------------------------------------------------------------
+
+# Protocol chunks are 1 MiB; this is only a hard bound on one request body
+# (an enveloped JSON blob carrying base64), not a chunking requirement.
+_PUSH_CHUNK_CAP_BYTES = 4 * 1024 * 1024
+# Hard bound on the whole /media/push request body (envelope JSON): base64
+# inflates ~4/3, so this covers one maximum chunk with metadata headroom.
+_PUSH_BODY_CAP_BYTES = 8 * 1024 * 1024
+
+
+def _is_hex(value: str, length: int) -> bool:
+    return len(value) == length and all(c in "0123456789abcdef" for c in value)
+
+
+def _push_staging_paths(media_uuid: str) -> tuple[Path, Path]:
+    """Staging paths for an in-flight push, under ``DATA_DIR/tmp``.
+
+    Top-level files with the ``sync-push-`` prefix — the daily tmp sweep
+    (SchedulerService, 24 h min age) removes parts orphaned by a phone that
+    never finished, so a half-pushed photo can never wedge the desktop.
+    """
+    tmp = Path(settings.DATA_DIR) / "tmp"
+    return (
+        tmp / f"sync-push-{media_uuid}.part",
+        tmp / f"sync-push-{media_uuid}.meta.json",
+    )
+
+
+def _stage_private(path: Path) -> None:
+    """Create the staging file readable only by this user (0600).
+
+    Chunks of a (future) encrypted entry's attachment arrive as ciphertext
+    over the wire but are staged as cleartext parts until finalize; the
+    restrictive mode keeps other local users out of the window. Full
+    at-rest staging parity with the LLM1 codec lands with the Phase E media
+    sync engine (docs/plans/2026-12-04-android-plan.md §5 E4).
+    """
+    path.touch()
+    path.chmod(0o600)
+
+
+def _load_push_meta(part_path: Path, meta_path: Path) -> dict[str, Any]:
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SyncError(409, "push meta missing or unreadable — restart the push") from exc
+    if not part_path.exists():
+        raise SyncError(409, "push part vanished — restart the push")
+    return cast(dict[str, Any], meta)
+
+
+async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply one chunk of a phone → desktop media upload (protocol §push).
+
+    Hardening (PR #28 review): the announced size is capped at the media
+    limit BEFORE any staging, the chunk sha is verified before the encoded
+    length is decoded (so nothing oversized is materialised), malformed
+    base64 is a 422 rather than a 500, validation failures clear staging
+    while operational failures keep it (the phone may retry the finalize),
+    and the phone uuid is assigned in the upload's own transaction so a
+    crash can never strand an unrecognised row. When ``ocr_lang`` is set
+    and the file is an image, OCR runs on arrival and the text rides the
+    finalize response — and is recomputed on a retry's ``duplicate``
+    response, so a lost response never loses the text.
+    """
+    media_uuid = str(payload.get("uuid", "")).lower()
+    if not _is_hex(media_uuid, 32):
+        raise SyncError(400, "uuid must be 32 hex chars")
+    offset = payload.get("offset")
+    if not isinstance(offset, int) or offset < 0:
+        raise SyncError(400, "offset must be a non-negative integer")
+    chunk_b64 = str(payload.get("chunk_b64", ""))
+    # Reject the ENCODED length before decoding: an oversized chunk never
+    # reaches memory as bytes.
+    if len(chunk_b64) > (_PUSH_CHUNK_CAP_BYTES * 4 // 3 + 4):
+        raise SyncError(413, "chunk exceeds the push cap")
+    try:
+        chunk = base64.b64decode(chunk_b64, validate=False)
+    except (ValueError, binascii.Error) as exc:
+        raise SyncError(422, "chunk_b64 is not valid base64") from exc
+    chunk_sha = str(payload.get("chunk_sha256", ""))
+    if hashlib.sha256(chunk).hexdigest() != chunk_sha:
+        raise SyncError(409, "chunk sha256 mismatch — resend this chunk")
+
+    # Idempotency gate first: a finished push answers duplicate, whatever
+    # the phone sends afterwards (retry storms after a lost response).
+    existing = (
+        (await db.execute(select(Media).where(Media.uuid == media_uuid))).scalar_one_or_none()
+    )
+    if existing is not None:
+        result: dict[str, Any] = {"status": "duplicate", "id": existing.id}
+        # A lost finalize response must not lose the OCR text: recompute it
+        # on the retry (deterministic, idempotent, no storage needed). A
+        # retry restarts at offset 0, so the language arrives in the
+        # first-chunk meta — accept either level.
+        raw_meta = payload.get("meta")
+        retry_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        lang = payload.get("ocr_lang") or retry_meta.get("ocr_lang")
+        if existing.media_type == "image" and lang:
+            text = await _ocr_pushed_image(await _read_media_bytes(existing), str(lang))
+            if text is not None:
+                result["ocr_text"] = text
+        return result
+
+    part_path, meta_path = _push_staging_paths(media_uuid)
+    if offset == 0:
+        meta = payload.get("meta")
+        if not isinstance(meta, dict):
+            raise SyncError(400, "first chunk must carry the file meta")
+        entry_uuid = str(meta.get("entry_uuid", "")).lower()
+        size = meta.get("size")
+        file_sha = str(meta.get("sha256", ""))
+        filename = str(meta.get("filename", ""))
+        mime = str(meta.get("mime", ""))
+        if not _is_hex(entry_uuid, 32):
+            raise SyncError(400, "meta.entry_uuid must be 32 hex chars")
+        if not isinstance(size, int) or size <= 0:
+            raise SyncError(400, "meta.size must be a positive integer")
+        # Cap the ANNOUNCED size up front: otherwise a phone can make the
+        # desktop stage gigabytes in DATA_DIR/tmp before the upload
+        # pipeline's own cap ever runs (review: oversized pushes fill
+        # staging storage).
+        if size > settings.MAX_MEDIA_SIZE_BYTES:
+            raise SyncError(413, f"announced size exceeds the media cap ({settings.MAX_MEDIA_SIZE_BYTES} bytes)")
+        if not _is_hex(file_sha, 64):
+            raise SyncError(400, "meta.sha256 must be a 64-char hex digest")
+        if not filename or not mime:
+            raise SyncError(400, "meta.filename and meta.mime are required")
+        part_path.parent.mkdir(parents=True, exist_ok=True)
+        # A restart at offset 0 overwrites any earlier attempt wholesale.
+        part_path.write_bytes(b"")
+        _stage_private(part_path)
+        meta_path.write_text(
+            json.dumps(
+                {
+                    "entry_uuid": entry_uuid,
+                    "filename": filename,
+                    "mime": mime,
+                    "size": size,
+                    "sha256": file_sha,
+                    "caption": meta.get("caption"),
+                    "ocr_lang": meta.get("ocr_lang"),
+                }
+            )
+        )
+        _stage_private(meta_path)
+    meta = _load_push_meta(part_path, meta_path)
+
+    current = part_path.stat().st_size
+    if offset != current:
+        raise SyncError(409, f"offset mismatch: next expected chunk at {current}")
+    if current + len(chunk) > int(meta["size"]):
+        raise SyncError(409, "chunk overflows the announced size")
+    with part_path.open("ab") as fh:
+        fh.write(chunk)
+    received = part_path.stat().st_size
+    if received < int(meta["size"]):
+        return {"status": "partial", "received": received}
+
+    # Final chunk: verify the assembled whole, then reuse the desktop upload
+    # pipeline. Reads the ≤ 25 MiB part fully into memory — the same bound
+    # every desktop upload already pays.
+    data = part_path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != str(meta["sha256"]):
+        _discard_push_staging(part_path, meta_path)
+        raise SyncError(409, "whole-file sha256 mismatch — restart the push")
+    entry = (
+        (await db.execute(select(Entry).where(Entry.uuid == str(meta["entry_uuid"]))))
+        .scalar_one_or_none()
+    )
+    if entry is None:
+        _discard_push_staging(part_path, meta_path)
+        raise SyncError(409, "entry not found on the desktop — push the entry first")
+
+    from app.core.exceptions import MediaSizeError
+    from app.services.media_service import MediaService
+
+    try:
+        media = await MediaService(db).upload(
+            entry.id,
+            str(meta["filename"]),
+            str(meta["mime"]),
+            data,
+            caption=meta.get("caption"),
+            sync_uuid=media_uuid,
+        )
+    except (MediaSizeError, ValueError) as exc:
+        # Validation (bad signature, disallowed MIME, oversize): a permanent
+        # rejection — clear staging so the phone doesn't retry into the
+        # same wall forever.
+        _discard_push_staging(part_path, meta_path)
+        raise SyncError(422, f"upload rejected: {exc}") from exc
+    except Exception as exc:
+        # Operational (disk/DB hiccup): keep the staged chunks — the phone
+        # can retry the finalize without re-uploading.
+        logger.warning("sync: media push finalize failed (staging kept for retry)", exc_info=True)
+        raise SyncError(500, f"upload failed, retry the finalize: {exc}") from exc
+
+    _discard_push_staging(part_path, meta_path)
+    logger.info("sync: stored pushed media %s on entry %s", media_uuid, entry.id)
+
+    ocr_text: str | None = None
+    if media.media_type == "image" and meta.get("ocr_lang"):
+        ocr_text = await _ocr_pushed_image(data, str(meta["ocr_lang"]))
+    result = {"status": "stored", "id": media.id, "media_type": media.media_type}
+    if ocr_text is not None:
+        result["ocr_text"] = ocr_text
+    return result
+
+
+def _discard_push_staging(part_path: Path, meta_path: Path) -> None:
+    part_path.unlink(missing_ok=True)
+    meta_path.unlink(missing_ok=True)
+
+
+async def _read_media_bytes(media: Media) -> bytes:
+    """Read a stored media row's plaintext bytes (decrypting if LLM1)."""
+    path = settings.MEDIA_DIR / media.storage_path
+    if not path.is_file():
+        return b""
+    from app.services.media_crypto import decrypt_media
+
+    data = path.read_bytes()
+    if data[:4] == b"LLM1":
+        try:
+            return await asyncio.to_thread(decrypt_media, data, media.storage_path)
+        except Exception:
+            logger.warning("sync: could not decrypt media %s for re-OCR", media.uuid, exc_info=True)
+            return b""
+    return data
+
+
+# Pixel budget before OCR: a crafted huge-dimension image could otherwise
+# make Pillow/Tesseract consume unbounded memory/CPU (review: crafted image
+# stalls desktop OCR). Tesseract itself is the wall-clock risk; the wait_for
+# returns the request even if the worker thread lingers.
+_OCR_MAX_PIXELS = 30_000_000
+_OCR_TIMEOUT_SECONDS = 60
+
+
+async def _ocr_pushed_image(data: bytes, lang: str) -> str | None:
+    """OCR a phone-pushed image; never fatal (the upload is already stored).
+
+    Mirrors the graceful-degradation rule of the enrichment pipeline: a
+    missing tesseract binary or language pack logs a warning and the push
+    simply completes without OCR text — the phone embeds nothing, exactly
+    like the desktop SPA degrades when the OCR endpoint 500s.
+    """
+    from app.services.ocr_service import SUPPORTED_OCR_LANGS, ocr_image_bytes
+
+    if lang not in SUPPORTED_OCR_LANGS:
+        logger.warning("sync: ignoring push OCR request for unsupported lang %r", lang)
+        return None
+    try:
+        # Dimension guard first: PIL decodes the header cheaply; refuse to
+        # hand absurd images to Tesseract.
+        def _within_budget(file_data: bytes) -> bool:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(file_data)) as img:
+                return img.width * img.height <= _OCR_MAX_PIXELS
+
+        if not await asyncio.to_thread(_within_budget, data):
+            logger.warning("sync: skipping OCR of pushed media over the pixel budget")
+            return None
+        return await asyncio.wait_for(
+            asyncio.to_thread(ocr_image_bytes, data, lang), timeout=_OCR_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        logger.warning("sync: OCR of pushed media timed out after %ss", _OCR_TIMEOUT_SECONDS)
+        return None
+    except Exception:
+        logger.warning("sync: OCR of pushed media failed (tesseract unavailable?)", exc_info=True)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -531,10 +932,29 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
     delete); attachments/tags propagate phone→desktop via dedicated creates
     in a follow-up — the pull side already covers them fully.
     """
-    results = []
+    # Snapshot each row's PRE-BATCH updated_at: a phone edit touching two
+    # field groups arrives as two ops with the same base, and the first
+    # apply bumps updated_at — comparing against the live value would mark
+    # the second op a conflict against the phone's own earlier op.
+    pre_batch_updated: dict[tuple[str, str], Any] = {}
     for change in changes_in:
-        entity = change.get("entity")
-        uuid_ = change.get("uuid")
+        entity = str(change.get("entity") or "")
+        uuid_ = str(change.get("uuid") or "")
+        if entity in _SYNC_TABLES and uuid_:
+            row = (
+                await db.execute(
+                    select(_SYNC_TABLES[entity])
+                    .where(text(f"{entity}.uuid = :u"))
+                    .params({"u": uuid_})
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                pre_batch_updated[(entity, uuid_)] = getattr(row, "updated_at", None)
+
+    results: list[dict[str, Any]] = []
+    for change in changes_in:
+        entity = str(change.get("entity") or "")
+        uuid_ = str(change.get("uuid") or "")
         field_group = change.get("field_group")
         data = change.get("data", {})
         base = change.get("base_updated_at")
@@ -570,7 +990,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 results.append({"uuid": uuid_, "status": "missing"})
             continue
 
-        desktop_updated = getattr(row, "updated_at", None)
+        desktop_updated = pre_batch_updated.get((entity, uuid_), getattr(row, "updated_at", None))
         base_updated = base
         if desktop_updated is not None and base_updated and str(desktop_updated) > str(base_updated):
             # Both sides changed the same field group → conflict marker (§3):
@@ -596,6 +1016,28 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         # is desktop-side and not a push field group).
         if entity == "entries" and "body" in data:
             row.word_count = _word_count(getattr(row, "body", None))
+        if entity == "notes":
+            if "body" in data:
+                # Tags-in-text: the desktop's save path re-derives hashtag
+                # associations — a pushed body without the re-derivation
+                # would leave the desktop's note_tags stale.
+                from app.services.hashtag import resolve_tag_ids
+
+                names = extract_hashtag_names(getattr(row, "body", "") or "")
+                tag_ids = await resolve_tag_ids(db, names)
+                await _sync_note_tags(db, row.id, tag_ids)
+            if data.get("is_deleted") is True:
+                # The desktop's delete re-parents children into the deleted
+                # note's slot — mirror it so a pushed trash flag cannot leave
+                # children dangling under a hidden parent.
+                await db.execute(
+                    text(
+                        "UPDATE notes SET parent_note_id = "
+                        "(SELECT parent_note_id FROM notes WHERE id = :id) "
+                        "WHERE parent_note_id = :id"
+                    ),
+                    {"id": row.id},
+                )
         await db.flush()
         results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
     await db.commit()
@@ -619,24 +1061,51 @@ async def bootstrap_manifest(db: AsyncSession) -> dict[str, Any]:
     return {"entities": counts, "cursor": cursor}
 
 
-async def bootstrap_entity(db: AsyncSession, entity: str, offset: int, limit: int) -> dict[str, Any]:
+async def bootstrap_entity(
+    db: AsyncSession, entity: str, offset: int, limit: int, after_id: Any = None
+) -> dict[str, Any]:
+    """First-sync snapshot, paginated.
+
+    ``after_id`` is the delete-proof pagination mode: pages are keyed on
+    ``id > after_id``, so rows purged between pages can never shift the
+    window and strand a survivor (the offset mode is kept for the documented
+    v1 contract; the Phase E phone engine uses ``after_id``). The response
+    carries ``next_after_id`` — the last row's id — for the next call.
+    """
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")
-    rows = (
-        await db.execute(
-            select(model)
-            .where(text(f"{entity}.uuid IS NOT NULL"))
-            .order_by(text(f"{entity}.id"))
-            .offset(offset)
-            .limit(min(limit, 500))
-        )
-    ).scalars().all()
+    # Junction tables have no id column — their composite key drives the
+    # delete-proof pagination instead (same contract as the keyset pull).
+    keys = _KEYSET_KEYS.get(entity, ("id",))
+    stmt = select(model).where(text(f"{entity}.uuid IS NOT NULL"))
+    if after_id is not None:
+        if len(keys) == 1:
+            stmt = stmt.where(text(f"{entity}.{keys[0]} > :after_id")).params(
+                after_id=after_id
+            )
+        else:
+            pair = str(after_id).split(",")
+            if len(pair) == 2 and all(p.isdigit() for p in pair):
+                stmt = stmt.where(
+                    text(
+                        f"({entity}.{keys[0]} > :k0) OR "
+                        f"({entity}.{keys[0]} = :k0 AND {entity}.{keys[1]} > :k1)"
+                    )
+                ).params(k0=int(pair[0]), k1=int(pair[1]))
+        offset = 0
+    stmt = stmt.order_by(*(text(f"{entity}.{k}") for k in keys)).offset(offset).limit(min(limit, 500))
+    rows = (await db.execute(stmt)).scalars().all()
     items = []
+    next_after_id = None
     for r in rows:
         d = _row_to_dict(r, model)
         for k, v in d.items():
             if isinstance(v, (datetime, date)):
                 d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
         items.append(d)
-    return {"items": items, "offset": offset, "limit": limit}
+        if len(keys) == 1:
+            next_after_id = d.get("id", next_after_id)
+        else:
+            next_after_id = f"{d.get(keys[0])},{d.get(keys[1])}"
+    return {"items": items, "offset": offset, "limit": limit, "next_after_id": next_after_id}

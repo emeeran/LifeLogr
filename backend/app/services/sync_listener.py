@@ -159,3 +159,13 @@ def ensure_sync_listener() -> None:
 def sync_status() -> SyncStatus:
     """Current listener state for the settings API/UI."""
     return _listener.status()
+
+
+def listener_running() -> bool:
+    """Best-effort live state of the LAN listener.
+
+    ``running`` goes false when the server thread dies (e.g. the LAN port
+    was already taken), which is exactly the case the settings toggle must
+    not paper over: the flag says "on" while no phone can connect.
+    """
+    return _listener.running

@@ -1,0 +1,287 @@
+[
+  {
+    "command": "entries_list",
+    "method": "GET",
+    "path": "/entries"
+  },
+  {
+    "command": "entries_get",
+    "method": "GET",
+    "path": "/entries/{id}"
+  },
+  {
+    "command": "entries_create",
+    "method": "POST",
+    "path": "/entries"
+  },
+  {
+    "command": "entries_update",
+    "method": "PATCH",
+    "path": "/entries/{id}"
+  },
+  {
+    "command": "entries_delete",
+    "method": "DELETE",
+    "path": "/entries/{id}"
+  },
+  {
+    "command": "entries_restore",
+    "method": "POST",
+    "path": "/entries/{id}/restore"
+  },
+  {
+    "command": "entries_purge",
+    "method": "DELETE",
+    "path": "/entries/{id}/purge"
+  },
+  {
+    "command": "entries_trash",
+    "method": "GET",
+    "path": "/entries/trash"
+  },
+  {
+    "command": "entries_trash_empty",
+    "method": "DELETE",
+    "path": "/entries/trash"
+  },
+  {
+    "command": "entries_merge",
+    "method": "POST",
+    "path": "/entries/merge"
+  },
+  {
+    "command": "entries_search",
+    "method": "GET",
+    "path": "/entries/search"
+  },
+  {
+    "command": "entries_calendar",
+    "method": "GET",
+    "path": "/entries/calendar/{year}/{month}"
+  },
+  {
+    "command": "entries_on_this_day",
+    "method": "GET",
+    "path": "/entries/on-this-day"
+  },
+  {
+    "command": "entries_stats",
+    "method": "GET",
+    "path": "/entries/stats"
+  },
+  {
+    "command": "drafts_get",
+    "method": "GET",
+    "path": "/drafts"
+  },
+  {
+    "command": "drafts_save",
+    "method": "PUT",
+    "path": "/drafts"
+  },
+  {
+    "command": "system_integrity",
+    "method": "GET",
+    "path": "/system/integrity"
+  },
+  {
+    "command": "tags_list",
+    "method": "GET",
+    "path": "/tags"
+  },
+  {
+    "command": "tags_create",
+    "method": "POST",
+    "path": "/tags"
+  },
+  {
+    "command": "tags_update",
+    "method": "PATCH",
+    "path": "/tags/{id}"
+  },
+  {
+    "command": "tags_delete",
+    "method": "DELETE",
+    "path": "/tags/{id}"
+  },
+  {
+    "command": "templates_list",
+    "method": "GET",
+    "path": "/templates"
+  },
+  {
+    "command": "templates_create",
+    "method": "POST",
+    "path": "/templates"
+  },
+  {
+    "command": "notes_list",
+    "method": "GET",
+    "path": "/notes"
+  },
+  {
+    "command": "notes_get",
+    "method": "GET",
+    "path": "/notes/{id}"
+  },
+  {
+    "command": "notes_create",
+    "method": "POST",
+    "path": "/notes"
+  },
+  {
+    "command": "notes_update",
+    "method": "PATCH",
+    "path": "/notes/{id}"
+  },
+  {
+    "command": "notes_delete",
+    "method": "DELETE",
+    "path": "/notes/{id}"
+  },
+  {
+    "command": "notes_restore",
+    "method": "POST",
+    "path": "/notes/{id}/restore"
+  },
+  {
+    "command": "notes_set_pinned",
+    "method": "POST",
+    "path": "/notes/{id}/pin"
+  },
+  {
+    "command": "notes_folders_list",
+    "method": "GET",
+    "path": "/notes/folders"
+  },
+  {
+    "command": "notes_folders_create",
+    "method": "POST",
+    "path": "/notes/folders"
+  },
+  {
+    "command": "notes_folders_update",
+    "method": "PATCH",
+    "path": "/notes/folders/{id}"
+  },
+  {
+    "command": "notes_folders_delete",
+    "method": "DELETE",
+    "path": "/notes/folders/{id}"
+  },
+  {
+    "command": "notes_pages_create",
+    "method": "POST",
+    "path": "/notes/{id}/pages"
+  },
+  {
+    "command": "notes_pages_update",
+    "method": "PATCH",
+    "path": "/notes/{id}/pages/{pageId}"
+  },
+  {
+    "command": "notes_pages_delete",
+    "method": "DELETE",
+    "path": "/notes/{id}/pages/{pageId}"
+  },
+  {
+    "command": "tasks_list",
+    "method": "GET",
+    "path": "/tasks"
+  },
+  {
+    "command": "tasks_get",
+    "method": "GET",
+    "path": "/tasks/{id}"
+  },
+  {
+    "command": "tasks_create",
+    "method": "POST",
+    "path": "/tasks"
+  },
+  {
+    "command": "tasks_update",
+    "method": "PATCH",
+    "path": "/tasks/{id}"
+  },
+  {
+    "command": "tasks_delete",
+    "method": "DELETE",
+    "path": "/tasks/{id}"
+  },
+  {
+    "command": "tasks_restore",
+    "method": "POST",
+    "path": "/tasks/{id}/restore"
+  },
+  {
+    "command": "tasks_reorder",
+    "method": "POST",
+    "path": "/tasks/reorder"
+  },
+  {
+    "command": "search_all",
+    "method": "GET",
+    "path": "/search"
+  },
+  {
+    "command": "sync_pair",
+    "method": "POST",
+    "path": "/sync/pair"
+  },
+  {
+    "command": "sync_status",
+    "method": "GET",
+    "path": "/sync/status"
+  },
+  {
+    "command": "sync_forget",
+    "method": "POST",
+    "path": "/sync/forget"
+  },
+  {
+    "command": "sync_run_now",
+    "method": "POST",
+    "path": "/sync/run"
+  },
+  {
+    "command": "sync_log",
+    "method": "GET",
+    "path": "/sync/log"
+  },
+  {
+    "command": "sync_conflicts",
+    "method": "GET",
+    "path": "/sync/conflicts"
+  },
+  {
+    "command": "sync_conflict_resolve",
+    "method": "POST",
+    "path": "/sync/conflicts/{id}/resolve"
+  },
+  {
+    "command": "sync_media_status",
+    "method": "GET",
+    "path": "/sync/media/status"
+  },
+  {
+    "command": "sync_media_pull",
+    "method": "POST",
+    "path": "/sync/media/{uuid}/pull"
+  },
+  {
+    "command": "sync_media_sync_files",
+    "method": "POST",
+    "path": "/sync/media/files"
+  },
+  {
+    "command": "entries_decrypt",
+    "method": "POST",
+    "path": "/entries/{id}/decrypt"
+  },
+  {
+    "command": "notes_decrypt",
+    "method": "POST",
+    "path": "/notes/{id}/decrypt"
+  }
+]

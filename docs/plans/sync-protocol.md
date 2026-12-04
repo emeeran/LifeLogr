@@ -1,6 +1,10 @@
 # LifeLogr Sync Protocol (v1 draft)
 
-Status: Draft · 2026-11-20 · PRD M2 contract (`mobile/PRD-mobile.md` §7.5–7.6)
+Status: v1 implemented desktop-side (PBKDF2-fallback pairing, as approved) ·
+2026-11-20 · PRD M2 contract (`mobile/PRD-mobile.md` §7.5–7.6). Phase A
+(2026-12-04) extended the pull set to Calendar events, tasks and the
+enrichment mirrors, and implemented `POST /sync/media/push` (phone →
+desktop media with arrival OCR) — see `docs/plans/2026-12-04-android-plan.md`.
 
 One phone paired to one desktop (PRD N5). Transport: LAN (or Tailscale) HTTP
 to a second desktop listener bound to the LAN IP, gated behind a Settings
@@ -22,6 +26,11 @@ session key → AES-256-GCM envelope for every request/response body
 
 * **Pairing**: SPAKE2 over the QR payload / short code so the secret never
   crosses the wire (FR-23). Desktop rate-limits pairing attempts (5/hour).
+  The pairing window's server state stores a verifier of the
+  **desktop-generated** code, so a LAN caller that starts its own window
+  cannot self-pair with a code of its choosing — the displayed code is the
+  only one `pair_confirm` accepts. The code is returned to loopback
+  callers only (the desktop settings UI).
   If the Rust↔Python SPAKE2 interop vectors fail, the approved fallback is a
   PBKDF2-HMAC-SHA256 (600k) stretch of the 6-digit code with the same
   rate-limit — weaker than a PAKE, acceptable only on a trusted LAN.
@@ -78,7 +87,9 @@ envelope** — the LAN listener serves nothing else.
   "changes": {
     "entries": [], "tags": [], "entry_tags": [], "note_folders": [],
     "notes": [], "note_pages": [], "note_tags": [], "note_media": [],
-    "media": [], "voice_recordings": [], "reminders": [], "templates": []
+    "media": [], "voice_recordings": [], "templates": [],
+    "events": [], "tasks": [],
+    "entry_events": [], "entry_prompts": [], "entry_sentiments": []
   },
   "tombstones": [{ "entity": "media", "uuid": "…", "deleted_at": "…" }],
   "media_manifest": [{ "uuid": "…", "size": 12345, "sha256": "…", "has_thumb": true }]
@@ -147,7 +158,10 @@ then records the cursor.
 * `backend/app/models/sync.py`: `sync_devices`, `sync_tombstones`.
 * Add-only migration in `core/database.py:_migrate_schema`: `uuid` columns
   (+ backfill) on entries, tags, entry_tags, note_folders, notes, note_pages,
-  note_tags, note_media, media, voice_recordings, reminders, templates;
+  note_tags, note_media, media, voice_recordings, templates; plus the
+  Phase A additions (2026-12): events, tasks, entry_events, entry_prompts,
+  entry_sentiments — Calendar & Tasks parity and the desktop-computed
+  enrichment rows the phone displays read-only;
   `created_at`/`updated_at` on every sync-able table (schema v7 added
   `updated_at` + keyset indexes to media, voice_recordings, note_media,
   entry_tags, note_tags and tags — the cursor needs them).

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "src-tauri/core"]
+# Tests and host builds target the pure core by default; the Tauri shell
+# crate needs the Android toolchain (or webkit2gtk on Linux) to link, so it
+# stays out of the default member set until Phase B4 wires the SDK up.
+default-members = ["src-tauri/core"]
+
+[profile.release]
+# The core's SQLite work is small and branchy — size over speed here keeps
+# the APK lean (the plan's 35–60 MB budget, §6).
+opt-level = "s"
+
+[profile.dev.package."*"]
+# The sync engine's KDFs are deliberately expensive (PBKDF2 600k, scrypt
+# 32 MiB). Unoptimized debug builds turn one derivation into ~30s, so the
+# test suite would take minutes — optimize dependencies (the crypto crates
+# are the hot path) while keeping the workspace's own crates debuggable.
+opt-level = 2
+

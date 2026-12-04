@@ -3,7 +3,7 @@ import { ref, computed, nextTick, defineAsyncComponent, provide, watch } from 'v
 import { useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../stores/ui'
 import { isMobile } from '../../utils/runtime'
-import SyncDebug from '../layout/mobile/SyncDebug.vue'
+import SyncPanel from '../layout/mobile/SyncPanel.vue'
 import {
   CheckCircle2,
   AlertTriangle,
@@ -528,11 +528,17 @@ function showToast(type: 'success' | 'error' | 'info', message: string) {
 }
 
 provide('settings-highlight', highlightKey)
+
+// Phase E shipped the sync engine: the real panel (pair / sync / conflicts)
+// mounts for every mobile build. Desktop builds never see it — the desktop
+// is the sync SERVER (its own Devices panel lives in the Data tab).
+const showSyncPanel = isMobile
 </script>
 <template>
   <div class="flex flex-col h-full">
-    <!-- P4 live-test harness: dev mobile builds only (real Sync screen is P5). -->
-    <SyncDebug v-if="isMobile" />
+    <!-- The mobile sync surface (Phase E): pairing + sync cycles + conflict
+         resolution, mounted above the tabs. -->
+    <SyncPanel v-if="showSyncPanel" />
     <div class="px-4 py-2.5 border-b border-border">
       <h2 class="text-xs font-semibold text-text-primary tracking-wide">
         Settings
