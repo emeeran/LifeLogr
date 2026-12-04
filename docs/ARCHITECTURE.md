@@ -788,11 +788,11 @@ the override file and moves the directory (carrying `.secret_key`).
 | `run` | `uv run uvicorn app.main:app --reload` (dev server). |
 | `test` | Backend `pytest`. |
 | `lint` | `ruff check` + `mypy` (strict). |
-| `bump V=x.y.z` | Bump version in **all five** sources (see below). |
-| `check-version` | Fail if the five versions drift. |
+| `bump V=x.y.z` | Bump version in **all seven** sources (see below). |
+| `check-version` | Fail if the seven versions drift. |
 | `clean` | Remove caches. |
 
-### Versioning (5 sources, kept in sync)
+### Versioning (7 sources, kept in sync)
 
 `make bump V=x.y.z` updates:
 
@@ -801,6 +801,8 @@ the override file and moves the directory (carrying `.secret_key`).
 3. `desktop/src-tauri/Cargo.toml`
 4. `desktop/src-tauri/tauri.conf.json`
 5. `frontend/package.json`
+6. `mobile/src-tauri/Cargo.toml`
+7. `mobile/src-tauri/tauri.conf.json` (drives the Android APK's `versionName`/`versionCode`)
 
 `scripts/check_version.py` enforces parity in CI. `VITE_APP_VERSION` is derived from
 `Cargo.toml` and passed to the frontend build (`desktop/Makefile`,
@@ -830,7 +832,7 @@ enforcement, and prefers port 18765.
 | `backend` | ruff, **mypy strict**, pytest with **coverage gate `fail_under = 78`**. |
 | `frontend` | `vue-tsc` typecheck, eslint, **vitest** unit tests, production build. |
 | `e2e-settings` | Playwright e2e (settings / entries / recordings). |
-| `version-parity` | `check_version.py` across the 5 sources **and** `make docs-check`. |
+| `version-parity` | `check_version.py` across the 7 sources **and** `make docs-check`. |
 | `rust-shell` | `cargo check` on the Tauri shell (catches Rust breaks early). |
 | `web-deb` | `bash -n` + `shellcheck` on the packaging scripts. |
 | `web-deb-build` | Manual dispatch only: builds the web `.deb` and validates its metadata. |
@@ -950,7 +952,7 @@ math (and unit-test it in `tests/unit/test_cron.py`).
 - **PATCH absent-vs-`null`:** an omitted field is left untouched; an explicit `null`
   *clears* a nullable field (entry title/mood/coordinates, task parent or entity link,
   event recurrence). Non-nullable fields apply only when sent non-null.
-- **Version parity:** bump all five sources together with `make bump`, never by hand.
+- **Version parity:** bump all seven sources together with `make bump`, never by hand.
 - **Commits:** conventional-commit prefixes (`feat:`, `fix:`, `test:`, `docs:`, …);
   **no** AI co-author trailers; never commit on `main`.
 - **Packaging:** the desktop build excludes `devtools` from release; `snip` needs

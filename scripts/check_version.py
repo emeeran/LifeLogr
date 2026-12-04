@@ -63,6 +63,19 @@ def _mobile_tauri_conf_version() -> str:
     return str(data["version"])
 
 
+def _mobile_lock_version() -> str:
+    """The lockfile's entry for the mobile workspace crate (derived, not a source).
+
+    ``make bump`` refreshes it via ``cargo update``; checking it here means a
+    half-finished bump (files rewritten, lock stale) can still fail the gate.
+    """
+    text = (ROOT / "mobile" / "Cargo.lock").read_text()
+    m = re.search(r'name\s*=\s*"lifelogr-mobile"\s*\nversion\s*=\s*"([^"]+)"', text)
+    if not m:
+        raise RuntimeError("Could not find lifelogr-mobile entry in mobile/Cargo.lock")
+    return m.group(1)
+
+
 def _frontend_version() -> str:
     data = json.loads((ROOT / "frontend" / "package.json").read_text())
     if "version" not in data:
@@ -84,14 +97,18 @@ def main() -> int:
     for name, value in sources.items():
         print(f"  {name}: {value}")
     versions = set(sources.values())
-    if len(versions) != 1:
+    release = next(iter(versions)) if len(versions) == 1 else None
+    lock_version = _mobile_lock_version()
+    if release is None or lock_version != release:
         print(
             "\n✘ Version drift detected — run `make bump V=<version>` to sync "
-            "all seven sources.",
+            "all seven sources (and refresh mobile/Cargo.lock).",
             file=sys.stderr,
         )
+        print(f"  mobile/Cargo.lock (lifelogr-mobile): {lock_version}", file=sys.stderr)
         return 1
-    print(f"\nAll seven sources agree: {next(iter(versions))}")
+    print(f"\nAll seven sources agree: {release}")
+    print(f"mobile/Cargo.lock entry matches: {lock_version}")
     return 0
 
 

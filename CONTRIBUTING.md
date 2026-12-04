@@ -31,7 +31,7 @@ make check      # everything CI runs: ruff + mypy (strict) + pytest
 Two further gates CI enforces separately:
 
 ```bash
-make check-version   # the five version sources agree
+make check-version   # the seven version sources agree
 make docs-check      # doc version strings match frontend/package.json
 ```
 
