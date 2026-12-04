@@ -110,3 +110,38 @@ config for the Kotlin wrapper.
   `backend/app/core/fts.py` each use their own working form — the shared
   contract is "the index tracks insert/soft-delete/restore/update", not
   the trigger bodies.
+
+## Sync engine (Phase E)
+
+The phone half of `docs/plans/sync-protocol.md` lives in
+`src-tauri/core/src/sync/`:
+
+| Module | Owns |
+|---|---|
+| `crypto.rs` | PBKDF2-HMAC-SHA256 (600k) pairing secret, HKDF session key, AES-256-GCM envelopes, HMAC proofs, scrypt/PBKDF2 entry-key derivation — all byte-exact ports of the desktop's Python, pinned by `tests/sync_roundtrip.rs` vectors |
+| `transport.rs` | the `SyncTransport` trait — the engine's only I/O seam (reqwest in the shell, the fake desktop in tests) |
+| `apply.rs` | uuid-keyed upserts in dependency order, desktop-int → local-id FK resolution, LWW skip, tombstone deletes |
+| `push.rs` | the outbox drain: field-group changes, `id_map` adoption, merge markers on conflict |
+| `media.rs` | manifest reconcile + lazy, budget-bounded file pulls |
+| `mod.rs` | pairing/session lifecycle, the run cycle, the command dispatch (`sync::dispatch`) |
+
+Pairing flow (Settings → Sync on the phone): the desktop shows a 6-digit
+code in Settings → Data → Devices; type it with the desktop's LAN address.
+The secret never crosses the wire — only HMAC proofs and HKDF output.
+
+Conventions:
+
+- **Mutations enqueue outbox ops** (`sync::push::enqueue_outbox`) inside the
+  same transaction as the write — a new entries/notes write path must do
+  this or its changes never reach the desktop. Field groups mirror the
+  desktop's `_FIELD_GROUPS` (entries: content/meta/flags; notes:
+  content/meta/flags).
+- **Sync commands are a separate dispatch** (`sync::dispatch`, injected with
+  a transport) — the store commands stay transport-free and host-testable.
+  Both registries are pinned against `route-manifest.json` by the contract
+  test.
+- **Never hold the store lock across network I/O**: read state, drop the
+  guard, call the transport, re-lock, apply. `Engine` follows this rule by
+  construction.
+- The KDFs are deliberately slow; `[profile.dev.package."*"]` optimizes
+  dependencies so the test suite stays fast without giving up debug builds.

@@ -109,7 +109,12 @@ async def secret_media(request: Request, x_sync_session: str = Header(default=""
 async def changes(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
-        result = await sync_service.changes(db, str(payload.get("cursor", "")), str(payload.get("entity", "")))
+        result = await sync_service.changes(
+            db,
+            str(payload.get("cursor", "")),
+            str(payload.get("entity", "")),
+            str(payload.get("tombstone_cursor", "")),
+        )
     except SyncError as e:
         raise _sync_error(e) from e
     return sync_service.seal_response(session_id, result)

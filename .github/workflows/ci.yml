@@ -188,6 +188,29 @@ jobs:
           touch lifelogr-backend-x86_64-unknown-linux-gnu
           cargo check
 
+  # ── Mobile core (the Android app's Rust engine + store) ──
+  # The pure core builds and tests on any host (no Tauri/Android SDK); the
+  # shell crate is verified by the release APK build. Runs the full command
+  # surface + sync-engine round-trip suites.
+  mobile-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile
+      - name: cargo fmt --check
+        working-directory: mobile
+        run: cargo fmt --check
+      - name: cargo clippy
+        working-directory: mobile
+        run: cargo clippy --all-targets -- -D warnings
+      - name: cargo test
+        working-directory: mobile
+        run: cargo test
+
   # ── Web .deb (community-supported packaging) ──
   # Keep scripts/build-web-deb.sh from bitrotting silently. The full build
   # needs npm ci + a Vite build + uv's locked export (network-heavy), so it is

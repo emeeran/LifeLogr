@@ -3,7 +3,7 @@ import { ref, computed, nextTick, defineAsyncComponent, provide, watch } from 'v
 import { useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../stores/ui'
 import { isMobile } from '../../utils/runtime'
-import SyncDebug from '../layout/mobile/SyncDebug.vue'
+import SyncPanel from '../layout/mobile/SyncPanel.vue'
 import {
   CheckCircle2,
   AlertTriangle,
@@ -498,18 +498,16 @@ function showToast(type: 'success' | 'error' | 'info', message: string) {
 
 provide('settings-highlight', highlightKey)
 
-// Dev builds only — the sync engine's commands (sync_status / sync_pair /
-// sync_run_now) don't exist until Phase E; mounting the harness in a
-// production build errored on every Settings open.
-const showSyncDebug = isMobile && import.meta.env.DEV
+// Phase E shipped the sync engine: the real panel (pair / sync / conflicts)
+// mounts for every mobile build. Desktop builds never see it — the desktop
+// is the sync SERVER (its own Devices panel lives in the Data tab).
+const showSyncPanel = isMobile
 </script>
 <template>
   <div class="flex flex-col h-full">
-    <!-- P4 live-test harness: DEV mobile builds only. The sync engine's
-         commands (sync_status/sync_pair/sync_run_now) don't exist until
-         Phase E — a production build mounted this unconditionally and
-         errored on every Settings open ("pair command not found"). -->
-    <SyncDebug v-if="showSyncDebug" />
+    <!-- The mobile sync surface (Phase E): pairing + sync cycles + conflict
+         resolution, mounted above the tabs. -->
+    <SyncPanel v-if="showSyncPanel" />
     <div class="px-4 py-2.5 border-b border-border">
       <h2 class="text-xs font-semibold text-text-primary tracking-wide">
         Settings

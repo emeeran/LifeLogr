@@ -11,3 +11,10 @@ default-members = ["src-tauri/core"]
 # the APK lean (the plan's 35–60 MB budget, §6).
 opt-level = "s"
 
+[profile.dev.package."*"]
+# The sync engine's KDFs are deliberately expensive (PBKDF2 600k, scrypt
+# 32 MiB). Unoptimized debug builds turn one derivation into ~30s, so the
+# test suite would take minutes — optimize dependencies (the crypto crates
+# are the hot path) while keeping the workspace's own crates debuggable.
+opt-level = 2
+

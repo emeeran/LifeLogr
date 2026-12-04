@@ -109,4 +109,13 @@ lifelogr/
   files only AFTER the DB commit succeeds.
 - Body size limit: `max_length=1_000_000` on `EntryCreate.body`.
 - **Versioning:** `make bump V=x.y.z` updates all five sources — `backend/pyproject.toml`, `backend/app/core/config.py` (`APP_VERSION`), `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json`, AND `frontend/package.json` — together (these drive the `.deb`/AppImage filename). The About tab shows the version injected at **frontend build time** via `VITE_APP_VERSION` (see `frontend/src/version.ts`); the build passes it from `Cargo.toml` (`desktop/Makefile` + `.github/workflows/build.yml`), so the UI always matches the bundle without waiting for the backend. The backend's `APP_VERSION` (via `/api/v1/settings`) is the API-consumer source of truth. The `.deb` build auto-generates a `SECRET_KEY`.
+- **Mobile sync engine (Phase E):** the phone half of
+  `docs/plans/sync-protocol.md` is `mobile/src-tauri/core/src/sync/` with a
+  transport-injected dispatch (`sync::dispatch`) separate from the store
+  commands. Mutating entries/notes commands MUST enqueue a `sync_outbox` op
+  (inside the same transaction) or their changes never reach the desktop;
+  field groups mirror the desktop's `_FIELD_GROUPS`. All crypto is
+  byte-exact with `sync_service.py`/`encryption_service.py` and pinned by
+  `mobile/src-tauri/core/tests/sync_roundtrip.rs` vectors — regenerate
+  those from Python when a primitive changes. See `mobile/README.md`.
 - **AI tools are registry-driven:** the editor's AI tools are defined once in `frontend/src/composables/aiToolRegistry.ts` (id/label/icon/endpoint/resultField/param). The AI drawer, right-click context menu, and `useAiTools` composable all iterate it — no per-tool boilerplate. Tools backed by the generic `POST /api/v1/ai/tool/{tool_id}` endpoint also need a prompt builder added to `backend/app/services/ai_tool_registry.py`.

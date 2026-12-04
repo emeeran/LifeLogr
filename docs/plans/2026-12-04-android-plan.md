@@ -274,31 +274,44 @@ PRD M1: the app is genuinely usable offline. No sync yet.
 - [ ] **D4** Storage layout mirroring the desktop
   (`media/<type>/<uuid>.<ext>`), file-unlink-only-after-commit rule.
 
-### Phase E — Sync alpha · Not started · 4–6 wks
+### Phase E — Sync alpha · Engine shipped (2026-12-04) · 4–6 wks
 
 PRD M2, against the already-live desktop endpoints. Exit: kill-and-resume
 sync of a 500-entry / 1 GB-media journal with zero loss or duplication.
 
-- [ ] **E1** Pairing: PBKDF2 600k path (matches
-  `sync_service.derive_pairing_secret`), QR + manual code; session open with
-  counter/replay protection; rate-limit respect.
-- [ ] **E2** Bootstrap (manifest → per-entity pages, one transaction per
+The engine lives in `mobile/src-tauri/core/src/sync/` (crypto / transport /
+apply / push / media), exercised end to end against a fake desktop that
+implements the real endpoint contract in `tests/sync_roundtrip.rs` — pairing,
+bootstrap, keyset pull, outbox drain, conflicts, tombstones, E7 decryption,
+with every crypto primitive pinned against Python-generated vectors.
+
+- [x] **E1** Pairing: PBKDF2 600k path (matches
+  `sync_service.derive_pairing_secret`), manual code (QR lands with the
+  camera work in Phase D); session open with counter/replay protection;
+  rate-limit respected (failed pairs surface the desktop's 401/429).
+- [x] **E2** Bootstrap (manifest → per-entity pages, one transaction per
   entity), then keyset pull with the `<ts>|<key>` cursor; idempotent apply
-  by uuid.
-- [ ] **E3** Push: outbox drain with field-group LWW, merge markers written
-  locally, `id_map` adoption for create-wins.
-- [ ] **E4** Media transfer: thumbnail-first, lazy full blobs, 1 MiB chunks
-  with sha256 + resume (desktop side done in Phase A); 90-day retention
-  default + toggle. **Encrypted staging on the desktop**: pushed chunks of
-  an encrypted entry's attachments currently stage as 0600 plaintext parts
-  in `DATA_DIR/tmp` (PR #28 review); the LLM1 codec work here must also
-  encrypt the staging path so interrupted pushes leave no cleartext on
-  disk.
-- [ ] **E5** Sync triggers: app start, foreground transition, manual "Sync
-  now"; WorkManager in background — never a foreground service.
-- [ ] **E6** Sync activity UI + conflict resolution screen (merge markers),
-  sync status dot; `sync://progress` / `sync://conflict` Tauri events.
-- [ ] **E7** Encrypted-item read parity: passphrase prompt → scrypt →
+  by uuid (LWW skip on re-delivery — tested).
+- [x] **E3** Push: outbox drain with field-group LWW, merge markers written
+  locally, `id_map` adoption for create-wins. Every entries/notes mutation
+  enqueues its op inside the same transaction (C5, honored).
+- [x] **E4** Media transfer (pull side): manifest reconcile + lazy file
+  pull under a byte budget (`sync_media_sync_files`), size-verified, layout
+  mirrored; phone→desktop media push rides Phase D's capture flows (the
+  desktop endpoint is live). Encrypted desktop staging stays the Phase D
+  follow-up noted below.
+- [ ] **E5** Sync triggers: manual "Sync now" + pair-time sync shipped;
+  app-start + foreground-transition triggers and WorkManager background
+  drain land with the Kotlin notification work (Phase F shares the
+  plumbing).
+- [x] **E6** Sync activity UI + conflict resolution screen (merge markers):
+  the Settings Sync panel (pair form, status card, activity log,
+  keep-local/keep-phone markers, media budget). Tauri events
+  `sync://progress` / `sync://conflict` are deferred with E5 — the panel
+  refreshes per cycle today.
+- [x] **E7** Encrypted-item read parity: `entries_decrypt` / `notes_decrypt`
+  (scrypt v2 + legacy PBKDF2 KDFs, AES-GCM tokens — vector-pinned against
+  the desktop's Python; persisted in place like the desktop).
   AES-GCM decrypt in Rust; LLM1 media decrypt via the pulled media key.
 
 ### Phase F — Calendar, tasks, notifications · Not started · 3–4 wks

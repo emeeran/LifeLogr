@@ -36,7 +36,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from sqlalchemy import func, select, text
+from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -54,6 +54,7 @@ from app.models.tag import EntryTag, Tag
 from app.models.task import Task
 from app.models.template import Template
 from app.services.entry_service import _word_count
+from app.services.hashtag import extract_hashtags as _extract_hashtags_raw
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,32 @@ PBKDF2_ITERATIONS = 600_000
 SESSION_TTL_MINUTES = 60
 PAIRING_ATTEMPTS = 5
 PAIRING_WINDOW_MINUTES = 60
+
+
+async def _sync_note_tags(db: AsyncSession, note_id: int, tag_ids: list[int]) -> None:
+    """Replace a note's tag associations (the notes save path's rule)."""
+    await db.execute(
+        text("DELETE FROM note_tags WHERE note_id = :nid AND tag_id NOT IN :tids")
+        .bindparams(bindparam("tids", expanding=True)),
+        {"nid": note_id, "tids": tag_ids or [-1]},
+    )
+    for tid in tag_ids:
+        await db.execute(
+            text(
+                "INSERT OR IGNORE INTO note_tags (note_id, tag_id, uuid) "
+                "VALUES (:nid, :tid, lower(hex(randomblob(16))))"
+            ),
+            {"nid": note_id, "tid": tid},
+        )
+
+
+def extract_hashtag_names(body: str) -> list[str]:
+    """Unique `#token` names, first-seen order (hashtag.py's contract)."""
+    out: list[str] = []
+    for name in _extract_hashtags_raw(body):
+        if name not in out:
+            out.append(name)
+    return out
 
 
 class SyncError(Exception):
@@ -164,7 +191,28 @@ async def pair_init(db: AsyncSession, device_name: str, *, loopback: bool) -> di
     displayed code was decorative. The code itself only ever returns to a
     loopback caller (the desktop's own settings UI); LAN callers get the
     pairing id + salt and must obtain the code from the desktop screen.
+
+    A LAN caller whose phone is pairing MANUALLY receives the ACTIVE
+    loopback-opened window (the one whose code the desktop is displaying)
+    instead of a fresh one — a phone-opened window could never confirm,
+    because its code is never shown anywhere. Without this, manual pairing
+    is dead: the phone would confirm the displayed code against its own
+    (different, invisible) window and always 401. The binding stays intact:
+    the returned window's expected secret still derives from the code on
+    the desktop's screen.
     """
+    if not loopback:
+        for pid, entry in _pairing_state.items():
+            if entry.get("loopback") and time.monotonic() - entry["created"] <= 300:
+                # The confirming phone's name replaces the placeholder the
+                # desktop UI opened the window with — the proof AND the
+                # stored device record must carry the phone's own name.
+                entry["device_name"] = device_name[:100]
+                return {
+                    "pairing_id": pid,
+                    "salt": entry["salt"],
+                    "device_name": entry["device_name"],
+                }
     pairing_id = secrets.token_hex(8)
     salt = _new_pairing_salt()
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -172,6 +220,7 @@ async def pair_init(db: AsyncSession, device_name: str, *, loopback: bool) -> di
         "device_name": device_name[:100],
         "salt": salt,
         "created": time.monotonic(),
+        "loopback": loopback,
         # The verifier the confirm step must match — derived from the code
         # THIS desktop generated, never from the phone's claim.
         "expected": derive_pairing_secret(code, salt),
@@ -428,7 +477,8 @@ def _keyset_condition(entity: str, keys: tuple[str, ...]) -> str:
     return f"({entity}.updated_at > :cur) OR ({entity}.updated_at = :cur AND {' OR '.join(terms)})"
 
 
-async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
+async def changes(db: AsyncSession, cursor: str, entity: str,
+                   tombstone_cursor: str = "") -> dict[str, Any]:
     """All rows of `entity` after the cursor's (updated_at, key) + tombstones.
 
     Keyset pagination: order by ``(updated_at, tiebreaker)`` and resume
@@ -485,13 +535,25 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
                     d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
             items.append(d)
             last_updated = raw_updated
+    # Tombstones page on their own high-water mark when the phone sends one
+    # (Phase E engine); otherwise the legacy entity-cursor filter applies.
+    # max() of the two: a tombstone newer than the entity cursor but OLDER
+    # than the phone's processed mark must not re-deliver forever. The
+    # comparison runs on the SECOND-resolution serialized form (the response
+    # serializes deleted_at with isoformat, which drops zero microseconds —
+    # a raw column compare would strand the boundary row forever).
+    tomb_cur = max(cursor, tombstone_cursor)
     tomb = (
         await db.execute(
             select(SyncTombstone)
-            .where(text("sync_tombstones.deleted_at > :cur"))
+            .where(
+                text(
+                    "strftime('%Y-%m-%d %H:%M:%S', sync_tombstones.deleted_at) > :cur"
+                )
+            )
             .order_by(SyncTombstone.deleted_at)
             .limit(_TOMBSTONE_CAP)
-            .params({"cur": cursor})
+            .params({"cur": tomb_cur})
         )
     ).scalars().all()
     tomb_items = [
@@ -507,7 +569,7 @@ async def changes(db: AsyncSession, cursor: str, entity: str) -> dict[str, Any]:
         page_cursor = f"{last_updated}|" + ",".join(str(items[-1][k]) for k in keys)
     tomb_new = max((t["deleted_at"] for t in tomb_items), default="")
     return {"cursor": str(page_cursor), "items": items, "tombstones": tomb_items,
-            "tombstone_cursor": str(tomb_new) if page_cursor == cursor else ""}
+            "tombstone_cursor": str(tomb_new)}
 
 
 async def media_manifest(db: AsyncSession) -> list[dict[str, Any]]:
@@ -833,10 +895,29 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
     delete); attachments/tags propagate phone→desktop via dedicated creates
     in a follow-up — the pull side already covers them fully.
     """
-    results = []
+    # Snapshot each row's PRE-BATCH updated_at: a phone edit touching two
+    # field groups arrives as two ops with the same base, and the first
+    # apply bumps updated_at — comparing against the live value would mark
+    # the second op a conflict against the phone's own earlier op.
+    pre_batch_updated: dict[tuple[str, str], Any] = {}
     for change in changes_in:
-        entity = change.get("entity")
-        uuid_ = change.get("uuid")
+        entity = str(change.get("entity") or "")
+        uuid_ = str(change.get("uuid") or "")
+        if entity in _SYNC_TABLES and uuid_:
+            row = (
+                await db.execute(
+                    select(_SYNC_TABLES[entity])
+                    .where(text(f"{entity}.uuid = :u"))
+                    .params({"u": uuid_})
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                pre_batch_updated[(entity, uuid_)] = getattr(row, "updated_at", None)
+
+    results: list[dict[str, Any]] = []
+    for change in changes_in:
+        entity = str(change.get("entity") or "")
+        uuid_ = str(change.get("uuid") or "")
         field_group = change.get("field_group")
         data = change.get("data", {})
         base = change.get("base_updated_at")
@@ -872,7 +953,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 results.append({"uuid": uuid_, "status": "missing"})
             continue
 
-        desktop_updated = getattr(row, "updated_at", None)
+        desktop_updated = pre_batch_updated.get((entity, uuid_), getattr(row, "updated_at", None))
         base_updated = base
         if desktop_updated is not None and base_updated and str(desktop_updated) > str(base_updated):
             # Both sides changed the same field group → conflict marker (§3):
@@ -898,6 +979,28 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         # is desktop-side and not a push field group).
         if entity == "entries" and "body" in data:
             row.word_count = _word_count(getattr(row, "body", None))
+        if entity == "notes":
+            if "body" in data:
+                # Tags-in-text: the desktop's save path re-derives hashtag
+                # associations — a pushed body without the re-derivation
+                # would leave the desktop's note_tags stale.
+                from app.services.hashtag import resolve_tag_ids
+
+                names = extract_hashtag_names(getattr(row, "body", "") or "")
+                tag_ids = await resolve_tag_ids(db, names)
+                await _sync_note_tags(db, row.id, tag_ids)
+            if data.get("is_deleted") is True:
+                # The desktop's delete re-parents children into the deleted
+                # note's slot — mirror it so a pushed trash flag cannot leave
+                # children dangling under a hidden parent.
+                await db.execute(
+                    text(
+                        "UPDATE notes SET parent_note_id = "
+                        "(SELECT parent_note_id FROM notes WHERE id = :id) "
+                        "WHERE parent_note_id = :id"
+                    ),
+                    {"id": row.id},
+                )
         await db.flush()
         results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
     await db.commit()
@@ -935,11 +1038,26 @@ async def bootstrap_entity(
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")
+    # Junction tables have no id column — their composite key drives the
+    # delete-proof pagination instead (same contract as the keyset pull).
+    keys = _KEYSET_KEYS.get(entity, ("id",))
     stmt = select(model).where(text(f"{entity}.uuid IS NOT NULL"))
-    if isinstance(after_id, int):
-        stmt = stmt.where(text(f"{entity}.id > :after_id")).params(after_id=after_id)
+    if after_id is not None:
+        if len(keys) == 1:
+            stmt = stmt.where(text(f"{entity}.{keys[0]} > :after_id")).params(
+                after_id=after_id
+            )
+        else:
+            pair = str(after_id).split(",")
+            if len(pair) == 2 and all(p.isdigit() for p in pair):
+                stmt = stmt.where(
+                    text(
+                        f"({entity}.{keys[0]} > :k0) OR "
+                        f"({entity}.{keys[0]} = :k0 AND {entity}.{keys[1]} > :k1)"
+                    )
+                ).params(k0=int(pair[0]), k1=int(pair[1]))
         offset = 0
-    stmt = stmt.order_by(text(f"{entity}.id")).offset(offset).limit(min(limit, 500))
+    stmt = stmt.order_by(*(text(f"{entity}.{k}") for k in keys)).offset(offset).limit(min(limit, 500))
     rows = (await db.execute(stmt)).scalars().all()
     items = []
     next_after_id = None
@@ -949,5 +1067,8 @@ async def bootstrap_entity(
             if isinstance(v, (datetime, date)):
                 d[k] = v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
         items.append(d)
-        next_after_id = d.get("id", next_after_id)
+        if len(keys) == 1:
+            next_after_id = d.get("id", next_after_id)
+        else:
+            next_after_id = f"{d.get(keys[0])},{d.get(keys[1])}"
     return {"items": items, "offset": offset, "limit": limit, "next_after_id": next_after_id}

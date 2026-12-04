@@ -223,5 +223,65 @@
     "command": "search_all",
     "method": "GET",
     "path": "/search"
+  },
+  {
+    "command": "sync_pair",
+    "method": "POST",
+    "path": "/sync/pair"
+  },
+  {
+    "command": "sync_status",
+    "method": "GET",
+    "path": "/sync/status"
+  },
+  {
+    "command": "sync_forget",
+    "method": "POST",
+    "path": "/sync/forget"
+  },
+  {
+    "command": "sync_run_now",
+    "method": "POST",
+    "path": "/sync/run"
+  },
+  {
+    "command": "sync_log",
+    "method": "GET",
+    "path": "/sync/log"
+  },
+  {
+    "command": "sync_conflicts",
+    "method": "GET",
+    "path": "/sync/conflicts"
+  },
+  {
+    "command": "sync_conflict_resolve",
+    "method": "POST",
+    "path": "/sync/conflicts/{id}/resolve"
+  },
+  {
+    "command": "sync_media_status",
+    "method": "GET",
+    "path": "/sync/media/status"
+  },
+  {
+    "command": "sync_media_pull",
+    "method": "POST",
+    "path": "/sync/media/{uuid}/pull"
+  },
+  {
+    "command": "sync_media_sync_files",
+    "method": "POST",
+    "path": "/sync/media/files"
+  },
+  {
+    "command": "entries_decrypt",
+    "method": "POST",
+    "path": "/entries/{id}/decrypt"
+  },
+  {
+    "command": "notes_decrypt",
+    "method": "POST",
+    "path": "/notes/{id}/decrypt"
   }
 ]

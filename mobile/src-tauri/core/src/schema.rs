@@ -12,4 +12,5 @@ pub const SCHEMA_SQL: &str = include_str!("../../../../docs/schema/mobile-store.
 
 /// Bump when the schema changes; `store::migrate` walks 0..=CURRENT.
 /// v1 = the Phase B base schema as committed with the plan.
-pub const SCHEMA_VERSION: i64 = 1;
+/// v2 = Phase E: the `media_files` transfer bookkeeping table.
+pub const SCHEMA_VERSION: i64 = 2;

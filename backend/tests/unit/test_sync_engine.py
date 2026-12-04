@@ -1,0 +1,253 @@
+"""Sync-service engine tests — the desktop half's protocol contracts that
+the phone-side Phase E engine depends on (PR #34 review round):
+
+* ``pair_init``: a LAN caller receives the ACTIVE loopback-opened window
+  (the one whose code the desktop displays), never a fresh invisible one —
+  manual pairing works again while the window binding stays intact.
+* ``changes``: the ``tombstone_cursor`` high-water mark pages deletions
+  independently of the entity cursor (a purge mid-pull can no longer
+  strand tombstones behind every advanced cursor).
+* ``push``: conflict detection compares against the PRE-BATCH
+  ``updated_at`` (two field-group ops for one row must not conflict with
+  each other), a pushed note body re-derives hashtag associations, and a
+  pushed trash flag re-parents the note's children.
+* ``bootstrap_entity``: junction tables (no ``id`` column) paginate by
+  their composite key.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+
+from app.models.note import Note, NoteTag
+from app.models.tag import Tag
+from app.models.sync import SyncTombstone
+from app.services import sync_service
+from app.services.hashtag import extract_hashtags
+
+
+async def test_pair_init_reuses_active_loopback_window_for_lan(db_session):
+    # Module-global pairing state leaks across tests (windows live 300 s) —
+    # reset so the LAN reuse finds THIS test's window, not a prior one's.
+    sync_service._pairing_state.clear()
+    sync_service._pairing_attempts.clear()
+    # The desktop UI opens a window (loopback: it receives the code).
+    loop = await sync_service.pair_init(db_session, "desk", loopback=True)
+    assert loop["code"]
+
+    # A LAN caller pairing manually gets THE SAME window — not a fresh one
+    # whose code nobody can see (the phone confirms the displayed code).
+    lan = await sync_service.pair_init(db_session, "pixel", loopback=False)
+    assert lan["pairing_id"] == loop["pairing_id"]
+    assert lan["salt"] == loop["salt"]
+    assert "code" not in lan  # the code never crosses to LAN callers
+
+    # The LAN window confirms with the DESKTOP's displayed code.
+    from app.services.sync_service import derive_pairing_secret, proof_of
+
+    secret = derive_pairing_secret(loop["code"], loop["salt"])
+    proof = proof_of(secret, f"{loop['pairing_id']}:pixel")
+    confirmed = await sync_service.pair_confirm(
+        db_session, loop["pairing_id"], loop["code"], proof
+    )
+    assert confirmed["device_id"] > 0
+
+
+async def test_changes_tombstone_cursor_filters_delivered_tombstones(db_session):
+    # Two tombstones written at increasing timestamps.
+    from datetime import datetime
+
+    t_old = "2026-12-01 10:00:00"
+    t_new = "2026-12-02 10:00:00"
+    db_session.add_all(
+        [
+            SyncTombstone(
+                entity="media", uuid="old-uuid", deleted_at=datetime.fromisoformat(t_old)
+            ),
+            SyncTombstone(
+                entity="media", uuid="new-uuid", deleted_at=datetime.fromisoformat(t_new)
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    # Entity cursor at zero: both tombstones ride any entity's page.
+    page = await sync_service.changes(db_session, "", "entries")
+    delivered = {t["uuid"] for t in page["tombstones"]}
+    assert delivered == {"old-uuid", "new-uuid"}
+    assert page["tombstone_cursor"] == t_new
+
+    # The phone's high-water mark suppresses already-processed tombstones.
+    page = await sync_service.changes(
+        db_session, "", "entries", tombstone_cursor=t_old
+    )
+    delivered = {t["uuid"] for t in page["tombstones"]}
+    assert delivered == {"new-uuid"}
+
+    # Fully caught up: nothing left.
+    page = await sync_service.changes(db_session, "", "entries", t_new)
+    assert page["tombstones"] == []
+
+
+async def test_push_multi_group_ops_do_not_conflict_with_each_other(db_session):
+    entry = await _note_entry_fixture(db_session)
+    base = str(entry.updated_at)
+
+    # One phone edit touching content AND meta: two ops, one base. The
+    # first apply bumps updated_at; the second must NOT conflict against
+    # the phone's own first op.
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "entries",
+                "op": "update",
+                "uuid": entry.uuid,
+                "field_group": "content",
+                "base_updated_at": base,
+                "data": {"body": "new body"},
+            },
+            {
+                "entity": "entries",
+                "op": "update",
+                "uuid": entry.uuid,
+                "field_group": "meta",
+                "base_updated_at": base,
+                "data": {"title": "new title"},
+            },
+        ],
+    )
+    assert [r["status"] for r in results] == ["applied", "applied"]
+    await db_session.refresh(entry)
+    assert entry.body == "new body"
+    assert entry.title == "new title"
+
+
+async def test_push_conflicts_when_desktop_edited_since_base(db_session):
+    entry = await _note_entry_fixture(db_session)
+    # The desktop edited after the phone's base.
+    entry.updated_at = _later_dt(entry.updated_at)
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "entries",
+                "op": "update",
+                "uuid": entry.uuid,
+                "field_group": "content",
+                "base_updated_at": "2026-12-01 00:00:00",  # older than the edit
+                "data": {"body": "phone version"},
+            }
+        ],
+    )
+    assert results[0]["status"] == "conflict"
+
+
+async def test_push_note_body_rederives_hashtags(db_session):
+    tag = Tag(name="sync", uuid="tag-sync-uuid")
+    db_session.add(tag)
+    note = Note(title="N", body="before", uuid="note-hashtag-uuid")
+    db_session.add(note)
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "notes",
+                "op": "update",
+                "uuid": note.uuid,
+                "field_group": "content",
+                "base_updated_at": "2026-12-30 00:00:00",  # newer: no conflict
+                "data": {"body": "now with #sync"},
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    names = extract_hashtags("now with #sync")
+    assert names == ["sync"]
+    rows = (
+        await db_session.execute(select(NoteTag).where(NoteTag.note_id == note.id))
+    ).scalars().all()
+    assert len(rows) == 1
+    assert (await db_session.get(Tag, rows[0].tag_id)).name == "sync"
+
+
+async def test_push_note_delete_reparents_children(db_session):
+    parent = Note(title="parent", body="p", uuid="note-parent-uuid")
+    db_session.add(parent)
+    await db_session.flush()
+    child = Note(title="child", body="c", uuid="note-child-uuid", parent_note_id=parent.id)
+    db_session.add(child)
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "notes",
+                "op": "update",
+                "uuid": parent.uuid,
+                "field_group": "flags",
+                "base_updated_at": "2026-12-30 00:00:00",  # newer: no conflict
+                "data": {"is_deleted": True},
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    await db_session.refresh(child)
+    assert child.parent_note_id is None, "the child was promoted, not orphaned"
+
+
+async def test_bootstrap_entity_pages_junctions_by_composite_key(db_session):
+    entry = await _note_entry_fixture(db_session)
+    t1 = Tag(name="a", uuid="tag-a-uuid")
+    t2 = Tag(name="b", uuid="tag-b-uuid")
+    db_session.add_all([t1, t2])
+    await db_session.flush()
+    from app.models.tag import EntryTag
+
+    db_session.add_all(
+        [
+            EntryTag(entry_id=entry.id, tag_id=t1.id, uuid="jt-1"),
+            EntryTag(entry_id=entry.id, tag_id=t2.id, uuid="jt-2"),
+        ]
+    )
+    await db_session.commit()
+
+    # entry_tags has no id column: the composite (entry_id, tag_id) key
+    # drives pagination and next_after_id is a "a,b" pair.
+    page = await sync_service.bootstrap_entity(db_session, "entry_tags", 0, 200)
+    assert len(page["items"]) == 2
+    assert "," in str(page["next_after_id"])
+
+    # Resuming strictly after the first row returns the second.
+    first_key = f"{page['items'][0]['entry_id']},{page['items'][0]['tag_id']}"
+    page2 = await sync_service.bootstrap_entity(db_session, "entry_tags", 0, 1, after_id=first_key)
+    assert len(page2["items"]) == 1
+    assert page2["items"][0]["uuid"] != page["items"][0]["uuid"]
+
+
+async def _note_entry_fixture(db_session):
+    from app.models.entry import Entry
+
+    from datetime import date
+
+    entry = Entry(
+        uuid="entry-push-uuid",
+        entry_date=date(2026, 12, 1),
+        title="old title",
+        body="old body",
+    )
+    db_session.add(entry)
+    await db_session.commit()
+    return entry
+
+
+def _later_dt(current):
+    """A datetime strictly after `current`."""
+    from datetime import timedelta
+
+    return current + timedelta(seconds=1)
