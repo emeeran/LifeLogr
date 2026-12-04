@@ -950,3 +950,313 @@ fn builtin_templates_seed_and_create() {
     .unwrap_err();
     assert_eq!(err.status, 422);
 }
+
+// ---------------------------------------------------------------------------
+// Notes / tasks / global search (the Phase C command surface — the Notes,
+// Tasks and Search tabs)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn notes_lifecycle_folders_pages_hashtags() {
+    let store = store();
+
+    // Folder rail with counts.
+    let folder = cmd(
+        &store,
+        "notes_folders_create",
+        json!({ "payload": { "name": "Research", "color": "#5875F7" } }),
+    )
+    .expect("folder create");
+    let folder_id = folder["id"].as_i64().unwrap();
+    assert_eq!(folder["note_count"], 0);
+    let folders = cmd(&store, "notes_folders_list", json!({})).expect("folders");
+    assert_eq!(folders.as_array().unwrap().len(), 1);
+
+    // Note with hashtag tags (tags-in-text convention) + a page.
+    let note = cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Ideas", "body": "Thoughts #idea #spark", "folder_id": folder_id } }),
+    )
+    .expect("note create");
+    let note_id = note["id"].as_i64().unwrap();
+    assert_eq!(note["folder_id"], json!(folder_id));
+    let tag_names: Vec<&str> = note["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(tag_names, vec!["idea", "spark"], "hashtags become tags");
+
+    let page = cmd(
+        &store,
+        "notes_pages_create",
+        json!({ "noteId": note_id, "payload": { "title": "Tab 2", "body": "page body" } }),
+    )
+    .expect("page create");
+    let page_id = page["id"].as_i64().unwrap();
+    let got = cmd(&store, "notes_get", json!({ "id": note_id })).expect("get");
+    assert_eq!(got["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(got["pages"][0]["title"], "Tab 2");
+
+    // Folder count reflects the live note.
+    let folders = cmd(&store, "notes_folders_list", json!({})).expect("folders");
+    assert_eq!(folders[0]["note_count"], 1);
+
+    // List: pinned-first, snippet projection, -1 = unfiled.
+    cmd(
+        &store,
+        "notes_set_pinned",
+        json!({ "id": note_id, "payload": { "is_pinned": true } }),
+    )
+    .expect("pin");
+    let list = cmd(
+        &store,
+        "notes_list",
+        json!({ "offset": 0, "limit": 50, "folderId": folder_id, "isPinned": null }),
+    )
+    .expect("list");
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["items"][0]["is_pinned"], true);
+    assert!(list["items"][0].get("body_snippet").is_some());
+    assert!(list["items"][0].get("body").is_none());
+
+    // Update: body rewrite re-derives tags; clear_folder un-files.
+    let updated = cmd(
+        &store,
+        "notes_update",
+        json!({ "id": note_id, "payload": { "body": "New body #fresh" } }),
+    )
+    .expect("update");
+    let tag_names: Vec<&str> = updated["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(tag_names, vec!["fresh"], "tags re-derive from the new body");
+    cmd(
+        &store,
+        "notes_update",
+        json!({ "id": note_id, "payload": { "clear_folder": true } }),
+    )
+    .expect("unfile");
+    let unfiled = cmd(
+        &store,
+        "notes_list",
+        json!({ "offset": 0, "limit": 50, "folderId": -1, "isPinned": null }),
+    )
+    .expect("unfiled list");
+    assert_eq!(unfiled["total"], 1, "-1 selects the unfiled bucket");
+
+    // Folder update refuses a self-nesting; delete un-files notes.
+    let err = cmd(
+        &store,
+        "notes_folders_update",
+        json!({ "id": folder_id, "payload": { "parent_id": folder_id } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+    cmd(&store, "notes_folders_delete", json!({ "id": folder_id })).expect("folder delete");
+    let got = cmd(&store, "notes_get", json!({ "id": note_id })).expect("survives");
+    assert_eq!(got["folder_id"], Value::Null, "delete un-files the note");
+
+    // Trash + restore, page update/delete.
+    cmd(&store, "notes_delete", json!({ "id": note_id })).expect("delete");
+    let err = cmd(&store, "notes_get", json!({ "id": note_id })).unwrap_err();
+    assert_eq!(err.status, 404);
+    let restored = cmd(&store, "notes_restore", json!({ "id": note_id })).expect("restore");
+    assert_eq!(restored["body"], "New body #fresh");
+    let page_up = cmd(
+        &store,
+        "notes_pages_update",
+        json!({ "noteId": note_id, "pageId": page_id, "payload": { "title": "Renamed" } }),
+    )
+    .expect("page update");
+    assert_eq!(page_up["title"], "Renamed");
+    cmd(
+        &store,
+        "notes_pages_delete",
+        json!({ "noteId": note_id, "pageId": page_id }),
+    )
+    .expect("page delete");
+    let got = cmd(&store, "notes_get", json!({ "id": note_id })).expect("get");
+    assert_eq!(got["pages"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn tasks_tree_kanban_reorder_and_subtree_trash() {
+    let store = store();
+
+    let root = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "Ship sync", "priority": "high" } }),
+    )
+    .expect("root");
+    let root_id = root["id"].as_i64().unwrap();
+    assert_eq!(root["status"], "todo");
+    assert_eq!(root["position"], 0.0);
+
+    let child = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "Write engine", "parent_id": root_id } }),
+    )
+    .expect("child");
+    let child_id = child["id"].as_i64().unwrap();
+    let grandchild = cmd(
+        &store,
+        "tasks_create",
+        json!({ "payload": { "title": "PBKDF2 pairing", "parent_id": child_id } }),
+    )
+    .expect("grandchild");
+    let gc_id = grandchild["id"].as_i64().unwrap();
+
+    // Status transitions manage completed_at.
+    let done = cmd(
+        &store,
+        "tasks_update",
+        json!({ "id": child_id, "payload": { "status": "done" } }),
+    )
+    .expect("done");
+    assert!(done["completed_at"].as_str().is_some());
+    let undone = cmd(
+        &store,
+        "tasks_update",
+        json!({ "id": child_id, "payload": { "status": "in_progress" } }),
+    )
+    .expect("undone");
+    assert_eq!(undone["completed_at"], Value::Null);
+
+    // Reparent into own subtree → 409.
+    let err = cmd(
+        &store,
+        "tasks_update",
+        json!({ "id": root_id, "payload": { "parent_id": gc_id } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+
+    // Reorder: batch with cycle → all-or-nothing rejection.
+    let err = cmd(
+        &store,
+        "tasks_reorder",
+        json!({ "items": [ { "id": root_id, "parent_id": gc_id, "position": 0.0 } ] }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+    // Valid batch applies.
+    let applied = cmd(
+        &store,
+        "tasks_reorder",
+        json!({ "items": [ { "id": root_id, "parent_id": null, "position": 2.5 } ] }),
+    )
+    .expect("reorder");
+    assert_eq!(applied["reordered"], 1);
+
+    // List filters.
+    let all = cmd(
+        &store,
+        "tasks_list",
+        json!({ "status": null, "includeDone": null, "includeDeleted": null }),
+    )
+    .expect("list");
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    let todo_only = cmd(
+        &store,
+        "tasks_list",
+        json!({ "status": "todo", "includeDone": null, "includeDeleted": null }),
+    )
+    .expect("todo");
+    assert_eq!(todo_only.as_array().unwrap().len(), 2);
+
+    // Soft delete takes the whole subtree; restore does not resurrect
+    // branches deleted separately.
+    cmd(&store, "tasks_delete", json!({ "id": root_id })).expect("delete root");
+    // The grandchild went with the subtree: the LIST (live-only) hides it,
+    // and GET (desktop contract: "including soft-deleted rows") still
+    // returns it flagged — that's what trash views need.
+    let live = cmd(
+        &store,
+        "tasks_list",
+        json!({ "status": null, "includeDone": null, "includeDeleted": null }),
+    )
+    .expect("live list");
+    assert_eq!(
+        live.as_array().unwrap().len(),
+        0,
+        "the subtree is gone from the live list"
+    );
+    let trashed =
+        cmd(&store, "tasks_get", json!({ "id": gc_id })).expect("soft-deleted row readable");
+    assert_eq!(
+        trashed["is_deleted"], true,
+        "GET keeps soft-deleted rows (trash needs them)"
+    );
+    // Restore the child alone: its parent chain is deleted, so the child
+    // comes back live (desktop rule: restore the chain's live ancestors).
+    let restored = cmd(&store, "tasks_restore", json!({ "id": child_id })).expect("restore");
+    assert_eq!(restored["title"], "Write engine");
+}
+
+#[test]
+fn global_search_covers_entries_and_notes() {
+    let store = store();
+    create(
+        &store,
+        "2026-12-04",
+        Some("Chai log"),
+        "Drank masala chai today",
+    );
+    cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Chai recipe", "body": "Steep the chai leaves #tea" } }),
+    )
+    .expect("note");
+
+    let hits = cmd(
+        &store,
+        "search_all",
+        json!({ "q": "chai", "offset": 0, "limit": 30, "mode": "keyword" }),
+    )
+    .expect("search");
+    let items = hits["items"].as_array().unwrap();
+    let types: Vec<&str> = items.iter().filter_map(|i| i["type"].as_str()).collect();
+    assert!(types.contains(&"entry"), "entries are covered");
+    assert!(types.contains(&"note"), "notes are covered");
+    let note_item = items.iter().find(|i| i["type"] == "note").unwrap();
+    assert_eq!(note_item["title"], "Chai recipe");
+    assert!(note_item["snippet"].as_str().unwrap().contains("chai"));
+    let entry_item = items.iter().find(|i| i["type"] == "entry").unwrap();
+    assert_eq!(entry_item["entry_date"], "2026-12-04");
+
+    // Semantic mode is honestly 501 until Phase H.
+    let err = cmd(
+        &store,
+        "search_all",
+        json!({ "q": "chai", "offset": 0, "limit": 30, "mode": "semantic" }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 501);
+
+    // A partial-word query falls back to LIKE on both sides.
+    let partial = cmd(
+        &store,
+        "search_all",
+        json!({ "q": "recip", "offset": 0, "limit": 30, "mode": "keyword" }),
+    )
+    .expect("partial");
+    let partial_types: Vec<&str> = partial["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["type"].as_str())
+        .collect();
+    assert!(
+        partial_types.contains(&"note"),
+        "substring matches find the note"
+    );
+}

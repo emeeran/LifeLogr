@@ -9,8 +9,11 @@
 
 pub mod drafts;
 pub mod entries;
+pub mod notes;
+pub mod search;
 pub mod system;
 pub mod tags;
+pub mod tasks;
 
 use serde_json::Value;
 
@@ -42,6 +45,28 @@ pub const COMMANDS: &[&str] = &[
     "tags_delete",
     "templates_list",
     "templates_create",
+    "notes_list",
+    "notes_get",
+    "notes_create",
+    "notes_update",
+    "notes_delete",
+    "notes_restore",
+    "notes_set_pinned",
+    "notes_folders_list",
+    "notes_folders_create",
+    "notes_folders_update",
+    "notes_folders_delete",
+    "notes_pages_create",
+    "notes_pages_update",
+    "notes_pages_delete",
+    "tasks_list",
+    "tasks_get",
+    "tasks_create",
+    "tasks_update",
+    "tasks_delete",
+    "tasks_restore",
+    "tasks_reorder",
+    "search_all",
     "system_integrity",
 ];
 
@@ -71,6 +96,28 @@ pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
         "tags_delete" => tags::delete(store, args),
         "templates_list" => tags::templates_list(store),
         "templates_create" => tags::templates_create(store, args),
+        "notes_list" => notes::list(store, args),
+        "notes_get" => notes::get(store, args),
+        "notes_create" => notes::create(store, args),
+        "notes_update" => notes::update(store, args),
+        "notes_delete" => notes::delete(store, args),
+        "notes_restore" => notes::restore(store, args),
+        "notes_set_pinned" => notes::set_pinned(store, args),
+        "notes_folders_list" => notes::folders_list(store),
+        "notes_folders_create" => notes::folders_create(store, args),
+        "notes_folders_update" => notes::folders_update(store, args),
+        "notes_folders_delete" => notes::folders_delete(store, args),
+        "notes_pages_create" => notes::pages_create(store, args),
+        "notes_pages_update" => notes::pages_update(store, args),
+        "notes_pages_delete" => notes::pages_delete(store, args),
+        "tasks_list" => tasks::list(store, args),
+        "tasks_get" => tasks::get(store, args),
+        "tasks_create" => tasks::create(store, args),
+        "tasks_update" => tasks::update(store, args),
+        "tasks_delete" => tasks::delete(store, args),
+        "tasks_restore" => tasks::restore(store, args),
+        "tasks_reorder" => tasks::reorder(store, args),
+        "search_all" => search::search_all(store, args),
         "system_integrity" => system::integrity(store),
         other => Err(WireError::not_found(format!("unknown command: {other}"))),
     }
