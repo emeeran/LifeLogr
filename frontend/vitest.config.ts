@@ -1,6 +1,13 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
+// Vite resolves dependency entry points using NODE_ENV at transform time. If
+// the shell exports NODE_ENV=production, `vue` resolves to its production
+// bundle, which compiles out the devtools emit hook @vue/test-utils uses to
+// record events — every `emitted()` assertion then fails. Pin the test env
+// before any test module is transformed (test.env alone runs too late).
+process.env.NODE_ENV = 'test'
+
 // Unit tests for pure frontend helpers plus component mount smoke tests. The
 // e2e suite (Playwright) covers the critical app flows; vitest covers small
 // pure functions and setup-order regressions that don't need a running
