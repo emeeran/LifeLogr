@@ -1,4 +1,5 @@
 import { request } from './client'
+import type { DeviceSyncStatus } from './sync'
 
 export interface AISettings {
   ollama_model: string
@@ -40,6 +41,7 @@ export interface AppSettings {
   weather: WeatherSettings
   map: MapSettings
   security: SecuritySettings
+  device_sync: DeviceSyncStatus
   storage: StorageInfo
   version: string
   app_name: string

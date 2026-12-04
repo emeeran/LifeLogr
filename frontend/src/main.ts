@@ -32,6 +32,7 @@ const VIEW_NAMES: readonly ViewType[] = [
   'calendar',
   'timeline',
   'notes',
+  'events',
   'tasks',
   'media',
   'stats',

@@ -76,11 +76,21 @@ class SecuritySettings(BaseModel):
     recovery_kit_exported_at: str
 
 
+class DeviceSyncSettings(BaseModel):
+    """State of the LAN device-sync listener (desktop Settings → Sync)."""
+
+    enabled: bool
+    running: bool
+    host: str
+    port: int
+
+
 class AppSettingsResponse(BaseModel):
     ai: AISettings
     weather: WeatherSettings
     map: MapSettings
     security: SecuritySettings
+    device_sync: DeviceSyncSettings
     storage: StorageInfo
     version: str
     app_name: str
@@ -139,6 +149,8 @@ def _get_ai_settings() -> AISettings:
 @router.get("", response_model=AppSettingsResponse)
 async def get_app_settings(db: AsyncSession = Depends(get_db)) -> Any:
     """Return current application settings and storage info."""
+    from app.services.sync_listener import sync_status
+
     info = await storage_info(db)
     return AppSettingsResponse(
         ai=_get_ai_settings(),
@@ -148,6 +160,7 @@ async def get_app_settings(db: AsyncSession = Depends(get_db)) -> Any:
             media_encryption_enabled=settings.ENCRYPT_MEDIA,
             recovery_kit_exported_at=settings.RECOVERY_KIT_EXPORTED_AT,
         ),
+        device_sync=DeviceSyncSettings(**sync_status()),
         storage=StorageInfo(**info),
         version=settings.APP_VERSION,
         app_name=settings.APP_NAME,
@@ -360,17 +373,12 @@ async def update_storage_path(
 async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     """Toggle the device-sync LAN listener (D4, default off).
 
-    The change applies immediately; it is session-scoped until the runtime
-    settings persistence layer gains a sync section (P5) — document that to
-    the caller so the UI can reflect it.
+    The change applies immediately and is persisted to the runtime settings
+    file, so the listener comes back up on the next launch.
     """
-    from app.core.config import settings
-    from app.services.sync_listener import ensure_sync_listener
+    from app.services.sync_listener import ensure_sync_listener, sync_status
 
     settings.ALLOW_DEVICE_SYNC = bool(data.get("enabled"))
     ensure_sync_listener()
-    return {
-        "enabled": settings.ALLOW_DEVICE_SYNC,
-        "persisted": False,
-        "detail": "Listener toggled for this run; persistence lands with the settings UI.",
-    }
+    persist_runtime_settings()
+    return {**sync_status(), "persisted": True}

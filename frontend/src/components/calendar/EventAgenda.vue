@@ -16,6 +16,17 @@ import StateBanner from '../common/StateBanner.vue'
 
 const emit = defineEmits<{ openEvent: [eventId: number] }>()
 
+withDefaults(
+  defineProps<{
+    /** Empty-state hint; each surface explains its own create affordance. */
+    emptyHint?: string
+  }>(),
+  {
+    emptyHint:
+      'Double-click a calendar day to create one — it shows up here.',
+  },
+)
+
 const occurrences = ref<EventOccurrence[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -50,6 +61,10 @@ async function load() {
 }
 
 onMounted(load)
+
+// Parent surfaces (the Event Scheduling module) refresh after an edit, since
+// this list fetches its own window and never consumes the events store cache.
+defineExpose({ reload: load })
 
 const groups = computed<DayGroup[]>(() => {
   const map = new Map<string, EventOccurrence[]>()
@@ -92,7 +107,7 @@ function timeOf(occ: EventOccurrence): string {
       <CalendarDays :size="36" class="mx-auto text-text-muted opacity-40" />
       <p class="text-text-secondary text-sm">No upcoming events</p>
       <p class="text-text-muted text-xs">
-        Double-click a calendar day to create one — it shows up here.
+        {{ emptyHint }}
       </p>
     </div>
 

@@ -1,6 +1,7 @@
 [package]
 name = "lifelogr"
-version = "0.21.2"
+version = "0.22.0"
+description = "Versatile, local-first journaling, notes, and task app for Linux"
 edition = "2021"
 license = "MIT"
 

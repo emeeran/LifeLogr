@@ -4,6 +4,7 @@ import { useLocalStorage } from '@vueuse/core'
 import { useUiStore, type ViewType } from '../../stores/ui'
 import {
   Calendar,
+  CalendarClock,
   Clock,
   Search,
   Settings,
@@ -25,6 +26,7 @@ const navItems: { view: ViewType; icon: Component; label: string }[] = [
   { view: 'calendar', icon: Calendar, label: 'Journal' },
   { view: 'timeline', icon: Clock, label: 'Timeline' },
   { view: 'notes', icon: NotebookPen, label: 'Notes' },
+  { view: 'events', icon: CalendarClock, label: 'Event Scheduling' },
   { view: 'tasks', icon: ListChecks, label: 'Tasks' },
   { view: 'media', icon: ImageIcon, label: 'Media' },
   { view: 'stats', icon: BarChart3, label: 'Stats' },
@@ -39,9 +41,21 @@ const orderedNav = computed(() => {
   const ordered = savedOrder.value
     .map((v) => byView.get(v as ViewType))
     .filter((i): i is (typeof navItems)[number] => Boolean(i))
-  // Append any views added since the order was saved.
+  // Views added since the order was saved slot in at their default position
+  // (right after the nearest preceding default item) instead of the bottom —
+  // e.g. a new "Event Scheduling" module lands above Tasks, as designed.
   for (const item of navItems) {
-    if (!savedOrder.value.includes(item.view)) ordered.push(item)
+    if (savedOrder.value.includes(item.view)) continue
+    const defaultIdx = navItems.indexOf(item)
+    let insertAt = 0
+    for (let j = defaultIdx - 1; j >= 0; j--) {
+      const prevIdx = ordered.findIndex((o) => o.view === navItems[j].view)
+      if (prevIdx !== -1) {
+        insertAt = prevIdx + 1
+        break
+      }
+    }
+    ordered.splice(insertAt, 0, item)
   }
   return ordered
 })

@@ -24,6 +24,11 @@ const router = createRouter({
       component: () => import('./components/notes/NotesView.vue'),
     },
     {
+      path: '/events',
+      name: 'events',
+      component: () => import('./components/events/EventsView.vue'),
+    },
+    {
       path: '/tasks',
       name: 'tasks',
       component: () => import('./components/tasks/TasksView.vue'),

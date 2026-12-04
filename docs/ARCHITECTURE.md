@@ -5,7 +5,7 @@
 > built and how to work in it**, not how to use it. For setup, step-by-step recipes,
 > and debugging workflows, see the [Developer Handbook](DEVELOPER_HANDBOOK.md).
 >
-> *Version 0.21.2 · last updated 2026-12-02*
+> *Version 0.22.0 · last updated 2026-12-04*
 
 ---
 
@@ -172,7 +172,7 @@ A Pydantic `BaseSettings` instance loaded from env / `.env`. Highlights:
 
 | Setting | Default | Notes |
 |---|---|---|
-| `APP_VERSION` | `0.21.2` | Keep in sync via `make bump`. API source of truth. |
+| `APP_VERSION` | `0.22.0` | Keep in sync via `make bump`. API source of truth. |
 | `APP_ENV` | `development` | `production` enables rate limiting + disables `/docs`. |
 | `SECRET_KEY` | `change-me-before-production` | AES key for encrypted credentials. **Must** be set for non-launcher runs. |
 | `DATA_DIR` | platform default (`~/.local/share/lifelogr` on Linux) | Overridable — see §8. |

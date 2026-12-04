@@ -13,6 +13,7 @@ import threading
 import logging
 
 from collections.abc import Awaitable, Callable
+from typing import TypedDict
 
 import uvicorn
 from fastapi import FastAPI, Request, Response
@@ -23,7 +24,12 @@ from app.services.sync_service import _sessions
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_SYNC_PORT = 18766
+
+class SyncStatus(TypedDict):
+    enabled: bool
+    running: bool
+    host: str
+    port: int
 
 
 def _build_app() -> FastAPI:
@@ -57,22 +63,37 @@ class SyncListener:
     def __init__(self) -> None:
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
+        self.host: str | None = None
+        self.port: int | None = None
 
     @property
     def running(self) -> bool:
         return self._server is not None and self._server.started
 
+    def status(self) -> SyncStatus:
+        """State for the desktop Settings UI: flag, liveness, and address."""
+        return {
+            "enabled": bool(settings.ALLOW_DEVICE_SYNC),
+            "running": self.running,
+            "host": self.host or self._lan_ip() or "0.0.0.0",
+            "port": self.port or settings.SYNC_LISTENER_PORT,
+        }
+
     def start(self, host: str | None = None, port: int | None = None) -> None:
         if self.running:
             return
+        bound_host = host or self._lan_ip() or "0.0.0.0"
+        bound_port = port or settings.SYNC_LISTENER_PORT
         config = uvicorn.Config(
             _build_app(),
-            host=host or self._lan_ip() or "0.0.0.0",
-            port=port or _DEFAULT_SYNC_PORT,
+            host=bound_host,
+            port=bound_port,
             log_level="warning",
         )
         server = uvicorn.Server(config)
         self._server = server
+        self.host = bound_host
+        self.port = bound_port
         self._thread = threading.Thread(
             target=self._run_server, args=(server,), daemon=True, name="sync-listener"
         )
@@ -133,3 +154,8 @@ def ensure_sync_listener() -> None:
             _listener.start()
     elif _listener.running:
         _listener.stop()
+
+
+def sync_status() -> SyncStatus:
+    """Current listener state for the settings API/UI."""
+    return _listener.status()

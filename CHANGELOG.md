@@ -9,6 +9,23 @@ offline at any time.
 
 ---
 
+## [0.22.0] — 2026-12-04
+
+### Added
+- **Event Scheduling is now its own module.** Scheduling has a dedicated
+  top-level destination in the sidebar, placed above Tasks. The month grid and
+  the agenda (with its Grid/Agenda switch) have moved out of the Journal
+  calendar into this module, and it hosts event creation/editing, double-click
+  to create and go-to-date.
+
+### Changed
+- **The Journal calendar is entries-only.** Journal no longer renders event
+  dots or the Entries/Events/Both layer toggle — all event scheduling lives in
+  the Event Scheduling module.
+- New sidebar modules slot into their designed position (above Tasks) even for
+  users who have a customised navigation order, instead of being appended to
+  the bottom.
+
 ## [0.21.2] — 2026-12-02
 
 ### Fixed

@@ -15,10 +15,12 @@ import {
   Database,
   Search,
   Shield,
+  Smartphone,
 } from 'lucide-vue-next'
 import AppearanceTab from './tabs/AppearanceTab.vue'
 import AITab from './tabs/AITab.vue'
 import DataTab from './tabs/DataTab.vue'
+import SyncTab from './tabs/SyncTab.vue'
 import PrivacyTab from './tabs/PrivacyTab.vue'
 import AboutTab from './tabs/AboutTab.vue'
 
@@ -33,6 +35,7 @@ const TAB_IDS = [
   'appearance',
   'ai',
   'data',
+  'sync',
   'privacy',
   'dedication',
   'about',
@@ -65,6 +68,7 @@ const tabs = [
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'ai', label: 'AI', icon: Brain },
   { id: 'data', label: 'Data', icon: Database },
+  { id: 'sync', label: 'Sync', icon: Smartphone },
   { id: 'privacy', label: 'Privacy', icon: Shield },
   { id: 'dedication', label: 'Dedication', icon: Heart },
   { id: 'about', label: 'About', icon: Info },
@@ -327,6 +331,33 @@ const index: SearchEntry[] = [
     ],
   },
 
+  // ── Sync ──
+  {
+    tab: 'sync',
+    label: 'Sync with mobile',
+    keywords: [
+      'sync',
+      'mobile',
+      'phone',
+      'device',
+      'pair',
+      'pairing',
+      'lan',
+      'local network',
+      'devices',
+    ],
+  },
+  {
+    tab: 'sync',
+    label: 'Allow device sync',
+    keywords: ['allow device sync', 'enable sync', 'listener', 'lan', 'sync'],
+  },
+  {
+    tab: 'sync',
+    label: 'Paired devices',
+    keywords: ['paired devices', 'revoke', 'unpair', 'phone', 'device'],
+  },
+
   // ── Privacy ──
   {
     tab: 'privacy',
@@ -577,6 +608,10 @@ provide('settings-highlight', highlightKey)
         <DataTab
           v-if="activeTab === 'data'"
           :requested-pill="dataPillRequest"
+          @toast="showToast"
+        />
+        <SyncTab
+          v-if="activeTab === 'sync' && !isMobile"
           @toast="showToast"
         />
         <PrivacyTab v-if="activeTab === 'privacy'" />

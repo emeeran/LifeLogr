@@ -65,6 +65,20 @@ async def pair_confirm(payload: dict[str, Any], db: AsyncSession = Depends(get_d
         raise _sync_error(e) from e
 
 
+@router.get("/pair/pending")
+async def pair_pending() -> dict[str, Any]:
+    """The desktop's current pairing window, minus the 6-digit code.
+
+    A phone that only received the code uses this to learn pairing_id/salt
+    before calling ``pair/confirm``. Safe on the LAN listener: both values are
+    already visible to ``pair/init`` callers; the code never appears here.
+    """
+    info = sync_service.active_pairing()
+    if info is None:
+        raise HTTPException(status_code=404, detail="no active pairing window")
+    return info
+
+
 @router.post("/session/open")
 async def session_open(payload: dict[str, Any], db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     try:

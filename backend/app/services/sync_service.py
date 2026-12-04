@@ -124,6 +124,10 @@ def open_envelope(session_key: bytes, aad: str, envelope: dict[str, Any]) -> dic
 _sessions: dict[str, dict[str, Any]] = {}
 _pairing_state: dict[str, dict[str, Any]] = {}
 _pairing_attempts: dict[str, list[float]] = defaultdict(list)
+# The pairing window the desktop most recently opened; a phone that was only
+# told the 6-digit code resolves pairing_id/salt through this pointer.
+_active_pairing_id: str | None = None
+_PAIRING_WINDOW_SECONDS = 300
 
 
 def _rate_limited(key: str) -> bool:
@@ -147,6 +151,8 @@ def _new_pairing_salt() -> str:
 
 async def pair_init(db: AsyncSession, device_name: str) -> dict[str, Any]:
     """Desktop displays the code + QR; this opens the pairing window."""
+    global _active_pairing_id
+
     pairing_id = secrets.token_hex(8)
     salt = _new_pairing_salt()
     _pairing_state[pairing_id] = {
@@ -154,13 +160,45 @@ async def pair_init(db: AsyncSession, device_name: str) -> dict[str, Any]:
         "salt": salt,
         "created": time.monotonic(),
     }
+    _active_pairing_id = pairing_id
     return {"pairing_id": pairing_id, "salt": salt}
+
+
+def active_pairing() -> dict[str, Any] | None:
+    """The current unexpired pairing window, minus the secret code.
+
+    pairing_id/salt are already exposed to LAN callers by ``pair/init``, so
+    returning them here leaks nothing — the 6-digit code stays the only secret.
+    """
+    global _active_pairing_id
+
+    if not _active_pairing_id:
+        return None
+    entry = _pairing_state.get(_active_pairing_id)
+    if entry is None:
+        _active_pairing_id = None
+        return None
+    elapsed = time.monotonic() - entry["created"]
+    if elapsed > _PAIRING_WINDOW_SECONDS:
+        _pairing_state.pop(_active_pairing_id, None)
+        _active_pairing_id = None
+        return None
+    return {
+        "pairing_id": _active_pairing_id,
+        "salt": entry["salt"],
+        "device_name": entry["device_name"],
+        "seconds_remaining": max(0, int(_PAIRING_WINDOW_SECONDS - elapsed)),
+    }
 
 
 async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str) -> dict[str, Any]:
     """Phone proved knowledge of the code → store the device (verifier only)."""
+    global _active_pairing_id
+
     entry = _pairing_state.pop(pairing_id, None)
-    if entry is None or time.monotonic() - entry["created"] > 300:
+    if _active_pairing_id == pairing_id:
+        _active_pairing_id = None
+    if entry is None or time.monotonic() - entry["created"] > _PAIRING_WINDOW_SECONDS:
         raise SyncError(404, "pairing window expired — start again from the desktop")
     secret = derive_pairing_secret(code, entry["salt"])
     expected = proof_of(secret, f"{pairing_id}:{entry['device_name']}")

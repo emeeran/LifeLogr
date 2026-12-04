@@ -24,6 +24,9 @@ vi.mock('./tabs/AITab.vue', () => ({
 vi.mock('./tabs/DataTab.vue', () => ({
   default: { name: 'DataTab', render: () => null },
 }))
+vi.mock('./tabs/SyncTab.vue', () => ({
+  default: { name: 'SyncTab', render: () => null },
+}))
 vi.mock('./tabs/PrivacyTab.vue', () => ({
   default: { name: 'PrivacyTab', render: () => null },
 }))
@@ -58,6 +61,7 @@ const TAB_STUBS = {
   AppearanceTab: true,
   AITab: true,
   DataTab: true,
+  SyncTab: true,
   PrivacyTab: true,
   DedicationTab: true,
   AboutTab: true,

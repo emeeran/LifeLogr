@@ -84,7 +84,7 @@ const hasContent = computed(() =>
       'hover:bg-surface-hover',
     ]"
     @click="handleClick"
-    @dblclick.stop="emit('newEvent', dateStr)"
+    @dblclick.stop="showEvents && emit('newEvent', dateStr)"
   >
     <span
       class="text-[11px] font-semibold"

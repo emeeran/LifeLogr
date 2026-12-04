@@ -736,6 +736,7 @@ machine's LAN IP, port `SYNC_LISTENER_PORT` — default **18766**) which is
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/sync/pair/init` | Start pairing → `{ "pairing_id", "salt" }`. The 6-digit `code` is returned **only to loopback callers** (the desktop's own Settings UI); a LAN caller never sees it |
+| `GET` | `/sync/pair/pending` | The desktop's current pairing window → `{ "pairing_id", "salt", "device_name", "seconds_remaining" }`, **never the code**. Lets a phone that was only given the 6-digit code finish pairing · `404` when no window is open |
 | `POST` | `/sync/pair/confirm` | Phone proves it holds the code → device credentials |
 | `POST` | `/sync/session/open` | Open an encrypted session → session id used as `X-Sync-Session` |
 
@@ -833,8 +834,11 @@ The **Settings → Privacy** tab renders this report live.
 | `POST` | `/settings/encrypt-media` | Run the media-encryption migration (encrypt/decrypt all attachment files to match `ENCRYPT_MEDIA`; `400` when media encryption is off) |
 | `POST` | `/settings/recovery-kit/export` | Export a scrypt-wrapped recovery kit (`lifelogr-recovery.json`) |
 | `POST` | `/settings/recovery-kit/import` | Import a recovery kit (probe-verifies it can read the data; `confirm_replace` required to replace an active non-default key) |
+| `PUT` | `/settings/device-sync` | Enable/disable the LAN device-sync listener (`{"enabled": bool}`); persisted across restarts → `{ "enabled", "running", "host", "port", "persisted": true }` |
 
 `GET /settings` is the API-consumer source of truth for the app version (`APP_VERSION`).
+Its `device_sync` block reports the listener state (`{ "enabled", "running", "host", "port" }`)
+that the desktop **Settings → Sync** tab renders.
 The in-app **About** version is injected at frontend build time (`VITE_APP_VERSION`),
 so it always matches the installed bundle.
 
