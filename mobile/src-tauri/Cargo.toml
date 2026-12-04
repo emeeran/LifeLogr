@@ -5,6 +5,10 @@ edition = "2021"
 license = "MIT"
 description = "LifeLogr Android shell (Tauri v2) — typed wrappers over the on-device core"
 
+[lib]
+name = "lifelogr_mobile"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

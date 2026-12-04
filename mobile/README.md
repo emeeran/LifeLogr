@@ -47,23 +47,47 @@ shell runs against the app's private database.
 
 ## Building the APK (Phase B4 — needs the Android toolchain)
 
-One-time setup:
+Verified end to end on 2026-12-04 (the first `LifeLogr-0.21.2-arm64.apk` came out of
+these exact steps). One-time setup:
 
 ```bash
 # JDK 17 + Android SDK (cmdline-tools) + NDK; rust android target
 rustup target add aarch64-linux-android
-cargo install tauri-cli --version '^2'   # or: npm i -g @tauri-apps/cli
+npm i -g @tauri-apps/cli
 
-# Generate the Android project + adaptive icons (gitignored under gen/)
-cd src-tauri && cargo tauri android init && cargo tauri icon ../../desktop/src-tauri/icons/icon.png
+export JAVA_HOME=...        # JDK 17
+export ANDROID_HOME=...     # the SDK
+export NDK_HOME=$ANDROID_HOME/ndk/<version>
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+# NDK 29 ships API-suffixed clang only; the bare names must exist:
+ln -sf $NDK_HOME/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android24-clang \
+       $NDK_HOME/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android-clang
+# And point cargo's linker at the NDK clang:
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
 
-# Build / run on a connected device (adb debugging on)
-cargo tauri android build            # -> universal APK under gen/android
-cargo tauri android dev              # live-reload dev build on the device
+# Generate the Android Studio project (gitignored outputs stay out; the
+# generated sources ARE committed so CI can build without regenerating).
+cd src-tauri && cargo tauri android init
+
+# Build (runs the mobile frontend build + the Rust cross-compile + gradle):
+cargo tauri android build --apk --target aarch64
+# → gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+
+# Release APKs must be signed to install — generate a keystore ONCE and keep
+# it forever (Android refuses updates signed with a different key):
+keytool -genkeypair -v -keystore lifelogr-release.keystore -alias lifelogr \
+  -keyalg RSA -keysize 2048 -validity 10000
+zipalign -f 4 app-universal-release-unsigned.apk LifeLogr.apk
+apksigner sign --ks lifelogr-release.keystore LifeLogr.apk   # (build-tools/<v>/)
+
+# Dev on a connected device (adb debugging on); live reload over
+# `adb reverse tcp:5173 tcp:5173`:
+cargo tauri android dev
 ```
 
-Dev-server mode (`--dev`) runs `vite --host`; a USB device reaches it via
-`adb reverse tcp:5173 tcp:5173`.
+The frontend ships **embedded in the Rust library** (`tauri::generate_context!`),
+served over the tauri custom protocol — the APK's `assets/` dir only carries
+config for the Kotlin wrapper.
 
 ## Conventions
 
