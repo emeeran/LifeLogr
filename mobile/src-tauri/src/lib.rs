@@ -452,6 +452,11 @@ struct HttpTransport {
     client: reqwest::blocking::Client,
 }
 
+/// Response caps: JSON exchanges are pages of ≤ 200 rows; media is bounded
+/// by the desktop's 25 MiB upload cap (with headroom).
+const JSON_CAP_BYTES: u64 = 64 * 1024 * 1024;
+const BINARY_CAP_BYTES: u64 = 32 * 1024 * 1024;
+
 impl HttpTransport {
     fn new() -> Self {
         Self {
@@ -477,9 +482,20 @@ impl SyncTransport for HttpTransport {
         }
         let resp = req.send().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
+        // Bounded read: a misconfigured host (or an on-path responder)
+        // cannot exhaust phone memory with an oversized body — the desktop's
+        // biggest legitimate JSON response is a bootstrap page (~200 rows).
+        if let Some(len) = resp.content_length() {
+            if len > JSON_CAP_BYTES {
+                return Err(format!("response exceeds {JSON_CAP_BYTES} bytes"));
+            }
+        }
+        let text = resp.text().map_err(|e| e.to_string())?;
+        if text.len() > JSON_CAP_BYTES {
+            return Err(format!("response exceeds {JSON_CAP_BYTES} bytes"));
+        }
         // A non-JSON body (a proxy error page, a bare 500) still becomes a
         // {detail: "..."} shape the engine maps onto a wire error.
-        let text = resp.text().map_err(|e| e.to_string())?;
         let parsed = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "detail": text }));
         Ok((status, parsed))
     }
@@ -495,6 +511,11 @@ impl SyncTransport for HttpTransport {
         }
         let resp = req.send().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
+        if let Some(len) = resp.content_length() {
+            if len > BINARY_CAP_BYTES {
+                return Err(format!("media response exceeds {BINARY_CAP_BYTES} bytes"));
+            }
+        }
         let ctype = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -502,6 +523,9 @@ impl SyncTransport for HttpTransport {
             .unwrap_or("application/octet-stream")
             .to_string();
         let bytes = resp.bytes().map_err(|e| e.to_string())?;
+        if bytes.len() > BINARY_CAP_BYTES {
+            return Err(format!("media response exceeds {BINARY_CAP_BYTES} bytes"));
+        }
         Ok((status, ctype, bytes.to_vec()))
     }
 }

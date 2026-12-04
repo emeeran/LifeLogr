@@ -19,7 +19,7 @@ use crate::store::Store;
 /// `missing` (the desktop re-uploaded a new version). Returns the count of
 /// files now pending.
 pub(crate) fn reconcile_manifest(store: &Store, engine: &mut Engine) -> Result<u64, WireError> {
-    let resp = engine.call("/media/manifest", &json!({}))?;
+    let resp = engine.call("media/manifest", &json!({}))?;
     let items = resp
         .get("items")
         .and_then(Value::as_array)

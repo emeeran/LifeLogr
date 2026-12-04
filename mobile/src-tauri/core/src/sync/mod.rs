@@ -203,7 +203,9 @@ impl<'a> Engine<'a> {
         &self.session.id
     }
 
-    /// One enveloped request/response exchange.
+    /// One enveloped request/response exchange. `path` is the route segment
+    /// AFTER `/api/v1/sync/` (no leading slash — a leading slash would join
+    /// into `//changes`, which the desktop's router 404s).
     pub(crate) fn call(&mut self, path: &str, payload: &Value) -> Result<Value, WireError> {
         self.session.counter += 1;
         let aad = format!("{}:{}", self.cfg.device_id, self.session.counter);
@@ -211,7 +213,7 @@ impl<'a> Engine<'a> {
         // The replay guard rides the envelope body itself (the desktop's
         // open_session_envelope reads envelope["counter"]).
         envelope["counter"] = serde_json::json!(self.session.counter);
-        let url = format!("{}/{path}", self.base_url());
+        let url = format!("{}/{}", self.base_url(), path);
         let headers = vec![("X-Sync-Session".to_string(), self.session.id.clone())];
         let (status, body) = self
             .transport
@@ -363,11 +365,16 @@ fn pair(store: &Store, transport: &dyn SyncTransport, args: &Value) -> CmdResult
 
 // ── The run: bootstrap or pull, then drain, then media manifest ────────────
 
+/// Serializes sync runs: two overlapping `sync_run_now` calls would drain
+/// the same outbox batch and race their id_map/conflict writes.
+static RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn run_now(
     store: &Store,
     transport: &dyn SyncTransport,
     _media_dir: Option<&std::path::Path>,
 ) -> CmdResult {
+    let _guard = RUN_LOCK.lock().expect("sync run lock poisoned");
     let mut engine = Engine::open(store, transport)?;
 
     // First run per device fetches the desktop's media key inside the
@@ -376,7 +383,7 @@ fn run_now(
         let conn = store.conn();
         if get_setting(&conn, "sync.media_secret").is_none() {
             drop(conn);
-            let resp = engine.call("/secret/media", &json!({}))?;
+            let resp = engine.call("secret/media", &json!({}))?;
             if let Some(k) = resp.get("secret_key").and_then(Value::as_str) {
                 let conn = store.conn();
                 set_setting(&conn, "sync.media_secret", k)?;
@@ -425,13 +432,27 @@ fn run_now(
 fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError> {
     let mut pulled = 0u64;
     let mut tombstones = 0u64;
+    // FK-pending rows per entity — retried once after every entity has
+    // paged (the parent may arrive in a LATER entity of this same run).
+    let mut pending: Vec<(&'static str, Vec<Value>)> = Vec::new();
     for entity in apply::APPLY_ORDER {
+        let mut entity_pending: Vec<Value> = Vec::new();
         loop {
             let cursor = {
                 let conn = store.conn();
                 sync_cursor(&conn, entity)
             };
-            let resp = engine.call("/changes", &json!({ "cursor": cursor, "entity": entity }))?;
+            // The tombstone high-water mark pages deletions independently of
+            // the entity cursors — a purge mid-pull can no longer strand
+            // tombstones behind every advanced cursor.
+            let tomb_cursor = {
+                let conn = store.conn();
+                sync_cursor(&conn, "__tombstones")
+            };
+            let resp = engine.call(
+                "changes",
+                &json!({ "cursor": cursor, "entity": entity, "tombstone_cursor": tomb_cursor }),
+            )?;
             let items = resp
                 .get("items")
                 .and_then(Value::as_array)
@@ -454,8 +475,17 @@ fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError>
             {
                 let mut guard = store.conn();
                 let tx = guard.transaction().map_err(WireError::from)?;
-                let (stats, _boundary) = apply::apply_items(&tx, entity, &items, false)?;
+                let (stats, _boundary, page_pending) =
+                    apply::apply_items(&tx, entity, &items, false)?;
                 let t = apply::apply_tombstones(&tx, &page_tombstones)?;
+                let tomb_new = resp
+                    .get("tombstone_cursor")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let tomb_prev = sync_cursor(&tx, "__tombstones");
+                if tomb_new > tomb_prev.as_str() {
+                    set_sync_cursor(&tx, "__tombstones", tomb_new)?;
+                }
                 set_sync_cursor(&tx, entity, &page_cursor)?;
                 log_sync(
                     &tx,
@@ -470,11 +500,31 @@ fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError>
                 tx.commit().map_err(WireError::from)?;
                 pulled += stats.applied;
                 tombstones += t;
+                entity_pending.extend(page_pending);
             }
             if items.is_empty() {
                 break; // a tombstones-only page: no rows to advance past
             }
         }
+        if !entity_pending.is_empty() {
+            pending.push((entity, entity_pending));
+        }
+    }
+    if !pending.is_empty() {
+        let mut guard = store.conn();
+        let tx = guard.transaction().map_err(WireError::from)?;
+        for (entity, rows) in &pending {
+            let stats = apply::retry_pending(&tx, entity, rows)?;
+            pulled += stats.applied;
+            log_sync(
+                &tx,
+                "pull-retry",
+                entity,
+                rows.len() as u64,
+                &format!("{} applied after parents landed", stats.applied),
+            )?;
+        }
+        tx.commit().map_err(WireError::from)?;
     }
     Ok((pulled, tombstones))
 }
@@ -482,13 +532,15 @@ fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError>
 /// First sync: the logical JSON dump, `after_id`-paginated per entity (the
 /// delete-proof mode the desktop documents for Phase E).
 fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError> {
-    let resp = engine.call("/bootstrap/manifest", &json!({}))?;
+    let resp = engine.call("bootstrap/manifest", &json!({}))?;
     let entities = resp
         .get("entities")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
     let mut pulled = 0u64;
+    // FK-pending rows per entity — retried once after every entity paged.
+    let mut pending: Vec<(&'static str, Vec<Value>)> = Vec::new();
     for entity in apply::APPLY_ORDER {
         let count = entities.get(*entity).and_then(Value::as_i64).unwrap_or(0);
         if count == 0 {
@@ -498,12 +550,13 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
         }
         let mut after_id: Option<i64> = None;
         let mut boundary = String::new();
+        let mut entity_pending: Vec<Value> = Vec::new();
         loop {
             let mut payload = json!({ "offset": 0, "limit": 200 });
             if let Some(a) = after_id {
                 payload["after_id"] = json!(a);
             }
-            let resp = engine.call(&format!("/bootstrap/{entity}"), &payload)?;
+            let resp = engine.call(&format!("bootstrap/{entity}"), &payload)?;
             let items = resp
                 .get("items")
                 .and_then(Value::as_array)
@@ -516,10 +569,12 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
             {
                 let mut guard = store.conn();
                 let tx = guard.transaction().map_err(WireError::from)?;
-                let (stats, page_boundary) = apply::apply_items(&tx, entity, &items, false)?;
+                let (stats, page_boundary, page_pending) =
+                    apply::apply_items(&tx, entity, &items, false)?;
                 if let Some(b) = page_boundary {
                     boundary = b;
                 }
+                entity_pending.extend(page_pending);
                 log_sync(
                     &tx,
                     "bootstrap",
@@ -536,8 +591,29 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
             after_id = next;
         }
         // Resume the keyset pull exactly after the bootstrapped snapshot.
-        let conn = store.conn();
-        set_sync_cursor(&conn, entity, &boundary)?;
+        {
+            let conn = store.conn();
+            set_sync_cursor(&conn, entity, &boundary)?;
+        }
+        if !entity_pending.is_empty() {
+            pending.push((entity, entity_pending));
+        }
+    }
+    if !pending.is_empty() {
+        let mut guard = store.conn();
+        let tx = guard.transaction().map_err(WireError::from)?;
+        for (entity, rows) in &pending {
+            let stats = apply::retry_pending(&tx, entity, rows)?;
+            pulled += stats.applied;
+            log_sync(
+                &tx,
+                "bootstrap-retry",
+                entity,
+                rows.len() as u64,
+                &format!("{} applied after parents landed", stats.applied),
+            )?;
+        }
+        tx.commit().map_err(WireError::from)?;
     }
     Ok((pulled, 0))
 }
@@ -641,6 +717,41 @@ fn forget(store: &Store) -> CmdResult {
         conn.execute("DELETE FROM settings WHERE key = ?1", [key])
             .map_err(WireError::from)?;
     }
+    // The remote_id mappings and pull cursors are DESKTOP-SCOPED: a later
+    // pair with a different desktop assigns its own ids, and stale
+    // mappings would collide (remote_id is UNIQUE). The user's local rows
+    // stay untouched — the next bootstrap re-maps by uuid.
+    for table in [
+        "tags",
+        "templates",
+        "note_folders",
+        "entries",
+        "notes",
+        "note_pages",
+        "events",
+        "tasks",
+        "entry_events",
+        "entry_prompts",
+        "entry_sentiments",
+        "media",
+        "voice_recordings",
+        "note_media",
+    ] {
+        conn.execute(
+            &format!("UPDATE {table} SET remote_id = NULL WHERE remote_id IS NOT NULL"),
+            [],
+        )
+        .map_err(WireError::from)?;
+    }
+    conn.execute(
+        "UPDATE entry_tags SET remote_id = NULL WHERE remote_id IS NOT NULL",
+        [],
+    )
+    .map_err(WireError::from)?;
+    conn.execute("DELETE FROM sync_state", [])
+        .map_err(WireError::from)?;
+    conn.execute("DELETE FROM media_files", [])
+        .map_err(WireError::from)?;
     Ok(Value::Null)
 }
 
@@ -748,6 +859,33 @@ fn conflict_resolve(store: &Store, args: &Value) -> CmdResult {
             None,
             &data,
         )?;
+    } else {
+        // keep = "local" (the desktop's winner): the pull LWW-skipped the
+        // desktop row because the phone's edit is newer — revert the row's
+        // updated_at to the marker's base so the NEXT pull applies the
+        // desktop's version.
+        let marker_row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT winner, loser FROM merge_markers WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        if let Some((winner_json, _)) = marker_row {
+            let winner: Value = serde_json::from_str(&winner_json).unwrap_or_else(|_| json!({}));
+            if let Some(base) = winner.get("base").and_then(Value::as_str) {
+                if !base.is_empty() {
+                    conn.execute(
+                        &format!(
+                            "UPDATE {entity} SET updated_at = ?1 WHERE id = ?2 \
+                             AND updated_at > ?1"
+                        ),
+                        rusqlite::params![base, local_id],
+                    )
+                    .map_err(WireError::from)?;
+                }
+            }
+        }
     }
     conn.execute("UPDATE merge_markers SET resolved = 1 WHERE id = ?1", [id])
         .map_err(WireError::from)?;

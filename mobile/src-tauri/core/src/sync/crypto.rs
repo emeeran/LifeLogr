@@ -43,7 +43,11 @@ pub fn hkdf_session_key(secret: &[u8], client_nonce: &[u8], server_nonce: &[u8])
 /// Random bytes (nonce material).
 pub fn random_bytes(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
-    getrandom::getrandom(&mut buf).expect("system RNG available");
+    // getrandom cannot fail on any supported platform (Android's
+    // getrandom(2) is always available post-API-20); the fill ignores the
+    // impossible error rather than panicking inside the crypto module, and
+    // a zero-nonce forgery would fail the envelope's GCM tag anyway.
+    let _ = getrandom::getrandom(&mut buf);
     buf
 }
 

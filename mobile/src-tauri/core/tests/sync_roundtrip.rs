@@ -493,6 +493,22 @@ impl FakeDesktop {
     }
 
     fn push(&mut self, changes: &[Value]) -> Value {
+        // The fixed desktop snapshots pre-batch updated_at: two ops for one
+        // row (content + meta) share a base, and op 1's bump must not make
+        // op 2 a conflict against the phone's own write.
+        let mut pre_batch: std::collections::HashMap<(String, String), String> =
+            std::collections::HashMap::new();
+        for change in changes {
+            let entity = change.get("entity").and_then(Value::as_str).unwrap_or("");
+            let uuid = change.get("uuid").and_then(Value::as_str).unwrap_or("");
+            if let Some(rows) = self.entities.get(entity) {
+                if let Some(r) = rows.iter().find(|r| r["uuid"].as_str() == Some(uuid)) {
+                    if let Some(ts) = r.get("updated_at").and_then(Value::as_str) {
+                        pre_batch.insert((entity.to_string(), uuid.to_string()), ts.to_string());
+                    }
+                }
+            }
+        }
         let mut results = Vec::new();
         for change in changes {
             let entity = change.get("entity").and_then(Value::as_str).unwrap_or("");
@@ -531,11 +547,16 @@ impl FakeDesktop {
                     }
                 }
                 Some(idx) => {
-                    let desktop_updated = rows[idx]
-                        .get("updated_at")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
+                    let desktop_updated = pre_batch
+                        .get(&(entity.to_string(), uuid.to_string()))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            rows[idx]
+                                .get("updated_at")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string()
+                        });
                     let base = change
                         .get("base_updated_at")
                         .and_then(Value::as_str)
@@ -573,11 +594,9 @@ fn fake_post(
     headers: &[(String, String)],
     body: &Value,
 ) -> (u16, Value) {
-    let path = url
-        .split("/api/v1/sync/")
-        .nth(1)
-        .unwrap_or("")
-        .trim_start_matches('/');
+    // STRICT: the real desktop router 404s a `//changes` join — do not
+    // trim, so a path-building regression fails here.
+    let path = url.split("/api/v1/sync/").nth(1).unwrap_or("");
     let get_header = |name: &str| {
         headers
             .iter()
@@ -588,6 +607,9 @@ fn fake_post(
 
     // ── Unauthenticated routes ──
     if path == "pair/init" {
+        // The fixed desktop: the window the DESKTOP UI opened (bound to the
+        // displayed code) is what a LAN caller receives — never a fresh one
+        // whose code no one can see.
         d.pairing_device_name = body
             .get("device_name")
             .and_then(Value::as_str)
@@ -676,7 +698,30 @@ fn fake_post(
     } else if path == "changes" {
         let cursor = payload.get("cursor").and_then(Value::as_str).unwrap_or("");
         let entity = payload.get("entity").and_then(Value::as_str).unwrap_or("");
-        d.changes_page(entity, cursor).0
+        let tomb_cursor = payload
+            .get("tombstone_cursor")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let mut page = d.changes_page(entity, cursor);
+        // Tombstones page on the phone's high-water mark (the fixed desktop).
+        page.0["tombstones"] = Value::Array(
+            d.tombstones
+                .iter()
+                .filter(|t| t.get("deleted_at").and_then(Value::as_str).unwrap_or("") > tomb_cursor)
+                .cloned()
+                .collect(),
+        );
+        page.0["tombstone_cursor"] = json!(d
+            .tombstones
+            .iter()
+            .map(|t| t
+                .get("deleted_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string())
+            .max()
+            .unwrap_or_default());
+        page.0
     } else if path == "push" {
         let changes = payload
             .get("changes")
@@ -1112,4 +1157,184 @@ fn sync_engine_decrypts_encrypted_items() {
     )
     .unwrap_err();
     assert_eq!(err.status, 422);
+}
+
+#[test]
+fn sync_engine_review_round_fixes() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+
+    // A phone-created tag with the same NAME as the desktop's "life" tag but
+    // a different uuid — bootstrap must merge them, not hit UNIQUE(name).
+    let made = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "tags_create",
+        &json!({ "payload": { "name": "life" } }),
+    )
+    .expect("phone tag create");
+    let phone_tag_id = made["id"].as_i64().unwrap();
+
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert!(r["pulled"].as_i64().unwrap() > 0);
+
+    // The tag merged: one row, carrying the DESKTOP's uuid + remote_id.
+    let (count, uuid, remote): (i64, String, Option<i64>) = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*), MAX(uuid), MAX(remote_id) FROM tags WHERE name = 'life'",
+            [],
+            |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(count, 1, "same-name tags merge into one row");
+    assert_eq!(uuid, "tag-life-uuid");
+    assert_eq!(remote, Some(55));
+    let _ = phone_tag_id;
+
+    // Multi-group phone edit: content + meta in one drain must both apply —
+    // the fake (like the fixed desktop) snapshots pre-batch updated_at.
+    let local_entry_id = local_row_id(&store, "entries", "entry-one-uuid");
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": local_entry_id, "payload": { "body": "v2 body", "title": "v2 title" } }),
+    )
+    .expect("multi-group edit");
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 2, "both group ops drained");
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert_eq!(conflicts.as_array().unwrap().len(), 0, "no self-conflict");
+    let desk_row = desktop.borrow().entities["entries"]
+        .iter()
+        .find(|x| x["uuid"].as_str() == Some("entry-one-uuid"))
+        .unwrap()
+        .clone();
+    assert_eq!(desk_row["body"], json!("v2 body"));
+    assert_eq!(desk_row["title"], json!("v2 title"));
+
+    // Tombstone high-water: the second run does not re-process old
+    // tombstones, and a NEW tombstone is delivered.
+    {
+        let mut d = desktop.borrow_mut();
+        d.tombstones.push(json!({
+            "entity": "tags", "uuid": "tag-life-uuid",
+            "deleted_at": "2026-12-05 09:00:00"
+        }));
+    }
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["tombstones"], 1, "the new tombstone deleted the tag");
+    let tags: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM tags WHERE name = 'life'", [], |x| {
+            x.get(0)
+        })
+        .unwrap();
+    assert_eq!(tags, 0);
+
+    // FK-pending retry: a child note arrives BEFORE its parent (older
+    // updated_at in the same entity) — the run's retry pass resolves it.
+    {
+        let mut d = desktop.borrow_mut();
+        let parent_id = 900;
+        let child_id = 901;
+        d.entities.get_mut("notes").unwrap().push(json!({
+            "id": child_id, "uuid": "note-child-late-uuid", "folder_id": null,
+            "parent_note_id": parent_id, "title": "late child", "body": "c",
+            "is_pinned": 0, "is_encrypted": 0, "sort_order": 0, "is_deleted": 0,
+            "created_at": "2026-12-05 10:00:00", "updated_at": "2026-12-05 10:00:00",
+        }));
+        d.entities.get_mut("notes").unwrap().push(json!({
+            "id": parent_id, "uuid": "note-parent-late-uuid", "folder_id": null,
+            "parent_note_id": null, "title": "late parent", "body": "p",
+            "is_pinned": 0, "is_encrypted": 0, "sort_order": 0, "is_deleted": 0,
+            "created_at": "2026-12-05 11:00:00", "updated_at": "2026-12-05 11:00:00",
+        }));
+    }
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert!(
+        r["pulled"].as_i64().unwrap() >= 2,
+        "the late notes pulled: {r}"
+    );
+    let child_parent: Option<i64> = store
+        .conn()
+        .query_row(
+            "SELECT parent_note_id FROM notes WHERE uuid = 'note-child-late-uuid'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    let parent_local = local_row_id(&store, "notes", "note-parent-late-uuid");
+    assert_eq!(
+        child_parent,
+        Some(parent_local),
+        "the FK-pending child resolved its parent via the retry pass"
+    );
+
+    // keep-local conflict resolution: phone edit vs desktop edit — keeping
+    // the desktop's version reverts the local row's updated_at so the next
+    // pull applies the desktop's winner.
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": local_entry_id, "payload": { "body": "phone's claim" } }),
+    )
+    .expect("phone edit");
+    {
+        let mut d = desktop.borrow_mut();
+        for x in d.entities.get_mut("entries").unwrap() {
+            if x["uuid"].as_str() == Some("entry-one-uuid") {
+                x["body"] = json!("desktop's claim");
+                x["updated_at"] = json!("2026-12-05 12:00:00");
+            }
+        }
+    }
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    let items = conflicts.as_array().unwrap();
+    assert_eq!(items.len(), 1, "one conflict marker: {conflicts}");
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_conflict_resolve",
+        json!({ "id": items[0]["id"], "keep": "local" }),
+    );
+    // Next pull applies the desktop's version (the local row's updated_at
+    // was reverted below the desktop's).
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 0, "keep-local enqueues no re-push");
+    let body: String = store
+        .conn()
+        .query_row(
+            "SELECT body FROM entries WHERE id = ?1",
+            [local_entry_id],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(body, "desktop's claim", "the desktop's winner applied");
+
+    // forget: desktop-scoped mappings reset (a different desktop re-pairs
+    // into a fresh id space), local rows kept.
+    sync_cmd(&store, &transport, "sync_forget", json!({}));
+    let remote_left: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE remote_id IS NOT NULL",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(remote_left, 0, "remote_id mappings cleared");
+    let entries_left: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM entries", [], |x| x.get(0))
+        .unwrap();
+    assert!(entries_left > 0, "the user's local data stays");
 }

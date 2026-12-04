@@ -375,13 +375,17 @@ pub fn apply_items(
     entity: &str,
     items: &[Value],
     null_missing_fk: bool,
-) -> Result<(ApplyStats, Option<String>), WireError> {
+) -> Result<(ApplyStats, Option<String>, Vec<Value>), WireError> {
     let spec = spec_for(entity)
         .ok_or_else(|| WireError::validation(format!("unknown entity: {entity}")))?;
     let mut stats = ApplyStats::default();
     // Pages arrive in ascending (updated_at, key) order, so the LAST row is
     // the keyset boundary — recorded even for LWW-skipped rows.
     let mut boundary: Option<String> = None;
+    // FK-pending rows return to the caller: parents may land in a LATER
+    // entity of the same run, so the engine retries them once at the end
+    // (`retry_pending`) instead of dropping them forever.
+    let mut pending: Vec<Value> = Vec::new();
 
     for row in items {
         let ts = row.get("updated_at").and_then(Value::as_str).unwrap_or("");
@@ -389,11 +393,34 @@ pub fn apply_items(
         match apply_row(conn, spec, row, null_missing_fk) {
             Ok(RowOutcome::Applied) => stats.applied += 1,
             Ok(RowOutcome::SkippedLww) => stats.skipped += 1,
-            Ok(RowOutcome::PendingFk) => stats.pending += 1,
+            Ok(RowOutcome::PendingFk) => {
+                stats.pending += 1;
+                pending.push(row.clone());
+            }
             Err(e) => return Err(e),
         }
     }
-    Ok((stats, boundary))
+    Ok((stats, boundary, pending))
+}
+
+/// The end-of-run retry: re-apply rows deferred for missing FK parents,
+/// nulling still-missing FKs (the tree shape heals when the parent's next
+/// change re-pulls it).
+pub fn retry_pending(
+    conn: &Connection,
+    entity: &str,
+    pending: &[Value],
+) -> Result<ApplyStats, WireError> {
+    let spec = spec_for(entity)
+        .ok_or_else(|| WireError::validation(format!("unknown entity: {entity}")))?;
+    let mut stats = ApplyStats::default();
+    for row in pending {
+        match apply_row(conn, spec, row, true)? {
+            RowOutcome::Applied => stats.applied += 1,
+            _ => stats.skipped += 1,
+        }
+    }
+    Ok(stats)
 }
 
 fn boundary_text(spec: &EntitySpec, row: &Value, ts: &str) -> String {
@@ -452,10 +479,14 @@ fn apply_row(
         fk_values.push((col, local));
     }
     // tasks.linked_entity_id is polymorphic — resolved against entries or
-    // notes by linked_entity_type.
+    // notes by linked_entity_type. ALWAYS bound (a cleared or typeless link
+    // binds NULL), otherwise a stale local id would survive the desktop
+    // clearing the link.
     if spec.name == "tasks" {
-        if let Some(t) = row.get("linked_entity_type").and_then(Value::as_str) {
-            if let Some(d) = row.get("linked_entity_id").and_then(Value::as_i64) {
+        let link_type = row.get("linked_entity_type").and_then(Value::as_str);
+        let link_id = row.get("linked_entity_id").and_then(Value::as_i64);
+        match (link_type, link_id) {
+            (Some(t), Some(d)) => {
                 let parent = match t {
                     "entry" => Some("entries"),
                     "note" => Some("notes"),
@@ -469,11 +500,36 @@ fn apply_row(
                     }
                 }
             }
+            _ => fk_values.push(("linked_entity_id", None)),
         }
     }
 
     if spec.junction {
         return apply_junction(conn, spec, row, &fk_values, &remote_updated);
+    }
+
+    // Same-NAME tag collision (name is UNIQUE on both sides): a tag created
+    // on the phone and the same tag pulled from the desktop must merge into
+    // ONE row — adopt the desktop's uuid + remote_id onto the local row so
+    // the insert below cannot hit the UNIQUE(name) constraint.
+    if spec.name == "tags" {
+        if let Some(name) = row.get("name").and_then(Value::as_str) {
+            let by_name: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM tags WHERE name = ?1 AND uuid != ?2",
+                    rusqlite::params![name, uuid],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(local_id) = by_name {
+                let rid = row.get("id").and_then(Value::as_i64);
+                conn.execute(
+                    "UPDATE tags SET uuid = ?1, remote_id = ?2 WHERE id = ?3",
+                    rusqlite::params![uuid, rid, local_id],
+                )
+                .map_err(WireError::from)?;
+            }
+        }
     }
 
     // Existing row by uuid → LWW gate.
@@ -650,6 +706,34 @@ pub fn apply_tombstones(conn: &Connection, tombstones: &[Value]) -> Result<u64, 
         let Some(spec) = spec_for(entity) else {
             continue;
         };
+        // Side effects the desktop's own delete/purge paths run — mirrored
+        // so the phone's store stays consistent after a purge.
+        if spec.name == "entries" {
+            // Polymorphic task links carry no FK; clear them BEFORE the row
+            // goes (the subquery still needs it).
+            conn.execute(
+                "UPDATE tasks SET linked_entity_type = NULL, linked_entity_id = NULL \
+                 WHERE linked_entity_type = 'entry' AND linked_entity_id IN \
+                 (SELECT id FROM entries WHERE uuid = ?1)",
+                [uuid],
+            )
+            .map_err(WireError::from)?;
+        }
+        if spec.name == "media" {
+            // Unlink the pulled local file + its bookkeeping row.
+            let local: Option<String> = conn
+                .query_row(
+                    "SELECT local_path FROM media_files WHERE uuid = ?1",
+                    [uuid],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(path) = local {
+                let _ = std::fs::remove_file(&path);
+            }
+            conn.execute("DELETE FROM media_files WHERE uuid = ?1", [uuid])
+                .map_err(WireError::from)?;
+        }
         let changed = conn
             .execute(
                 &format!("DELETE FROM {} WHERE uuid = ?1", spec.table),

@@ -103,7 +103,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
                 })
             })
             .collect();
-        let resp = engine.call("/push", &json!({ "changes": changes }))?;
+        let resp = engine.call("push", &json!({ "changes": changes }))?;
         let results = resp
             .get("results")
             .and_then(Value::as_array)
@@ -112,7 +112,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
 
         {
             let conn = store.conn();
-            for ((outbox_id, entity, _op, local_id, payload, _base), result) in
+            for ((outbox_id, entity, _op, local_id, payload, base), result) in
                 rows.iter().zip(results.iter())
             {
                 let status = result
@@ -131,7 +131,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
                     "conflict" => {
                         // Desktop won the group; the phone's version is
                         // preserved in the marker (protocol §3, FR-22).
-                        mark_conflict(&conn, entity, *local_id, payload)?;
+                        mark_conflict(&conn, entity, *local_id, payload, base.as_deref())?;
                         dequeue(&conn, *outbox_id)?;
                     }
                     _ => {
@@ -183,6 +183,7 @@ fn mark_conflict(
     entity: &str,
     local_id: i64,
     payload: &str,
+    base_updated_at: Option<&str>,
 ) -> Result<(), WireError> {
     let p: Value = serde_json::from_str(payload).unwrap_or_else(|_| json!({}));
     let group = p.get("field_group").and_then(Value::as_str).unwrap_or("");
@@ -194,7 +195,9 @@ fn mark_conflict(
             entity,
             local_id,
             group,
-            json!({ "source": "desktop" }).to_string(),
+            // The base timestamp lets keep-local revert the local row's
+            // updated_at so the NEXT pull applies the desktop's winner.
+            json!({ "source": "desktop", "base": base_updated_at }).to_string(),
             data.to_string(),
         ],
     )

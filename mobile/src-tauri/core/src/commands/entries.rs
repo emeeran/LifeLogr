@@ -699,7 +699,9 @@ pub fn delete(store: &Store, args: &Value) -> CmdResult {
 
 pub fn restore(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    store.with(|conn| {
+    let mut guard = store.conn();
+    {
+        let conn: &Connection = &guard;
         let exists: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM entries WHERE id = ?1)",
@@ -710,31 +712,40 @@ pub fn restore(store: &Store, args: &Value) -> CmdResult {
         if !exists {
             return Err(WireError::not_found("Entry not found"));
         }
-        let base: Option<String> = conn
-            .query_row("SELECT updated_at FROM entries WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
-            .ok();
-        conn.execute(
-            "UPDATE entries SET is_deleted = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP \
-             WHERE id = ?1",
-            [id],
-        )
-        .map_err(WireError::from)?;
-        enqueue_outbox(
-            conn,
-            "entries",
-            id,
-            "update",
-            "flags",
-            base.as_deref(),
-            &serde_json::json!({ "is_deleted": 0 }),
-        )?;
+    }
+    // The restore and its outbox op commit atomically — a crash between
+    // them could not leave a restored entry whose restore never pushes.
+    let base_updated_at: Option<String> = {
+        let conn: &Connection = &guard;
+        conn.query_row("SELECT updated_at FROM entries WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .ok()
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    tx.execute(
+        "UPDATE entries SET is_deleted = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP \
+         WHERE id = ?1",
+        [id],
+    )
+    .map_err(WireError::from)?;
+    enqueue_outbox(
+        &tx,
+        "entries",
+        id,
+        "update",
+        "flags",
+        base_updated_at.as_deref(),
+        &serde_json::json!({ "is_deleted": 0 }),
+    )?;
+    tx.commit().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &guard;
         match get_entry_row(conn, id)? {
             None => Err(WireError::internal("restored entry not readable")),
             Some((row, body)) => Ok(entry_json_full(conn, &row, &body)),
         }
-    })
+    }
 }
 
 pub fn purge(store: &Store, args: &Value) -> CmdResult {
@@ -985,21 +996,39 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
     // sources push their trash flags. The desktop then holds the same merge
     // (bodies concatenated, sources in its restorable trash).
     {
-        let base: Option<String> = tx
-            .query_row(
-                "SELECT updated_at FROM entries WHERE id = ?1",
-                [survivor_id],
-                |r| r.get(0),
-            )
-            .ok();
-        let _ = base;
+        // The bases are the PRE-merge timestamps, so a concurrent desktop
+        // edit still surfaces as a conflict instead of being overwritten.
+        let all_ids = [survivor_id]
+            .into_iter()
+            .chain(source_ids.iter().copied())
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut bases: std::collections::HashMap<i64, Option<String>> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = tx
+                .prepare(&format!(
+                    "SELECT id, updated_at FROM entries WHERE id IN ({all_ids})"
+                ))
+                .map_err(WireError::from)?;
+            let rows: Vec<(i64, Option<String>)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(WireError::from)?
+                .filter_map(Result::ok)
+                .collect();
+            for (id, ts) in rows {
+                bases.insert(id, ts);
+            }
+        }
+        let survivor_base = bases.get(&survivor_id).cloned().flatten();
         enqueue_outbox(
             &tx,
             "entries",
             survivor_id,
             "update",
             "content",
-            None,
+            survivor_base.as_deref(),
             &serde_json::json!({ "body": merged_body, "mood": merged_mood }),
         )?;
         if merged_title.is_some() {
@@ -1009,7 +1038,7 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
                 survivor_id,
                 "update",
                 "meta",
-                None,
+                survivor_base.as_deref(),
                 &serde_json::json!({ "title": merged_title }),
             )?;
         }
@@ -1020,7 +1049,7 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
                 *id,
                 "update",
                 "flags",
-                None,
+                bases.get(id).cloned().flatten().as_deref(),
                 &serde_json::json!({ "is_deleted": 1 }),
             )?;
         }
