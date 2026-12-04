@@ -1292,6 +1292,15 @@ fn global_search_covers_entries_and_notes() {
         json!({ "payload": { "title": "Chai recipe", "body": "Steep the chai leaves #tea" } }),
     )
     .expect("note");
+    // A row that matches NEITHER the FTS query nor the LIKE pattern: a
+    // search that ignored `q` and returned everything must fail here.
+    cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Grocery list", "body": "Milk and eggs" } }),
+    )
+    .expect("nonmatching note");
+    create(&store, "2026-12-03", Some("Gym log"), "Leg day");
 
     let hits = cmd(
         &store,
@@ -1303,6 +1312,17 @@ fn global_search_covers_entries_and_notes() {
     let types: Vec<&str> = items.iter().filter_map(|i| i["type"].as_str()).collect();
     assert!(types.contains(&"entry"), "entries are covered");
     assert!(types.contains(&"note"), "notes are covered");
+    assert_eq!(
+        items.len(),
+        2,
+        "nonmatching rows are excluded (count {types:?})"
+    );
+    assert!(
+        items
+            .iter()
+            .all(|i| i["title"] != json!("Grocery list") && i["title"] != json!("Gym log")),
+        "nonmatching rows are excluded"
+    );
     let note_item = items.iter().find(|i| i["type"] == "note").unwrap();
     assert_eq!(note_item["title"], "Chai recipe");
     assert!(note_item["snippet"].as_str().unwrap().contains("chai"));
