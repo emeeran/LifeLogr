@@ -328,9 +328,12 @@ phase is their mobile debut (pull coverage landed in Phase A).
   and datetime coercion — phone-side edits (tasks + events, including
   drag-drop reorders) now reach the desktop. Every tasks/events mutation
   enqueues its outbox op inside the same transaction.
-- [x] **F2** Calendar as the sixth bottom tab: the shared CalendarGrid
-  view over the on-device events commands (the SPA's calendar routes were
-  already shared; the mobile router now serves `/events*`).
+- [x] **F2** Calendar: the Journal tab IS the shared CalendarGrid view
+  (the desktop's own pairing — Sidebar labels view 'calendar' "Journal")
+  over the on-device entries/events commands; the timeline list view is
+  desktop-only (`/timeline` redirects to `/calendar` on mobile). The
+  brief sixth-tab form was folded back into the Journal tab at the
+  owner's direction (2026-12-05).
 - [x] **F3** Tasks tree + Kanban: shipped with Phase C's commands + this
   phase's push coverage (the Tasks tab has been live since Phase C).
 - [x] **F4** Notifications: tauri-plugin-notification (AlarmManager-backed

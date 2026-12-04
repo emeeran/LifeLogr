@@ -6,6 +6,7 @@ import { useUiStore } from '../../stores/ui'
 import { useTagsStore } from '../../stores/tags'
 import { todayIsoKey } from '../../composables/useFormat'
 import CalendarHeader from './CalendarHeader.vue'
+import StateBanner from '../common/StateBanner.vue'
 import CalendarCell from './CalendarCell.vue'
 import GoToDateModal from '../common/GoToDateModal.vue'
 import { Tag, X } from 'lucide-vue-next'
@@ -210,6 +211,11 @@ async function onGoToDate(dateStr: string) {
     </div>
 
     <div class="flex-1 p-3 overflow-auto">
+      <!-- A failed month fetch must never read as "no entries this month". -->
+      <StateBanner
+        v-if="entries.error"
+        :error="`Couldn't load this month: ${entries.error}`"
+      />
       <!-- Day name headers -->
       <div class="grid grid-cols-7 mb-0.5">
         <div

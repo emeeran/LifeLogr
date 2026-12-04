@@ -14,16 +14,18 @@ const router = createRouter({
       name: 'calendar',
       component: () => import('./components/calendar/CalendarGrid.vue'),
     },
-    {
-      path: '/timeline',
-      name: 'timeline',
-      // Mobile has one journal surface (the calendar grid); desktop keeps
-      // the list view in its sidebar.
-      component: () =>
-        isMobile
-          ? import('./components/calendar/CalendarGrid.vue')
-          : import('./components/timeline/TimelineView.vue'),
-    },
+    // Mobile has one journal surface (the calendar grid) — /timeline
+    // REDIRECTS to /calendar, so the route NAME lands on 'calendar' and
+    // the FAB/active-view sync follows. Desktop keeps the list view.
+    ...(isMobile
+      ? [{ path: '/timeline', redirect: '/calendar' }]
+      : [
+          {
+            path: '/timeline',
+            name: 'timeline',
+            component: () => import('./components/timeline/TimelineView.vue'),
+          },
+        ]),
     {
       path: '/notes',
       name: 'notes',
