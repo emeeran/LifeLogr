@@ -453,9 +453,11 @@ struct HttpTransport {
 }
 
 /// Response caps: JSON exchanges are pages of ≤ 200 rows; media is bounded
-/// by the desktop's 25 MiB upload cap (with headroom).
-const JSON_CAP_BYTES: u64 = 64 * 1024 * 1024;
-const BINARY_CAP_BYTES: u64 = 32 * 1024 * 1024;
+/// by the desktop's 25 MiB upload cap (with headroom). usize — compared
+/// against `len()`; content_length (u64) casts through `as` (the caps are
+/// far below usize::MAX on every target the shell builds for).
+const JSON_CAP_BYTES: usize = 64 * 1024 * 1024;
+const BINARY_CAP_BYTES: usize = 32 * 1024 * 1024;
 
 impl HttpTransport {
     fn new() -> Self {
@@ -486,7 +488,7 @@ impl SyncTransport for HttpTransport {
         // cannot exhaust phone memory with an oversized body — the desktop's
         // biggest legitimate JSON response is a bootstrap page (~200 rows).
         if let Some(len) = resp.content_length() {
-            if len > JSON_CAP_BYTES {
+            if len > JSON_CAP_BYTES as u64 {
                 return Err(format!("response exceeds {JSON_CAP_BYTES} bytes"));
             }
         }
@@ -512,7 +514,7 @@ impl SyncTransport for HttpTransport {
         let resp = req.send().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
         if let Some(len) = resp.content_length() {
-            if len > BINARY_CAP_BYTES {
+            if len > BINARY_CAP_BYTES as u64 {
                 return Err(format!("media response exceeds {BINARY_CAP_BYTES} bytes"));
             }
         }
