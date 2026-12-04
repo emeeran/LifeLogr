@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, reactive, computed } from 'vue'
+import { ref, onMounted, watch, reactive, computed, type ComponentPublicInstance } from 'vue'
 import { entriesApi } from '../../api/entries'
 import { mediaApi } from '../../api/media'
 import { useUiStore } from '../../stores/ui'
@@ -52,8 +52,20 @@ const virtualizer = useVirtualizer(
     getScrollElement: () => scrollEl.value,
     estimateSize: () => 100,
     overscan: 5,
+    // Dynamic row heights: journal bodies vary 1-6 preview lines (and
+    // thumbnails arrive async). The measureElement ref tracks each row's
+    // real height; the fixed estimate alone made taller rows overlap
+    // their neighbours.
+    getItemKey: (index: number) => filteredEntries.value[index]?.id ?? index,
   })),
 )
+
+/// Row ref adapter: Vue's VNodeRef passes Element | ComponentPublicInstance
+/// | null; the virtualizer's measureElement takes Element | null and reads
+/// data-index off the node. (virtualizer is a Ref in the Vue binding.)
+const measureRow = (el: Element | ComponentPublicInstance | null) => {
+  if (el instanceof Element) virtualizer.value.measureElement(el)
+}
 
 // Lazy media thumbnail cache: entryId → first media URL
 const thumbnailMap = reactive<Record<number, string>>({})
@@ -304,12 +316,15 @@ async function onGoToDate(dateStr: string) {
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="String(virtualRow.key)"
+          :data-index="virtualRow.index"
+          :ref="measureRow"
           :style="{
             position: 'absolute',
             top: 0,
             left: 0,
             width: '100%',
-            height: `${virtualRow.size}px`,
+            // No fixed height: the measured height IS the row's height —
+            // a forced estimate clipped/overlapped taller rows.
             transform: `translateY(${virtualRow.start}px)`,
           }"
           class="px-4 py-3 border-b border-border/50 hover:bg-surface-hover cursor-pointer transition-colors"
