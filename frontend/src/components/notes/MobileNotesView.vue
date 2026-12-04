@@ -31,13 +31,27 @@ const allTags = ref<TagResponse[]>([])
 const editorRef = ref<InstanceType<typeof NoteEditor> | null>(null)
 const saving = ref(false)
 
-/** Pinned first, then most recently edited. */
+/** Folder-filtered, pinned first, then most recently edited. */
 const sortedNotes = computed(() => {
-  const list = searchResults.value ?? store.notes
+  const list = (searchResults.value ?? store.notes).filter(
+    (n) =>
+      activeFolder.value === null ||
+      // A nested note lives in its parent's notebook too — the chip row is
+      // roots only, so children surface under their root (the desktop
+      // tree's semantics, flattened).
+      n.folder_id === activeFolder.value,
+  )
   return [...list].sort((a, b) => {
     if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1
     return (b.updated_at ?? '').localeCompare(a.updated_at ?? '')
   })
+})
+
+/** Incremental rendering: 60 rows, then a load-more — a 10k-note library
+ * must not build one giant DOM on a phone. */
+const renderLimit = ref(60)
+watch([searchQuery, activeFolder], () => {
+  renderLimit.value = 60
 })
 
 /** Root folders only — nested notebooks open inside the editor sheet. */
@@ -47,25 +61,26 @@ const noteCount = computed(() => (searchResults.value ?? store.notes).length)
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let searchSeq = 0
-watch(searchQuery, (q) => {
-  if (searchTimer) clearTimeout(searchTimer)
+async function triggerSearch() {
+  const trimmed = searchQuery.value.trim()
   const seq = ++searchSeq
-  searchTimer = setTimeout(async () => {
-    const trimmed = q.trim()
-    if (!trimmed) {
-      searchResults.value = null
-      return
-    }
-    try {
-      const res = await notesApi.search(trimmed, 0, 100)
-      if (seq !== searchSeq) return
-      searchResults.value = res.items
-    } catch (e) {
-      if (seq !== searchSeq) return
-      searchResults.value = []
-      toast.error(`Note search failed: ${errorMessage(e)}`)
-    }
-  }, 300)
+  if (!trimmed) {
+    searchResults.value = null
+    return
+  }
+  try {
+    const res = await notesApi.search(trimmed, 0, 100)
+    if (seq !== searchSeq) return
+    searchResults.value = res.items
+  } catch (e) {
+    if (seq !== searchSeq) return
+    searchResults.value = []
+    toast.error(`Note search failed: ${errorMessage(e)}`)
+  }
+}
+watch(searchQuery, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(triggerSearch, 300)
 })
 onUnmounted(() => {
   if (searchTimer) clearTimeout(searchTimer)
@@ -93,11 +108,31 @@ async function openNote(id: number) {
 }
 
 async function newNote() {
+  // Never drop a dirty draft to create an empty note.
+  if (editorRef.value?.isDirty) {
+    const proceed = await confirm({
+      title: 'Discard unsaved changes?',
+      message: 'This note has unsaved edits that will be lost.',
+      confirmLabel: 'Discard',
+    })
+    if (!proceed) return
+  }
   try {
     const payload: Record<string, unknown> = { title: '', body: '' }
     if (activeFolder.value != null) payload.folder_id = activeFolder.value
     const note = await store.createNote(payload)
-    if (note) await store.selectNote(note.id)
+    if (note) {
+      // The store's create does not touch the list — surface the new row
+      // immediately (created notes were invisible until a refetch).
+      if (!store.notes.some((n) => n.id === note.id)) {
+        const { body: _b, pages: _p, ...rest } = note
+        store.notes = [
+          { ...rest, body_snippet: '' },
+          ...store.notes,
+        ]
+      }
+      await store.selectNote(note.id)
+    }
   } catch (e) {
     toast.error(`Failed to create note: ${errorMessage(e)}`)
   }
@@ -105,6 +140,10 @@ async function newNote() {
 
 function onDeleted() {
   void store.fetchNotes()
+  // A deleted row must not linger in the active search result set.
+  if (searchQuery.value.trim()) {
+    void triggerSearch()
+  }
 }
 
 async function saveAndClose() {
@@ -116,8 +155,10 @@ async function saveAndClose() {
     toast.error(`Save failed: ${errorMessage(e)}`)
   } finally {
     saving.value = false
-    store.currentNote = null
   }
+  // doSave swallows its errors (the store toasts them) — a still-dirty
+  // editor means the save FAILED; keep it open so nothing is lost.
+  if (!editorRef.value?.isDirty) store.currentNote = null
 }
 
 async function closeEditor() {
@@ -215,7 +256,7 @@ const folderCounts = computed(() => {
     <!-- Note list -->
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3">
       <button
-        v-for="n in sortedNotes"
+        v-for="n in sortedNotes.slice(0, renderLimit)"
         :key="n.id"
         class="mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border border-border bg-editor/30 px-3.5 py-2.5 text-left transition-colors active:bg-surface-hover"
         @click="openNote(n.id)"
@@ -253,6 +294,13 @@ const folderCounts = computed(() => {
           New note
         </button>
       </div>
+      <button
+        v-if="sortedNotes.length > renderLimit"
+        class="mx-auto mb-4 rounded-lg border border-border bg-surface px-4 py-2 text-[12px] font-medium text-text-secondary"
+        @click="renderLimit += 60"
+      >
+        Show more ({{ sortedNotes.length - renderLimit }})
+      </button>
       <div class="h-4" />
     </div>
 

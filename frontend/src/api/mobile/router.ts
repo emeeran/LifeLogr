@@ -272,6 +272,13 @@ const createTemplate: Handler = async ({ body }) => invoke('templates_create', {
 // Handlers — notes (browse + edit; encryption/media routes stay desktop-only)
 // ---------------------------------------------------------------------------
 
+const searchNotes: Handler = async ({ query }) =>
+  invoke('notes_search', {
+    q: query.get('q') ?? '',
+    offset: numOr(query.get('offset'), 0),
+    limit: numOr(query.get('limit'), 20),
+  })
+
 const listNotes: Handler = async ({ query }) => {
   const folderRaw = query.get('folder_id')
   return invoke('notes_list', {
@@ -445,6 +452,7 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/templates$/, handler: listTemplates },
   { method: 'POST', pattern: /^\/templates$/, handler: createTemplate },
 
+  { method: 'GET', pattern: /^\/notes\/search$/, handler: searchNotes },
   { method: 'GET', pattern: /^\/notes$/, handler: listNotes },
   { method: 'POST', pattern: /^\/notes$/, handler: createNote },
   { method: 'GET', pattern: /^\/notes\/folders$/, handler: listNoteFolders },

@@ -13,10 +13,11 @@
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::{arg_i64, arg_opt_i64, arg_payload};
+use super::{arg_i64, arg_opt_i64, arg_payload, arg_str};
 use crate::error::{CmdResult, WireError};
 use crate::sync::push::enqueue_outbox;
 use crate::util::iso_ts;
+use crate::util::sanitize_fts_query;
 use crate::Store;
 
 const BODY_MAX_CHARS: usize = 1_000_000;
@@ -1163,5 +1164,89 @@ pub fn pages_delete(store: &Store, args: &Value) -> CmdResult {
         )
         .map_err(WireError::from)?;
         Ok(Value::Null)
+    })
+}
+
+pub fn search(store: &Store, args: &Value) -> CmdResult {
+    let q = arg_str(args, "q")?;
+    let offset = arg_i64(args, "offset")?;
+    let limit = arg_i64(args, "limit")?;
+    if q.trim().is_empty() {
+        return Err(WireError::validation("q must not be empty"));
+    }
+    if offset < 0 || !(1..=100).contains(&limit) {
+        return Err(WireError::validation(
+            "offset must be >= 0 and limit between 1 and 100",
+        ));
+    }
+    let fts_query = sanitize_fts_query(&q);
+    store.with(|conn| {
+        // FTS path: bm25-ranked, live notes only (the desktop's contract).
+        if !fts_query.is_empty() {
+            let ids: Vec<i64> = conn
+                .prepare(
+                    "SELECT n.id FROM notes_fts fts JOIN notes n ON n.id = fts.rowid \
+                     WHERE notes_fts MATCH ?1 AND n.is_deleted = 0 \
+                     ORDER BY bm25(notes_fts) LIMIT ?2 OFFSET ?3",
+                )
+                .map_err(WireError::from)?
+                .query_map(rusqlite::params![fts_query, limit, offset], |r| r.get(0))
+                .map_err(WireError::from)?
+                .filter_map(Result::ok)
+                .collect();
+            if !ids.is_empty() {
+                let total: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM notes_fts fts JOIN notes n ON n.id = fts.rowid \
+                         WHERE notes_fts MATCH ?1 AND n.is_deleted = 0",
+                        [&fts_query],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(ids.len() as i64);
+                let list = ids
+                    .iter()
+                    .filter_map(|id| get_note_row(conn, *id, false).ok().flatten())
+                    .map(|n| note_json_list(conn, &n))
+                    .collect::<Result<Vec<_>, _>>()?;
+                return Ok(json!({
+                    "items": list, "total": total, "offset": offset, "limit": limit
+                }));
+            }
+        }
+        // LIKE fallback (substring queries the tokenizer can't match) —
+        // encrypted bodies stay out (ciphertext never matches a query).
+        let pattern = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM notes WHERE is_deleted = 0 AND is_encrypted = 0 \
+                 AND (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\')",
+                [&pattern],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let ids: Vec<i64> = conn
+            .prepare(
+                "SELECT id FROM notes WHERE is_deleted = 0 AND is_encrypted = 0 \
+                 AND (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\') \
+                 ORDER BY updated_at DESC LIMIT ?2 OFFSET ?3",
+            )
+            .map_err(WireError::from)?
+            .query_map(rusqlite::params![pattern, limit, offset], |r| r.get(0))
+            .map_err(WireError::from)?
+            .filter_map(Result::ok)
+            .collect();
+        let list = ids
+            .iter()
+            .filter_map(|id| get_note_row(conn, *id, false).ok().flatten())
+            .map(|n| note_json_list(conn, &n))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({
+            "items": list, "total": total, "offset": offset, "limit": limit
+        }))
     })
 }

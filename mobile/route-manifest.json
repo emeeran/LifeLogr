@@ -155,6 +155,11 @@
     "path": "/notes"
   },
   {
+    "command": "notes_search",
+    "method": "GET",
+    "path": "/notes/search"
+  },
+  {
     "command": "notes_get",
     "method": "GET",
     "path": "/notes/{id}"

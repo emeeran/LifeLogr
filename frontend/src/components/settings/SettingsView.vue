@@ -459,6 +459,13 @@ const index: SearchEntry[] = [
   },
 ]
 
+// Mobile chip rail: 'sync' is excluded — its tab content is the desktop's
+// Devices panel (server-side); the phone's sync surface is the SyncPanel
+// mounted above the rail, so the chip would open a blank page.
+const mobileTabs = computed(() =>
+  filteredTabs.value.filter((t) => t.id !== 'sync'),
+)
+
 const filteredTabs = computed(() => {
   if (!searchLower.value) return tabs
   const matched = new Set(
@@ -553,7 +560,7 @@ const showSyncPanel = isMobile
          horizontal chip rail; the content fills the width below it. -->
     <div v-if="isMobile" class="flex gap-1.5 overflow-x-auto px-4 py-2 border-b border-border scrollbar-none">
       <button
-        v-for="tab in filteredTabs"
+        v-for="tab in mobileTabs"
         :key="tab.id"
         @click="activeTab = tab.id"
         :aria-current="activeTab === tab.id ? 'page' : undefined"
