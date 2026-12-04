@@ -109,15 +109,21 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
     };
 
     store.with(|conn| {
-        // Case-insensitive unique (desktop TagService.create → 409).
-        let dupe: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM tags WHERE lower(name) = lower(?1))",
-                [&name],
-                |r| r.get(0),
-            )
-            .map_err(WireError::from)?;
-        if dupe {
+        // Case-insensitive unique (desktop TagService.create → 409). The
+        // comparison runs in Rust with full Unicode case folding — SQLite's
+        // lower() is ASCII-only, so a Cyrillic/Tamil-only case pair would
+        // otherwise slip past and duplicate.
+        let existing: Vec<String> = conn
+            .prepare("SELECT name FROM tags")
+            .map_err(WireError::from)?
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(WireError::from)?
+            .filter_map(Result::ok)
+            .collect();
+        if existing
+            .iter()
+            .any(|n| n.to_lowercase() == name.to_lowercase())
+        {
             return Err(WireError::conflict("Tag already exists"));
         }
         if let Some(pid) = parent_id {
@@ -146,15 +152,20 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         match tag_by_id(conn, id)? {
             None => Err(WireError::not_found("Tag not found")),
             Some((old_name, parent_id, is_tracker)) => {
-                if !old_name.eq_ignore_ascii_case(&name) {
-                    let dupe: bool = conn
-                        .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM tags WHERE lower(name) = lower(?1) AND id != ?2)",
-                            rusqlite::params![name, id],
-                            |r| r.get(0),
-                        )
-                        .map_err(WireError::from)?;
-                    if dupe {
+                // Unicode-aware duplicate check (see create) — SQLite's
+                // lower() would miss non-ASCII case pairs.
+                if old_name.to_lowercase() != name.to_lowercase() {
+                    let others: Vec<String> = conn
+                        .prepare("SELECT name FROM tags WHERE id != ?1")
+                        .map_err(WireError::from)?
+                        .query_map([id], |row| row.get::<_, String>(0))
+                        .map_err(WireError::from)?
+                        .filter_map(Result::ok)
+                        .collect();
+                    if others
+                        .iter()
+                        .any(|n| n.to_lowercase() == name.to_lowercase())
+                    {
                         return Err(WireError::conflict("Tag already exists"));
                     }
                 }

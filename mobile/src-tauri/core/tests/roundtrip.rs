@@ -830,7 +830,19 @@ fn tags_create_duplicate_rename_delete() {
     .unwrap_err();
     assert_eq!(err.status, 409);
 
-    // Rename; a same-name rename is fine, a colliding one 409s.
+    // Rename; a same-name rename is fine, a colliding one 409s. The rename
+    // response's entry_count must reflect a LIVE attached entry — the one
+    // non-zero count assertion in the suite, so an always-zero regression
+    // cannot pass (PR #32 review).
+    let attached = create(&store, "2026-12-04", None, "body");
+    {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, ?2, lower(hex(randomblob(16))))",
+            rusqlite::params![attached["id"].as_i64().unwrap(), made["id"].as_i64().unwrap()],
+        )
+        .expect("assoc");
+    }
     let renamed = cmd(
         &store,
         "tags_update",
@@ -838,6 +850,23 @@ fn tags_create_duplicate_rename_delete() {
     )
     .expect("rename");
     assert_eq!(renamed["name"], "tea");
+    assert_eq!(renamed["entry_count"], 1, "a live attached entry counts");
+
+    // Unicode case pairs are duplicates too (SQLite lower() is ASCII-only;
+    // the check must fold in Rust).
+    cmd(
+        &store,
+        "tags_create",
+        json!({ "payload": { "name": "чай" } }),
+    )
+    .expect("cyrillic");
+    let err = cmd(
+        &store,
+        "tags_create",
+        json!({ "payload": { "name": "ЧАЙ" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409, "non-ASCII case pairs are duplicates");
     cmd(
         &store,
         "tags_create",
