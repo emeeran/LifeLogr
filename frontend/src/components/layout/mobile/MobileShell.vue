@@ -26,7 +26,9 @@ onMounted(() => {
   window.addEventListener('focus', () => void syncMobileNotifications())
 })
 
-const showCompose = computed(() => route.name === 'timeline' && !ui.showEditor)
+// FAB only on the Journal tab (G1: ≤2 taps from open to writing) — the
+// journal surface is the calendar grid.
+const showCompose = computed(() => route.name === 'calendar' && !ui.showEditor)
 
 function compose() {
   const today = new Date().toISOString().slice(0, 10)
