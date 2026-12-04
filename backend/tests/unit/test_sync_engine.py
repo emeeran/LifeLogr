@@ -251,3 +251,175 @@ def _later_dt(current):
     from datetime import timedelta
 
     return current + timedelta(seconds=1)
+
+
+async def test_push_tasks_with_uuid_fk_resolution(db_session):
+    from app.models.task import Task
+
+    root = Task(title="Root", uuid="task-root-uuid")
+    child = Task(title="Child", uuid="task-child-uuid", parent_id=None)
+    db_session.add_all([root, child])
+    await db_session.commit()
+    root_id, child_id = root.id, child.id
+
+    # Phone pushes a meta change naming the parent by UUID (integer ids
+    # never cross the wire as identity — protocol §2).
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-child-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",  # newer: no conflict
+                "data": {"parent_uuid": "task-root-uuid", "progress": 40},
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    await db_session.refresh(child)
+    assert child.parent_id == root_id
+    assert child.progress == 40
+
+    # Clearing the parent: parent_uuid null promotes to root.
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-child-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"parent_uuid": None},
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    await db_session.refresh(child)
+    assert child.parent_id is None
+
+    # Status transitions manage completed_at (service-managed, never sent).
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-child-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"status": "done"},
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    await db_session.refresh(child)
+    assert child.completed_at is not None
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-child-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"status": "in_progress"},
+            }
+        ],
+    )
+    await db_session.refresh(child)
+    assert child.completed_at is None
+
+
+async def test_push_task_rejects_unknown_parent_uuid(db_session):
+    from app.models.task import Task
+
+    task = Task(title="T", uuid="task-orphan-uuid")
+    db_session.add(task)
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-orphan-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"parent_uuid": "no-such-uuid"},
+            }
+        ],
+    )
+    assert results[0]["status"] == "rejected"
+    assert "parent task not found" in results[0]["detail"]
+
+
+async def test_push_events_field_groups(db_session):
+    from datetime import date, datetime
+
+    from app.models.event import Event
+
+    event = Event(
+        title="Standup",
+        start_at=datetime(2026, 12, 10, 9, 0),
+        uuid="event-push-uuid",
+    )
+    db_session.add(event)
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "events",
+                "op": "update",
+                "uuid": "event-push-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {
+                    "title": "Daily standup",
+                    "recurrence": "weekly",
+                    "weekdays": "0,3",
+                    "start_at": "2026-12-07T09:00:00",
+                },
+            },
+            {
+                "entity": "events",
+                "op": "update",
+                "uuid": "event-push-uuid",
+                "field_group": "content",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"description": "sync sync sync"},
+            },
+        ],
+    )
+    assert [r["status"] for r in results] == ["applied", "applied"]
+    await db_session.refresh(event)
+    assert event.title == "Daily standup"
+    assert event.recurrence == "weekly"
+    assert event.weekdays == "0,3"
+    assert event.start_at == datetime(2026, 12, 7, 9, 0)
+    assert event.description == "sync sync sync"
+
+    # Flags group: trash travels as data.
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "events",
+                "op": "update",
+                "uuid": "event-push-uuid",
+                "field_group": "flags",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"is_deleted": True},
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    await db_session.refresh(event)
+    assert event.is_deleted is True
+    assert event.until is None or isinstance(event.until, date)

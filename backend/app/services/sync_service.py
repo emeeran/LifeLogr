@@ -885,6 +885,29 @@ _FIELD_GROUPS = {
         "meta": ("title",),
         "flags": ("is_pinned", "is_deleted", "deleted_at"),
     },
+    "events": {
+        "content": ("description",),
+        "meta": (
+            "title", "start_at", "end_at", "all_day", "color",
+            "recurrence", "interval", "weekdays", "until", "notify_at",
+        ),
+        "flags": ("is_deleted", "deleted_at"),
+    },
+    "tasks": {
+        "content": ("notes",),
+        "meta": (
+            "title", "status", "priority", "start_date", "due_date", "progress",
+            "parent_uuid", "position", "linked_entity_type", "linked_entity_uuid",
+        ),
+        "flags": ("is_deleted", "deleted_at"),
+    },
+}
+
+# Column types the phone's push data needs coerced from JSON strings.
+_DATE_COLUMNS = {"entries": {"entry_date"}, "tasks": {"start_date", "due_date"}}
+_DATETIME_COLUMNS = {
+    "events": {"start_at", "end_at", "notify_at", "notified_at"},
+    "tasks": {"completed_at"},
 }
 
 
@@ -933,11 +956,15 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         if row is None:
             if change.get("op") == "create":
                 allowed = {c for group in _FIELD_GROUPS[entity].values() for c in group}
-                coerced = {
-                    k: (datetime.strptime(v, "%Y-%m-%d").date() if k == "entry_date" and isinstance(v, str) else v)
-                    for k, v in data.items()
-                    if k in allowed
-                }
+                coerced = {}
+                for k, v in data.items():
+                    if k not in allowed:
+                        continue
+                    if k in _DATE_COLUMNS.get(entity, set()) and isinstance(v, str):
+                        v = datetime.strptime(v, "%Y-%m-%d").date()
+                    if k in _DATETIME_COLUMNS.get(entity, set()) and isinstance(v, str):
+                        v = datetime.fromisoformat(v)
+                    coerced[k] = v
                 row = model(**coerced)
                 row.uuid = uuid_
                 # Phone-created entries go through no EntryService path —
@@ -971,9 +998,59 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         for k, v in data.items():
             if k in allowed:
                 # JSON carries dates as ISO strings — coerce for Date columns.
-                if k == "entry_date" and isinstance(v, str):
+                if k in _DATE_COLUMNS.get(entity, set()) and isinstance(v, str):
                     v = datetime.strptime(v, "%Y-%m-%d").date()
+                if k in _DATETIME_COLUMNS.get(entity, set()) and isinstance(v, str):
+                    v = datetime.fromisoformat(v)
                 setattr(row, k, v)
+        if entity == "tasks":
+            # FK identity is uuid-keyed (protocol §2): parent_uuid and the
+            # polymorphic linked_entity_uuid resolve to desktop ids here.
+            if "parent_uuid" in data:
+                parent_uuid = data["parent_uuid"]
+                if parent_uuid is None:
+                    row.parent_id = None
+                else:
+                    parent = (
+                        await db.execute(
+                            select(Task).where(Task.uuid == str(parent_uuid))
+                        )
+                    ).scalar_one_or_none()
+                    if parent is None:
+                        results.append(
+                            {"uuid": uuid_, "status": "rejected",
+                             "detail": "parent task not found on the desktop"}
+                        )
+                        continue
+                    row.parent_id = parent.id
+            if "linked_entity_uuid" in data and row.linked_entity_type:
+                link_uuid = data["linked_entity_uuid"]
+                if link_uuid is None:
+                    row.linked_entity_id = None
+                    row.linked_entity_type = None
+                elif row.linked_entity_type == "entry":
+                    entry_link = (
+                        await db.execute(
+                            select(Entry).where(Entry.uuid == str(link_uuid))
+                        )
+                    ).scalar_one_or_none()
+                    if entry_link is not None:
+                        row.linked_entity_id = entry_link.id
+                else:
+                    note_link = (
+                        await db.execute(
+                            select(Note).where(Note.uuid == str(link_uuid))
+                        )
+                    ).scalar_one_or_none()
+                    if note_link is not None:
+                        row.linked_entity_id = note_link.id
+            # completed_at is service-managed on status transitions (the
+            # TaskService contract) — clients never send it.
+            if "status" in data:
+                if data["status"] == "done" and row.completed_at is None:
+                    row.completed_at = datetime.now(UTC)
+                elif data["status"] != "done":
+                    row.completed_at = None
         # Same word-count invariant as EntryService.update: re-derive whenever
         # the body changed (push only carries plaintext entries — encryption
         # is desktop-side and not a push field group).

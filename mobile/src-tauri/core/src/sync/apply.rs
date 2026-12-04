@@ -576,7 +576,21 @@ fn apply_row(
         }
         if let Some(v) = row.get(*c) {
             cols.push((*c).to_string());
-            vals.push(sql_value(v));
+            // Events timestamps normalize to the desktop API's "T"-separated
+            // canonical form (the pull serializes ORM datetimes with a
+            // space) so the window prefilter's string comparisons stay
+            // meaningful across both write paths.
+            let normalized = if spec.name == "events"
+                && matches!(*c, "start_at" | "end_at" | "notify_at" | "notified_at")
+            {
+                match v {
+                    Value::String(t) => Value::String(t.replace(' ', "T")),
+                    other => other.clone(),
+                }
+            } else {
+                v.clone()
+            };
+            vals.push(sql_value(&normalized));
         }
     }
     for (col, local) in &fk_values {

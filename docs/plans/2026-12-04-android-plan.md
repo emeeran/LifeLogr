@@ -314,29 +314,34 @@ with every crypto primitive pinned against Python-generated vectors.
   the desktop's Python; persisted in place like the desktop).
   AES-GCM decrypt in Rust; LLM1 media decrypt via the pulled media key.
 
-### Phase F — Calendar, tasks, notifications · Not started · 3–4 wks
+### Phase F — Calendar, tasks, notifications · Commands + push + Calendar tab shipped (2026-12-04) · 3–4 wks
 
 The PRD's M3 said "reminders"; the product moved to events/tasks — this
 phase is their mobile debut (pull coverage landed in Phase A).
 
-- [ ] **F1** `events_*`/`tasks_*` commands + recurrence expansion ported to
+- [x] **F1** `events_*` commands + recurrence expansion ported to
   Rust (daily/weekly/monthly/yearly, interval, weekdays, until) with the
-  desktop's unit tests mirrored. **Includes the desktop-side push
-  extension**: `_FIELD_GROUPS` + uuid-based FK resolution (parent_id,
-  linked entities) for events/tasks, so phone-side edits reach the desktop
-  — pull alone cannot (review note, PR #28).
-- [ ] **F2** Calendar UI as a sixth bottom tab (Calendar, per §10) with
-  event chips, agenda, colours; event editor as a sheet.
-- [ ] **F3** Tasks tree + Kanban on mobile: `useTaskTree` reuse, subtree
-  semantics, fractional reorder via long-press drag.
+  desktop's unit tests mirrored (`tests/events_recurrence.rs`), plus the
+  **desktop-side push extension**: `_FIELD_GROUPS` for events/tasks with
+  uuid-based FK resolution (`parent_uuid`, polymorphic
+  `linked_entity_uuid`), service-managed `completed_at` on status pushes,
+  and datetime coercion — phone-side edits (tasks + events, including
+  drag-drop reorders) now reach the desktop. Every tasks/events mutation
+  enqueues its outbox op inside the same transaction.
+- [x] **F2** Calendar as the sixth bottom tab: the shared CalendarGrid
+  view over the on-device events commands (the SPA's calendar routes were
+  already shared; the mobile router now serves `/events*`).
+- [x] **F3** Tasks tree + Kanban: shipped with Phase C's commands + this
+  phase's push coverage (the Tasks tab has been live since Phase C).
 - [ ] **F4** Notifications: AlarmManager exact alarms
   (`SCHEDULE_EXACT_ALARM`; calendar/journal apps qualify for the Play
   policy), WorkManager fallback, `BOOT_COMPLETED` re-arm, catch-up with the
   24 h grace + stale-stamp rule — the exact contract of
   `SchedulerService.sync_event_jobs` + `schedule_event_catchup`, with the
-  store as source of truth.
+  store as source of truth. Kotlin plugin work — next.
 - [ ] **F5** ICS import via SAF; notification deep links
-  (`lifelogr://event/{uuid}`).
+  (`lifelogr://event/{uuid}`). Follows F4 (the deep links share the
+  manifest changes).
 
 ### Phase G — Beta hardening & sideload release · Not started · 2–3 wks
 
