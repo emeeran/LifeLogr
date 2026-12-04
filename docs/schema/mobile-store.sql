@@ -408,7 +408,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS fts_entry_encrypt AFTER UPDATE ON entries
 WHEN NEW.is_encrypted = 1 AND OLD.is_encrypted = 0
 BEGIN
-    DELETE FROM entries_fts WHERE rowid = NEW.id;
+    -- The 'delete' command with OLD values: delete-by-rowid on a row whose
+    -- content ALREADY changed (the encrypt UPDATE rewrote body) is this
+    -- build's SQLITE_CORRUPT case.
+    INSERT INTO entries_fts(entries_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
 END;
 
 CREATE TRIGGER IF NOT EXISTS fts_entry_decrypt AFTER UPDATE ON entries
@@ -461,7 +465,9 @@ END;
 CREATE TRIGGER IF NOT EXISTS fts_note_encrypt AFTER UPDATE ON notes
 WHEN NEW.is_encrypted = 1 AND OLD.is_encrypted = 0
 BEGIN
-    DELETE FROM notes_fts WHERE rowid = NEW.id;
+    -- Same 'delete'-with-OLD-values rule as fts_entry_encrypt.
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
 END;
 
 CREATE TRIGGER IF NOT EXISTS fts_note_decrypt AFTER UPDATE ON notes

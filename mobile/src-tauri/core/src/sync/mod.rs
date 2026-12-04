@@ -1066,6 +1066,13 @@ fn decrypt_item(
     // Mirror the desktop: persist the decryption in place. The FTS decrypt
     // trigger re-indexed the row already.
     let conn = store.conn();
+    let base: Option<String> = conn
+        .query_row(
+            &format!("SELECT updated_at FROM {table} WHERE id = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .ok();
     if has_mood {
         conn.execute(
             &format!(
@@ -1074,6 +1081,13 @@ fn decrypt_item(
                  updated_at = CURRENT_TIMESTAMP WHERE id = ?3"
             ),
             rusqlite::params![plain_body, plain_mood, id],
+        )
+        .map_err(WireError::from)?;
+        // The desktop's decrypt recomputes the denormalized word count —
+        // stats/calendar SUMs must not stay zeroed.
+        conn.execute(
+            "UPDATE entries SET word_count = ?1 WHERE id = ?2",
+            rusqlite::params![util::word_count(Some(&plain_body)), id],
         )
         .map_err(WireError::from)?;
     } else {
@@ -1087,6 +1101,26 @@ fn decrypt_item(
         )
         .map_err(WireError::from)?;
     }
+    // Sync outbox: the plaintext + the un-encrypted flag travel back so the
+    // desktop's row converges.
+    push::enqueue_outbox(
+        &conn,
+        table,
+        id,
+        "update",
+        "content",
+        base.as_deref(),
+        &json!({ "body": plain_body, "mood": plain_mood }),
+    )?;
+    push::enqueue_outbox(
+        &conn,
+        table,
+        id,
+        "update",
+        "flags",
+        base.as_deref(),
+        &json!({ "is_encrypted": false }),
+    )?;
     Ok(json!({ "id": id, "decrypted": true }))
 }
 
@@ -1140,9 +1174,10 @@ fn encrypt_item(store: &Store, table: &str, args: &Value, with_mood: bool) -> Cm
     let salt = crypto::fresh_v2_salt();
     let key = crypto::derive_entry_key(passphrase, Some(&salt)).map_err(WireError::validation)?;
     let body_token = crypto::encrypt_entry_token(body.as_bytes(), &key);
+    // The desktop encrypts a non-None mood regardless of emptiness —
+    // decrypt must restore the empty string, not collapse it to NULL.
     let mood_token = mood
         .as_deref()
-        .filter(|m| !m.is_empty())
         .map(|m| crypto::encrypt_entry_token(m.as_bytes(), &key));
     if with_mood {
         conn.execute(
@@ -1159,10 +1194,49 @@ fn encrypt_item(store: &Store, table: &str, args: &Value, with_mood: bool) -> Cm
             rusqlite::params![body_token, salt, id],
         )
     }
-    .map_err(WireError::from)?;
-    // Word counts: ciphertext bodies count 0 (desktop rule).
-    conn.execute("UPDATE entries SET word_count = 0 WHERE id = ?1", [id])
-        .map_err(WireError::from)?;
+.map_err(WireError::from)?;
+    // Word counts: ciphertext entry bodies count 0 (desktop rule) —
+    // notes have no word_count column.
+    let (flags_group, content_group) = if with_mood {
+        conn.execute("UPDATE entries SET word_count = 0 WHERE id = ?1", [id])
+            .map_err(WireError::from)?;
+        ("entries", "content")
+    } else {
+        ("notes", "content")
+    };
+    // Sync outbox: the ciphertext body + the encryption flags travel as
+    // ordinary field groups — the desktop's push stores the same ciphertext
+    // (its rows carry identical at-rest formats; the pull side already
+    // applies is_encrypted from desktop rows).
+    let base: Option<String> = conn
+        .query_row(
+            &format!("SELECT updated_at FROM {table} WHERE id = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .ok();
+    let _ = flags_group;
+    push::enqueue_outbox(
+        &conn,
+        table,
+        id,
+        "update",
+        content_group,
+        base.as_deref(),
+        &json!({
+            "body": body_token,
+            "mood": mood_token,
+        }),
+    )?;
+    push::enqueue_outbox(
+        &conn,
+        table,
+        id,
+        "update",
+        "flags",
+        base.as_deref(),
+        &json!({ "is_encrypted": true }),
+    )?;
     Ok(json!({
         "id": id,
         "is_encrypted": true,
@@ -1204,19 +1278,23 @@ fn free_text_crypto(store: &Store, args: &Value, encrypt: bool) -> CmdResult {
         .get("passphrase")
         .and_then(Value::as_str)
         .ok_or_else(|| WireError::validation("passphrase is required"))?;
-    let key = crypto::derive_entry_key(passphrase, None).map_err(WireError::validation)?;
+    // The wire format is the desktop's self-describing envelope (a fresh
+    // scrypt salt travels inside it).
     if encrypt {
         let text = args
             .get("text")
             .and_then(Value::as_str)
             .ok_or_else(|| WireError::validation("text is required"))?;
-        Ok(json!({ "encrypted": crypto::encrypt_entry_token(text.as_bytes(), &key) }))
+        let envelope = crypto::encrypt_free_text_envelope(text.as_bytes(), passphrase)
+            .map_err(WireError::validation)?;
+        Ok(json!({ "encrypted": envelope }))
     } else {
         let token = args
             .get("encrypted_text")
             .and_then(Value::as_str)
             .ok_or_else(|| WireError::validation("encrypted_text is required"))?;
-        let plain = crypto::decrypt_entry_token(token, &key).map_err(WireError::validation)?;
+        let plain =
+            crypto::decrypt_free_text_envelope(token, passphrase).map_err(WireError::validation)?;
         let text = String::from_utf8(plain)
             .map_err(|_| WireError::validation("decrypted text is not UTF-8"))?;
         Ok(json!({ "decrypted": text }))
@@ -1256,6 +1334,8 @@ fn applock_set(store: &Store, args: &Value) -> CmdResult {
 }
 
 fn applock_verify(store: &Store, args: &Value) -> CmdResult {
+    const MAX_ATTEMPTS: i64 = 5;
+    const LOCKOUT_SECONDS: i64 = 30;
     let passcode = args
         .get("passcode")
         .and_then(Value::as_str)
@@ -1267,11 +1347,36 @@ fn applock_verify(store: &Store, args: &Value) -> CmdResult {
     ) else {
         return Err(WireError::conflict("app lock is not set"));
     };
+    // Guess throttling: a short passcode is brute-forceable without a
+    // backoff; five failures lock verification out for 30 seconds.
+    let attempts: i64 = get_setting(&conn, "applock.attempts")
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(0);
+    let locked_until: i64 = get_setting(&conn, "applock.locked_until")
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(0);
+    let now_epoch = chrono::Utc::now().timestamp();
+    if attempts >= MAX_ATTEMPTS && now_epoch < locked_until {
+        return Err(WireError::conflict("too many attempts — try again shortly"));
+    }
+    let _ = set_setting(&conn, "applock.attempts", &(attempts + 1).to_string());
+    if attempts + 1 >= MAX_ATTEMPTS {
+        let _ = set_setting(
+            &conn,
+            "applock.locked_until",
+            &(now_epoch + LOCKOUT_SECONDS).to_string(),
+        );
+    }
     let key = crypto::derive_entry_key(passcode, Some(&salt)).map_err(WireError::validation)?;
     let ok = crypto::decrypt_entry_token(&token, &key)
         .map(|plain| plain == b"lifelogr-applock")
         .unwrap_or(false);
     if ok {
+        // A success clears the throttle state.
+        let _ = conn.execute(
+            "DELETE FROM settings WHERE key IN ('applock.attempts', 'applock.locked_until')",
+            [],
+        );
         Ok(json!({ "verified": true }))
     } else {
         Err(WireError::conflict("incorrect passcode"))
@@ -1296,28 +1401,50 @@ fn events_notify_plan(store: &Store) -> CmdResult {
     let grace = (now - chrono::Duration::hours(24))
         .format("%Y-%m-%dT%H:%M:%S")
         .to_string();
-    // NOTE: events' timestamps are stored local-naive (the desktop stores
-    // naive local too), so string compares against local now are correct.
+    // Events' timestamps are local-naive on both sides (the desktop stores
+    // naive local too); every read normalizes the separator so both stored
+    // forms compare consistently.
+    let read_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Value> {
+        let notify_at: String = r.get(3)?;
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?,
+            "uuid": r.get::<_, Option<String>>(1)?,
+            "title": r.get::<_, String>(2)?,
+            "notify_at": notify_at.replace(' ', "T"),
+        }))
+    };
     let mut due = Vec::new();
     {
         let mut stmt = conn
             .prepare(
                 "SELECT id, uuid, title, notify_at FROM events \
                  WHERE is_deleted = 0 AND notify_at IS NOT NULL AND notified_at IS NULL \
-                 AND notify_at < ?1 AND notify_at >= ?2",
+                 AND replace(notify_at, ' ', 'T') < ?1 \
+                 AND replace(notify_at, ' ', 'T') >= ?2",
             )
             .map_err(WireError::from)?;
         let rows = stmt
-            .query_map(rusqlite::params![now_s, grace], |r| {
-                Ok(json!({
-                    "id": r.get::<_, i64>(0)?,
-                    "uuid": r.get::<_, Option<String>>(1)?,
-                    "title": r.get::<_, String>(2)?,
-                    "notify_at": r.get::<_, String>(3)?,
-                }))
-            })
+            .query_map(rusqlite::params![now_s, grace], read_row)
             .map_err(WireError::from)?;
         due.extend(rows.filter_map(Result::ok));
+    }
+    let mut stale = Vec::new();
+    {
+        // Overdue beyond the grace window and still unnotified: never fired
+        // (the app was closed past the reminder's relevance) — the shell
+        // stamps these silently instead of alerting on ancient reminders
+        // or re-alerting on the next open forever.
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, uuid, title, notify_at FROM events \
+                 WHERE is_deleted = 0 AND notify_at IS NOT NULL AND notified_at IS NULL \
+                 AND replace(notify_at, ' ', 'T') < ?1",
+            )
+            .map_err(WireError::from)?;
+        let rows = stmt
+            .query_map(rusqlite::params![grace], read_row)
+            .map_err(WireError::from)?;
+        stale.extend(rows.filter_map(Result::ok));
     }
     let mut upcoming = Vec::new();
     {
@@ -1325,22 +1452,16 @@ fn events_notify_plan(store: &Store) -> CmdResult {
             .prepare(
                 "SELECT id, uuid, title, notify_at FROM events \
                  WHERE is_deleted = 0 AND notify_at IS NOT NULL \
-                 AND notify_at >= ?1 AND notify_at <= ?2 ORDER BY notify_at LIMIT 50",
+                 AND replace(notify_at, ' ', 'T') > ?1 \
+                 AND replace(notify_at, ' ', 'T') <= ?2 ORDER BY notify_at LIMIT 200",
             )
             .map_err(WireError::from)?;
         let rows = stmt
-            .query_map(rusqlite::params![now_s, horizon], |r| {
-                Ok(json!({
-                    "id": r.get::<_, i64>(0)?,
-                    "uuid": r.get::<_, Option<String>>(1)?,
-                    "title": r.get::<_, String>(2)?,
-                    "notify_at": r.get::<_, String>(3)?,
-                }))
-            })
+            .query_map(rusqlite::params![now_s, horizon], read_row)
             .map_err(WireError::from)?;
         upcoming.extend(rows.filter_map(Result::ok));
     }
-    Ok(json!({ "due": due, "upcoming": upcoming }))
+    Ok(json!({ "due": due, "stale": stale, "upcoming": upcoming }))
 }
 
 /// Stamp notified_at so the catch-up set never re-fires.

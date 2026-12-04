@@ -8,7 +8,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { Lock } from 'lucide-vue-next'
 import { errorMessage } from '../../../utils/errorMessage'
 
-const locked = ref(false)
+// Closed until proven otherwise: the shell must never flash content while
+// the lock check is in flight (or if it fails — fail closed, re-verifying).
+const locked = ref(true)
 const passcode = ref('')
 const checking = ref(false)
 const error = ref('')
@@ -18,7 +20,7 @@ onMounted(async () => {
     const st = await invoke<{ is_set: boolean }>('applock_is_set')
     locked.value = st.is_set
   } catch {
-    // No lock configured (or the command is unavailable) — the app opens.
+    // Fail CLOSED: leave the gate up; a correct passcode still unlocks.
   }
 })
 

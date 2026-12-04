@@ -1633,12 +1633,23 @@ fn applock_encryption_notify_and_wipe() {
     assert_eq!(dec["decrypted"], "secret selection");
 
     // ── The notification plan (F4): catch-up + upcoming windows. ──
+    // Dates are computed from today — fixed ones would expire.
+    let today = chrono::Local::now().naive_local();
+    let future = (today + chrono::Duration::days(3))
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string();
+    let recent = (today - chrono::Duration::hours(2))
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string();
+    let ancient = (today - chrono::Duration::days(3))
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string();
     let created = lifelogr_mobile_core::commands::dispatch(
         &store,
         "events_create",
         &json!({ "payload": {
-            "title": "Dentist", "start_at": "2026-12-10T09:00:00",
-            "notify_at": "2026-12-10T08:00:00"
+            "title": "Dentist", "start_at": future.clone(),
+            "notify_at": future.clone()
         } }),
     )
     .expect("event");
@@ -1654,8 +1665,8 @@ fn applock_encryption_notify_and_wipe() {
     store
         .conn()
         .execute(
-            "UPDATE events SET notify_at = '2026-12-04T08:00:00' WHERE id = ?1",
-            [ev_id],
+            "UPDATE events SET notify_at = ?1 WHERE id = ?2",
+            rusqlite::params![recent, ev_id],
         )
         .unwrap();
     let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
@@ -1672,6 +1683,17 @@ fn applock_encryption_notify_and_wipe() {
         0,
         "stamped reminders never re-fire"
     );
+    // Stale: overdue beyond the grace window, unnotified → reported for
+    // silent stamping (never re-alerting).
+    store
+        .conn()
+        .execute(
+            "UPDATE events SET notify_at = ?1, notified_at = NULL WHERE id = ?2",
+            rusqlite::params![ancient, ev_id],
+        )
+        .unwrap();
+    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
+    assert_eq!(plan["stale"].as_array().unwrap().len(), 1);
 
     // ── Wipe: everything local goes, the app lock stays. ──
     sync_cmd(&store, &transport, "wipe_device_data", json!({}));
@@ -1680,6 +1702,29 @@ fn applock_encryption_notify_and_wipe() {
         .query_row("SELECT COUNT(*) FROM entries", [], |x| x.get(0))
         .unwrap();
     assert_eq!(entries, 0);
+    for table in [
+        "tasks",
+        "events",
+        "notes",
+        "tags",
+        "sync_outbox",
+        "media_files",
+    ] {
+        let n: i64 = store
+            .conn()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |x| x.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "{table} wiped");
+    }
+    let pairing: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM settings WHERE key LIKE 'sync.%'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(pairing, 0, "the pairing settings are gone");
     let st = sync_cmd(&store, &transport, "applock_is_set", json!({}));
     assert_eq!(st["is_set"], true, "the app lock survives the wipe");
 }

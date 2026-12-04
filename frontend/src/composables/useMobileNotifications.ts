@@ -26,10 +26,11 @@ interface NotifyItem {
 
 interface NotifyPlan {
   due: NotifyItem[]
+  stale: NotifyItem[]
   upcoming: NotifyItem[]
 }
 
-/** Re-arm reminders from the store; call on shell mount and after sync. */
+/** Re-arm reminders from the store; call on shell mount, focus and sync. */
 export async function syncMobileNotifications(): Promise<void> {
   if (!isMobile) return
   try {
@@ -41,15 +42,8 @@ export async function syncMobileNotifications(): Promise<void> {
 
     const plan = await invoke<NotifyPlan>('events_notify_plan')
 
-    // Catch-up: the grace window's missed reminders fire now, then stamp.
-    if (plan.due.length > 0) {
-      for (const ev of plan.due) {
-        sendNotification({ title: ev.title, body: 'Reminder' })
-      }
-      await invoke('events_notify_stamped', { ids: plan.due.map((e) => e.id) })
-    }
-
-    // Re-arm: schedules die on reboot — rebuild from the store every start.
+    // Re-arm first (cancelAll would kill just-posted catch-up alerts):
+    // schedules die on reboot — rebuild from the store every start.
     await cancelAll()
     for (const ev of plan.upcoming) {
       const when = new Date(ev.notify_at.replace(' ', 'T'))
@@ -59,6 +53,28 @@ export async function syncMobileNotifications(): Promise<void> {
         body: 'Upcoming event',
         schedule: Schedule.at(when),
       })
+    }
+
+    // Stale (overdue beyond the grace window, unnotified): stamp silently —
+    // ancient reminders must neither alert nor re-arm forever.
+    if (plan.stale.length > 0) {
+      await invoke('events_notify_stamped', { ids: plan.stale.map((e) => e.id) })
+    }
+
+    // Catch-up: the grace window's missed reminders fire now, then stamp.
+    // sendNotification returns a promise — await it so a failed delivery
+    // isn't recorded as sent.
+    const delivered: number[] = []
+    for (const ev of plan.due) {
+      try {
+        await sendNotification({ title: ev.title, body: 'Reminder' })
+        delivered.push(ev.id)
+      } catch {
+        // A failed alert stays un-stamped: the next re-arm retries it.
+      }
+    }
+    if (delivered.length > 0) {
+      await invoke('events_notify_stamped', { ids: delivered })
     }
   } catch {
     // Notifications are best-effort: a missing permission or a store hiccup

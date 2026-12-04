@@ -58,12 +58,13 @@ fn bundled_sqlite_has_fts5_and_the_schema_applies() {
     assert_eq!(triggers, 3, "the FTS trigger contract must be installed");
 
     // user_version stamped by the migration policy (v2 = the Phase E
-    // media_files bookkeeping table; v3 = the FTS decrypt trigger fix).
+    // media_files bookkeeping table; v3/v4 = the FTS encrypt/decrypt
+    // trigger fixes).
     let version: i64 = store
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("user_version readable");
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let media_files: i64 = store
         .conn()
         .query_row(

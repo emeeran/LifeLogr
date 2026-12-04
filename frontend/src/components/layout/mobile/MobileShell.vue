@@ -18,9 +18,13 @@ const ui = useUiStore()
 const route = useRoute()
 
 // FAB only on the Journal tab (G1: ≤2 taps from open to writing).
-// F4: re-arm event reminders from the store on every app start (schedules
-// die on reboot; the store is the source of truth).
+// F4: re-arm event reminders from the store on every app start AND on
+// foreground focus (schedules die on reboot; edits made while the app
+// stays open must rebuild them; the store is the source of truth).
 onMounted(syncMobileNotifications)
+onMounted(() => {
+  window.addEventListener('focus', () => void syncMobileNotifications())
+})
 
 const showCompose = computed(() => route.name === 'timeline' && !ui.showEditor)
 

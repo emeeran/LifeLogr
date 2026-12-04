@@ -915,12 +915,21 @@ _FIELD_GROUPS = {
     "entries": {
         "content": ("body", "mood", "summary"),
         "meta": ("title", "entry_date"),
-        "flags": ("is_pinned", "is_deleted", "deleted_at"),
+        # H5: encryption state travels as flags — the phone's encrypt/
+        # decrypt commands push ciphertext bodies + these flags so both
+        # rows converge (the at-rest formats are identical).
+        "flags": (
+            "is_pinned", "is_deleted", "deleted_at",
+            "is_encrypted", "encrypted_at", "encryption_salt",
+        ),
     },
     "notes": {
         "content": ("body",),
         "meta": ("title",),
-        "flags": ("is_pinned", "is_deleted", "deleted_at"),
+        "flags": (
+            "is_pinned", "is_deleted", "deleted_at",
+            "is_encrypted", "encrypted_at", "encryption_salt",
+        ),
     },
     "events": {
         "content": ("description",),
@@ -1205,12 +1214,19 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         # the body changed (push only carries plaintext entries — encryption
         # is desktop-side and not a push field group).
         if entity == "entries" and "body" in data:
-            row.word_count = _word_count(getattr(row, "body", None))
+            # Ciphertext bodies count 0 (the desktop's own rule) — an
+            # encrypted entry pushed from the phone carries ciphertext.
+            if getattr(row, "is_encrypted", False):
+                row.word_count = 0
+            else:
+                row.word_count = _word_count(getattr(row, "body", None))
         if entity == "notes":
-            if "body" in data:
+            if "body" in data and not getattr(row, "is_encrypted", False):
                 # Tags-in-text: the desktop's save path re-derives hashtag
                 # associations — a pushed body without the re-derivation
-                # would leave the desktop's note_tags stale.
+                # would leave the desktop's note_tags stale. Ciphertext
+                # bodies carry no hashtags (the phone's decrypt re-derives
+                # and re-pushes anyway).
                 from app.services.hashtag import resolve_tag_ids
 
                 names = extract_hashtag_names(getattr(row, "body", "") or "")

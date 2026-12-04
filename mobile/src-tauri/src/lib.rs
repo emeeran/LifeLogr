@@ -551,7 +551,13 @@ async fn events_notify_stamped(app: tauri::AppHandle, ids: Vec<i64>) -> R {
 
 #[tauri::command]
 async fn wipe_device_data(app: tauri::AppHandle) -> R {
-    sync_local_command(app, "wipe_device_data", json!({})).await
+    // Pulled media files live outside the DB — the wipe erases them too.
+    let media_dir = app.path().app_data_dir().ok().map(|d| d.join("media"));
+    let result = sync_local_command(app, "wipe_device_data", json!({})).await?;
+    if let Some(dir) = media_dir {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    Ok(result)
 }
 
 // ── Sync (Phase E) — the engine lives in the core; the shell owns the
