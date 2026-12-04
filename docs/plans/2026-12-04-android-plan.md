@@ -50,11 +50,13 @@ Verified at v0.21.2 (2026-12-04):
 | Mobile UI shell | `frontend/src/components/layout/mobile/` — `MobileShell` (tab bar + FAB + sheets), `MobileTabBar` (Journal · Notes · Search · Tasks · Settings), `MobileSheetHost`, `SyncDebug` | Live |
 | On-device store schema | `docs/schema/mobile-store.sql` — canonical, column-for-column mirror of the desktop models + sync bookkeeping (outbox, tombstones, merge markers) + FTS5 trigger contract | Refreshed (Phase A): events/tasks/enrichment tables in, stale `reminders` out |
 
-**Still missing:** the `mobile/` directory itself (no Rust crate, no Android
-project, no build scripts); events/tasks/notes/media routes on the mobile
-router (pull is ready, the phone-side commands are not); no Android
-CI/release pipeline; every PRD v1 non-goal (AI, OCR, TTS, backup, export)
-unscheduled — that is Phase H.
+**Still missing:** the events/tasks/notes/media routes on the mobile router
+and their commands (pull is ready, most phone-side commands are not — Phase
+C); the Android toolchain leg — `tauri android init`, first APK on a real
+device, camera/mic proof (Phase B4); no Android CI/release pipeline; every
+PRD v1 non-goal (AI, OCR, TTS, backup, export) unscheduled — that is Phase H.
+The `mobile/` workspace itself now exists (Phase B): the pure Rust core
+(store + 17 commands, host-tested) and the typed Tauri shell.
 
 ## 2. Scope strategy — how "as much feature as possible" is honored
 
@@ -197,29 +199,46 @@ runs parallel with E after C; F after E; G after E+F.
   (validation, WebP conversion, per-entry encryption) + arrival OCR whose
   text rides the finalize response (`tests/test_sync_media_push.py`).
 
-### Phase B — M0 spike · Not started · 2–3 wks
+### Phase B — M0 spike · In progress (B2/B3 proven on host; B4 needs the toolchain + a phone) · 2–3 wks
 
 Exit criteria = PRD M0: *a demo entry with a photo can be created, killed,
-relaunched, and read on a real Android phone.*
+relaunched, and read on a real Android phone.* The core risks are retired on
+the host — what remains is the Android toolchain + device leg (B4).
 
-- [ ] **B1** Scaffold `mobile/`: `cargo tauri android init` on a new Tauri
-  v2 crate; `mobile/scripts/build-frontend.sh` stamping
-  `VITE_APP_PLATFORM=mobile` (the path `runtime.ts` already documents); dev
-  APK on a real device.
-- [ ] **B2** `rusqlite` with the bundled SQLite **and FTS5 verified
-  on-device**; apply `docs/schema/mobile-store.sql` via `include_str!` +
-  `user_version` migrations; confirm the FTS trigger contract runs (the
-  UPDATE-trigger `DELETE`+`INSERT` workaround carries over).
-- [ ] **B3** One command round-trip through the existing
-  `api/mobile/router.ts` (e.g. `entries_create` → `entries_get`) — proves
-  the whole SPA↔Rust contract.
-- [ ] **B4** Camera/photo picker + mic plugin proof (intents first, plugins
-  only if intents fall short); APK size and cold-start measured (PRD target:
-  < 2 s cold start).
-- [ ] **B5** Decision checkpoint: if any of B1–B4 is a wall, the documented
-  fallback is Capacitor wrapping the same SPA (PRD §12) — decide *before*
-  Phase C.
-
+- [x] **B1** `mobile/` scaffolded: cargo workspace (`src-tauri/core` — the
+  pure store+commands — plus the Tauri shell crate with one typed
+  `#[tauri::command]` wrapper per router route), `route-manifest.json`,
+  Makefile, README, `mobile/scripts/build-frontend.sh` stamping
+  `VITE_APP_PLATFORM=mobile` (verified: the stamp provably changes the built
+  bundle and vite's mobile target es2020/chrome90 applies). *Dev APK on a
+  real device lands with B4.*
+- [x] **B2** **FTS5 confirmed in rusqlite's bundled SQLite**: the canonical
+  schema (virtual tables + the full trigger contract) applies, and the
+  triggers keep the index in step through insert/soft-delete/restore —
+  `mobile/src-tauri/core/tests/roundtrip.rs`. The §12 risk is retired. The
+  core also caught and fixed a real drift: `mobile-store.sql` lacked the
+  desktop's `entries.word_count` — plus a subtler one: the phone's bundled
+  SQLite needs the FTS5 `'delete'`-command form in the UPDATE trigger
+  (delete-by-rowid on a content-changed row returns SQLITE_CORRUPT), the
+  exact opposite of the desktop's pysqlite3 constraint — the canonical
+  schema now carries the phone's form, with the divergence documented.
+- [x] **B3** **The SPA↔Rust contract round-trips**: 17 commands (the full
+  entries surface + drafts + system integrity) return the desktop FastAPI
+  response shapes verbatim — `EntryResponse`/`EntryListItem`/
+  `TrashItemResponse`/`CalendarEntryResponse`/`JournalStatsResponse` — with
+  PATCH null-vs-absent semantics, the 1M body cap, `{status, detail}` wire
+  errors, and bm25-ranked FTS search with the sanitize rule. The route
+  manifest is contract-tested in both directions (the vitest side lands
+  with Phase C's route-table extension).
+- [ ] **B4** Android toolchain + device: `tauri android init` + `tauri icon`
+  (exact steps in mobile/README.md), first APK on a real phone,
+  camera/photo-picker + mic proof (intents first), APK size and cold-start
+  measured (PRD target: < 2 s cold start). The shell's typed wrappers
+  compile only at this point — they forward to `core::dispatch` one-to-one,
+  the code path the tests already exercise.
+- [x] **B5** Decision checkpoint: **no blocker found** — FTS5, schema,
+  migrations and the SPA↔Rust contract are verified on the host. The
+  Capacitor fallback (PRD §12) stays unused; Tauri v2 remains the shell.
 ### Phase C — On-device core · Not started · 4–6 wks
 
 PRD M1: the app is genuinely usable offline. No sync yet.

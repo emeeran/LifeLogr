@@ -1,0 +1,35 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-cli/schema.json",
+  "productName": "LifeLogr",
+  "version": "0.21.2",
+  "identifier": "com.lifelogr.mobile",
+  "build": {
+    "frontendDist": "../../frontend/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "../scripts/build-frontend.sh --dev",
+    "beforeBuildCommand": "../scripts/build-frontend.sh"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "LifeLogr",
+        "width": 402,
+        "height": 874
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://media.localhost; media-src 'self' data: blob: http://media.localhost; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["apk"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The SPA's own invoke surface — every custom command, nothing more. Android platform plugins (camera/mic/notifications) get their own capability files as they land in Phases D/F.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,104 @@
+//! The on-device store: one connection, desktop-mirrored pragmas, and the
+//! add-only `user_version` migration policy.
+//!
+//! SQLite access is synchronous behind a `Mutex` — the right trade for a
+//! single-user phone app: every command is a fast indexed query, and the
+//! Tauri shell can move slow paths (bulk sync apply, OCR-adjacent work) to
+//! a blocking task later without changing this type.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+
+use crate::error::WireError;
+use crate::schema::{SCHEMA_SQL, SCHEMA_VERSION};
+
+/// The mobile store. `Send + Sync` by construction (`Mutex<Connection>`),
+/// so it can live in `tauri::State`.
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+impl Store {
+    /// Open (and migrate) the store at `path`. `":memory:"` is supported and
+    /// used by the tests — every command runs against it exactly as the
+    /// shell will run against the app's private database.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, WireError> {
+        let conn = Connection::open(path).map_err(WireError::from)?;
+        Self::init(conn)
+    }
+
+    /// An in-memory store with the production schema applied.
+    pub fn open_in_memory() -> Result<Self, WireError> {
+        let conn = Connection::open_in_memory().map_err(WireError::from)?;
+        Self::init(conn)
+    }
+
+    fn init(conn: Connection) -> Result<Self, WireError> {
+        // The desktop's pragma contract (core/database.py connect listener):
+        // WAL + NORMAL + FK enforcement + a busy timeout. WAL is a no-op on
+        // :memory: but harmless, and matters the moment this opens a file.
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(WireError::from)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(WireError::from)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(WireError::from)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))
+            .map_err(WireError::from)?;
+        migrate(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Lock the connection for a command body. Commands that need a
+    /// transaction call `conn.transaction()` on the guard.
+    pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn
+            .lock()
+            .expect("store connection poisoned by a panicking command")
+    }
+
+    /// Run a command body with the connection, mapping rusqlite errors to
+    /// wire errors — the one-liner the shell's typed wrappers call.
+    pub fn with<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, WireError>,
+    ) -> Result<T, WireError> {
+        f(&self.conn())
+    }
+}
+
+/// Add-only migrations, driven by `PRAGMA user_version` — the mobile mirror
+/// of the desktop's inline `_migrate_schema` (never Alembic; AGENTS.md).
+///
+/// v1 is the base schema: the whole `mobile-store.sql` batch (idempotent).
+/// Later steps append to the `match` arms below.
+fn migrate(conn: &Connection) -> Result<(), WireError> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(WireError::from)?;
+    if version < 1 {
+        // The schema SQL opens with its own `PRAGMA foreign_keys = ON;`,
+        // which `execute_batch` applies — no trigger/DDL ordering hazards
+        // because every statement is IF NOT EXISTS.
+        conn.execute_batch(SCHEMA_SQL).map_err(|e| {
+            WireError::internal(format!(
+                "schema apply failed (FTS5 missing from the bundled SQLite?): {e}"
+            ))
+        })?;
+        conn.pragma_update(None, "user_version", 1)
+            .map_err(WireError::from)?;
+    }
+    let applied: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(WireError::from)?;
+    if applied != SCHEMA_VERSION {
+        return Err(WireError::internal(format!(
+            "schema version mismatch after migrate: {applied} != {SCHEMA_VERSION}"
+        )));
+    }
+    Ok(())
+}
