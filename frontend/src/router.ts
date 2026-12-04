@@ -21,7 +21,12 @@ const router = createRouter({
     {
       path: '/notes',
       name: 'notes',
-      component: () => import('./components/notes/NotesView.vue'),
+      // The mobile layout profile: single-column list + editor sheet (the
+      // desktop two-pane tree rail squeezes into broken columns at 390px).
+      component: () =>
+        isMobile
+          ? import('./components/notes/MobileNotesView.vue')
+          : import('./components/notes/NotesView.vue'),
     },
     {
       path: '/events',

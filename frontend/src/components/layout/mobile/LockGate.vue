@@ -5,7 +5,6 @@
 // decrypts it. The gate locks on app start whenever a lock is set.
 import { onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { Lock } from 'lucide-vue-next'
 import { errorMessage } from '../../../utils/errorMessage'
 
 // Closed until proven otherwise: the shell must never flash content while
@@ -43,9 +42,9 @@ async function unlock() {
 <template>
   <div v-if="locked" class="lock-gate" role="dialog" aria-label="App lock">
     <div class="lock-card">
-      <div class="lock-icon">
-        <Lock :size="28" aria-hidden="true" />
-      </div>
+      <!-- The desktop's own brand mark — the lock gate is the app's first
+           screen, so it carries the real logo (not a generic icon). -->
+      <img src="/logo.png" alt="LifeLogr" class="lock-logo" />
       <p class="lock-title">LifeLogr is locked</p>
       <input
         v-model="passcode"
@@ -90,15 +89,10 @@ async function unlock() {
   border-radius: 16px;
   background: var(--bg-secondary, #fafafa);
 }
-.lock-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent, #2563eb);
-  color: #fff;
+.lock-logo {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
 }
 .lock-title {
   font-size: 15px;

@@ -548,7 +548,45 @@ const showSyncPanel = isMobile
       </h2>
     </div>
 
-    <div class="flex flex-1 min-h-0">
+    <!-- Mobile layout profile: the desktop dual-pane (nav rail + content)
+         squeezed into two broken columns at phone width. The nav becomes a
+         horizontal chip rail; the content fills the width below it. -->
+    <div v-if="isMobile" class="flex gap-1.5 overflow-x-auto px-4 py-2 border-b border-border scrollbar-none">
+      <button
+        v-for="tab in filteredTabs"
+        :key="tab.id"
+        @click="activeTab = tab.id"
+        :aria-current="activeTab === tab.id ? 'page' : undefined"
+        class="shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors"
+        :class="
+          activeTab === tab.id
+            ? 'bg-accent/15 text-accent'
+            : 'bg-surface-hover text-text-secondary'
+        "
+      >
+        {{ tab.label }}
+      </button>
+    </div>
+    <div v-if="isMobile" class="flex-1 min-h-0 overflow-y-auto">
+      <div class="h-full pb-6">
+        <AppearanceTab v-if="activeTab === 'appearance'" @toast="showToast" />
+        <AITab v-if="activeTab === 'ai'" @toast="showToast" />
+        <DataTab
+          v-if="activeTab === 'data'"
+          :requested-pill="dataPillRequest"
+          @toast="showToast"
+        />
+        <SyncTab
+          v-if="activeTab === 'sync' && !isMobile"
+          @toast="showToast"
+        />
+        <PrivacyTab v-if="activeTab === 'privacy'" @toast="showToast" />
+        <DedicationTab v-if="activeTab === 'dedication'" />
+        <AboutTab v-if="activeTab === 'about'" @toast="showToast" />
+      </div>
+    </div>
+
+    <div v-else class="flex flex-1 min-h-0">
       <nav
         class="w-40 shrink-0 border-r border-border py-2 px-2 space-y-0.5 overflow-y-auto"
         aria-label="Settings sections"
@@ -657,6 +695,12 @@ const showSyncPanel = isMobile
 </template>
 
 <style scoped>
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
 .toast-enter-active,
 .toast-leave-active {
   transition: all 0.3s ease;
