@@ -53,8 +53,16 @@ pub(crate) fn normalize_dt(s: &str, field: &str) -> Result<String, WireError> {
             return Ok(dt.format("%Y-%m-%dT%H:%M:%S").to_string());
         }
     }
+    // Date-only (the shared CalendarGrid passes the grid's first DAY):
+    // midnight, exactly what the desktop's pydantic datetime does with it.
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d") {
+        return Ok(d
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight is valid")
+            .to_string());
+    }
     Err(WireError::validation(format!(
-        "{field} must be YYYY-MM-DD HH:MM[:SS]"
+        "{field} must be YYYY-MM-DD[ HH:MM[:SS]]"
     )))
 }
 
@@ -561,8 +569,11 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
         valid_weekdays(w, recurrence.as_deref())?;
     }
 
-    let conn = store.conn();
-    conn.execute(
+    let mut guard = store.conn();
+    // The insert and its outbox op commit atomically — a crash between them
+    // could not leave a saved event with no queued push.
+    let tx = guard.transaction().map_err(WireError::from)?;
+    tx.execute(
         "INSERT INTO events (uuid, title, description, start_at, end_at, all_day, color, \
          recurrence, interval, weekdays, until, notify_at) \
          VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -581,12 +592,16 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
         ],
     )
     .map_err(WireError::from)?;
-    let id = conn.last_insert_rowid();
+    let id = tx.last_insert_rowid();
     // Sync outbox (C5): events push with the Phase F field groups.
-    enqueue_event_outbox(&conn, id, "create", "", None)?;
-    match get_event_row(&conn, id, false)? {
-        None => Err(WireError::internal("created event not readable")),
-        Some(e) => Ok(event_json(&e)),
+    enqueue_event_outbox(&tx, id, "create", "", None)?;
+    tx.commit().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &guard;
+        match get_event_row(conn, id, false)? {
+            None => Err(WireError::internal("created event not readable")),
+            Some(e) => Ok(event_json(&e)),
+        }
     }
 }
 
@@ -679,8 +694,11 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         valid_weekdays(w, None)?;
     }
 
-    let conn = store.conn();
-    let existing = get_event_row(&conn, id, true)?
+    let mut guard = store.conn();
+    // The reads, writes and outbox ops commit atomically.
+    let tx = guard.transaction().map_err(WireError::from)?;
+    let conn: &Connection = &tx;
+    let existing = get_event_row(conn, id, true)?
         .ok_or_else(|| WireError::not_found(format!("Event {id} not found")))?;
     let base_updated_at: Option<String> = Some(existing.updated_at.clone());
 
@@ -768,22 +786,25 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         }
     }
 
-    conn.execute(
-        "UPDATE events SET updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
-        [id],
-    )
-    .map_err(WireError::from)?;
+    let touched = !content.is_empty() || !meta.is_empty();
+    if touched {
+        conn.execute(
+            "UPDATE events SET updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
+            [id],
+        )
+        .map_err(WireError::from)?;
+    }
     if let Some(t) = &title {
-        set_str(&conn, id, "title", t)?;
+        set_str(conn, id, "title", t)?;
     }
     if let Some(d) = &description {
-        set_opt_str(&conn, id, "description", d)?;
+        set_opt_str(conn, id, "description", d)?;
     }
     if let Some(s) = &start_at {
-        set_str(&conn, id, "start_at", s)?;
+        set_str(conn, id, "start_at", s)?;
     }
     if let Some(e) = &end_at {
-        set_opt_str(&conn, id, "end_at", e)?;
+        set_opt_str(conn, id, "end_at", e)?;
     }
     if let Some(a) = all_day {
         conn.execute(
@@ -793,10 +814,10 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         .map_err(WireError::from)?;
     }
     if let Some(c) = &color {
-        set_opt_str(&conn, id, "color", c)?;
+        set_opt_str(conn, id, "color", c)?;
     }
     if let Some(r) = &recurrence {
-        set_opt_str(&conn, id, "recurrence", r)?;
+        set_opt_str(conn, id, "recurrence", r)?;
     }
     if let Some(i) = interval {
         conn.execute(
@@ -806,23 +827,27 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         .map_err(WireError::from)?;
     }
     if let Some(w) = &weekdays {
-        set_opt_str(&conn, id, "weekdays", w)?;
+        set_opt_str(conn, id, "weekdays", w)?;
     }
     if let Some(u) = &until {
-        set_opt_str(&conn, id, "until", u)?;
+        set_opt_str(conn, id, "until", u)?;
     }
     if let Some(n) = &notify_at {
-        set_opt_str(&conn, id, "notify_at", n)?;
+        set_opt_str(conn, id, "notify_at", n)?;
     }
     if !content.is_empty() {
-        enqueue_event_outbox(&conn, id, "update", "content", base_updated_at.as_deref())?;
+        enqueue_event_outbox(&tx, id, "update", "content", base_updated_at.as_deref())?;
     }
     if !meta.is_empty() {
-        enqueue_event_outbox(&conn, id, "update", "meta", base_updated_at.as_deref())?;
+        enqueue_event_outbox(&tx, id, "update", "meta", base_updated_at.as_deref())?;
     }
-    match get_event_row(&conn, id, true)? {
-        None => Err(WireError::internal("updated event not readable")),
-        Some(e) => Ok(event_json(&e)),
+    tx.commit().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &guard;
+        match get_event_row(conn, id, true)? {
+            None => Err(WireError::internal("updated event not readable")),
+            Some(e) => Ok(event_json(&e)),
+        }
     }
 }
 
@@ -873,48 +898,60 @@ fn set_opt_str(conn: &Connection, id: i64, col: &str, v: &Option<String>) -> Res
 
 pub fn delete(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    let conn = store.conn();
-    let base: Option<String> = get_event_row(&conn, id, false)?
-        .map(|e| Some(e.updated_at))
-        .ok_or_else(|| WireError::not_found(format!("Event {id} not found")))?;
-    conn.execute(
+    let mut guard = store.conn();
+    let base: Option<String> = {
+        let conn: &Connection = &guard;
+        get_event_row(conn, id, false)?
+            .map(|e| Some(e.updated_at))
+            .ok_or_else(|| WireError::not_found(format!("Event {id} not found")))?
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    tx.execute(
         "UPDATE events SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
          updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
         [id],
     )
     .map_err(WireError::from)?;
-    enqueue_event_outbox(&conn, id, "update", "flags", base.as_deref())?;
+    enqueue_event_outbox(&tx, id, "update", "flags", base.as_deref())?;
+    tx.commit().map_err(WireError::from)?;
     Ok(Value::Null)
 }
 
 pub fn restore(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    let conn = store.conn();
-    let exists: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM events WHERE id = ?1)",
-            [id],
-            |r| r.get(0),
-        )
-        .map_err(WireError::from)?;
-    if !exists {
-        return Err(WireError::not_found(format!("Event {id} not found")));
-    }
-    let base: Option<String> = conn
-        .query_row("SELECT updated_at FROM events WHERE id = ?1", [id], |r| {
+    let mut guard = store.conn();
+    let base: Option<String> = {
+        let conn: &Connection = &guard;
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE id = ?1)",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(WireError::from)?;
+        if !exists {
+            return Err(WireError::not_found(format!("Event {id} not found")));
+        }
+        conn.query_row("SELECT updated_at FROM events WHERE id = ?1", [id], |r| {
             r.get(0)
         })
-        .ok();
-    conn.execute(
+        .ok()
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    tx.execute(
         "UPDATE events SET is_deleted = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP \
          WHERE id = ?1",
         [id],
     )
     .map_err(WireError::from)?;
-    enqueue_event_outbox(&conn, id, "update", "flags", base.as_deref())?;
-    match get_event_row(&conn, id, false)? {
-        None => Err(WireError::internal("restored event not readable")),
-        Some(e) => Ok(event_json(&e)),
+    enqueue_event_outbox(&tx, id, "update", "flags", base.as_deref())?;
+    tx.commit().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &guard;
+        match get_event_row(conn, id, false)? {
+            None => Err(WireError::internal("restored event not readable")),
+            Some(e) => Ok(event_json(&e)),
+        }
     }
 }
 

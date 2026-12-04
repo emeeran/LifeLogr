@@ -359,7 +359,7 @@ async def test_push_task_rejects_unknown_parent_uuid(db_session):
 
 
 async def test_push_events_field_groups(db_session):
-    from datetime import date, datetime
+    from datetime import datetime
 
     from app.models.event import Event
 
@@ -422,4 +422,151 @@ async def test_push_events_field_groups(db_session):
     assert results[0]["status"] == "applied"
     await db_session.refresh(event)
     assert event.is_deleted is True
-    assert event.until is None or isinstance(event.until, date)
+
+
+async def test_push_task_create_with_parent_uuid(db_session):
+    from app.models.task import Task
+
+    root = Task(title="Root", uuid="task-create-root-uuid")
+    db_session.add(root)
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "create",
+                "uuid": "task-create-child-uuid",
+                "field_group": "meta",
+                "data": {
+                    "title": "Child",
+                    "parent_uuid": "task-create-root-uuid",
+                    "status": "todo",
+                    "priority": "high",
+                    "position": 0.0,
+                },
+            }
+        ],
+    )
+    assert results[0]["status"] == "applied"
+    child = (
+        await db_session.execute(
+            select(Task).where(Task.uuid == "task-create-child-uuid")
+        )
+    ).scalar_one()
+    assert child.parent_id == root.id
+    assert child.title == "Child"
+
+
+async def test_push_rejects_bad_enum_and_leaves_row_untouched(db_session):
+    from datetime import datetime
+
+    from app.models.event import Event
+
+    event = Event(
+        title="Good", start_at=datetime(2026, 12, 10, 9, 0), uuid="event-enum-uuid"
+    )
+    db_session.add(event)
+    await db_session.commit()
+    before = event.title
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "events",
+                "op": "update",
+                "uuid": "event-enum-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"title": "Renamed", "recurrence": "fortnightly"},
+            }
+        ],
+    )
+    assert results[0]["status"] == "rejected"
+    await db_session.refresh(event)
+    assert event.title == before, "a rejected op leaves the row untouched"
+    assert event.recurrence is None
+
+
+async def test_push_rejects_cycle_parent(db_session):
+    from app.models.task import Task
+
+    root = Task(title="R", uuid="task-cycle-root")
+    child = Task(title="C", uuid="task-cycle-child", parent_id=None)
+    db_session.add_all([root, child])
+    await db_session.commit()
+    child.parent_id = root.id
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-cycle-root",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"parent_uuid": "task-cycle-child"},
+            }
+        ],
+    )
+    assert results[0]["status"] == "rejected"
+    assert "cycle" in results[0]["detail"]
+
+
+async def test_push_coerces_task_datetimes_and_event_until(db_session):
+    from datetime import date, datetime
+
+    from app.models.event import Event
+    from app.models.task import Task
+
+    task = Task(title="T", uuid="task-dt-uuid")
+    event = Event(
+        title="E", start_at=datetime(2026, 12, 10, 9, 0), uuid="event-dt-uuid"
+    )
+    db_session.add_all([task, event])
+    await db_session.commit()
+
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "tasks",
+                "op": "update",
+                "uuid": "task-dt-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"start_date": "2026-12-20T09:00:00", "due_date": "2026-12-21T17:00:00"},
+            },
+            {
+                "entity": "events",
+                "op": "update",
+                "uuid": "event-dt-uuid",
+                "field_group": "meta",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {
+                    "until": "2027-01-31",
+                    "recurrence": "daily",
+                },
+            },
+            {
+                "entity": "events",
+                "op": "update",
+                "uuid": "event-dt-uuid",
+                "field_group": "flags",
+                "base_updated_at": "2026-12-30 00:00:00",
+                "data": {"is_deleted": True, "deleted_at": "2026-12-05T12:00:00"},
+            },
+        ],
+    )
+    assert [r["status"] for r in results] == ["applied", "applied", "applied"]
+    await db_session.refresh(task)
+    await db_session.refresh(event)
+    assert task.start_date == datetime(2026, 12, 20, 9, 0)
+    assert task.due_date == datetime(2026, 12, 21, 17, 0)
+    assert event.until == date(2027, 1, 31)
+    assert event.is_deleted is True
+    assert event.deleted_at == datetime(2026, 12, 5, 12, 0)
