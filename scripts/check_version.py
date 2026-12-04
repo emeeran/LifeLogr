@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Assert the app version is consistent across all five source-of-truth files.
+"""Assert the app version is consistent across all seven source-of-truth files.
 
-LifeLogr's version is duplicated in five places (see ``make bump``); a manual
+LifeLogr's version is duplicated in seven places (see ``make bump``); a manual
 edit to any one drifts silently and ships a mismatched bundle. This script
 extracts each and exits non-zero if they disagree, so CI catches the drift
 before release. Run locally with ``make check-version``.
@@ -48,6 +48,21 @@ def _tauri_conf_version() -> str:
     return str(data["version"])
 
 
+def _mobile_cargo_version() -> str:
+    text = (ROOT / "mobile" / "src-tauri" / "Cargo.toml").read_text()
+    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not m:
+        raise RuntimeError("Could not find version in mobile/src-tauri/Cargo.toml")
+    return m.group(1)
+
+
+def _mobile_tauri_conf_version() -> str:
+    data = json.loads((ROOT / "mobile" / "src-tauri" / "tauri.conf.json").read_text())
+    if "version" not in data:
+        raise RuntimeError("Could not find version in mobile/src-tauri/tauri.conf.json")
+    return str(data["version"])
+
+
 def _frontend_version() -> str:
     data = json.loads((ROOT / "frontend" / "package.json").read_text())
     if "version" not in data:
@@ -62,6 +77,8 @@ def main() -> int:
         "desktop/src-tauri/Cargo.toml": _cargo_version(),
         "desktop/src-tauri/tauri.conf.json": _tauri_conf_version(),
         "frontend/package.json": _frontend_version(),
+        "mobile/src-tauri/Cargo.toml": _mobile_cargo_version(),
+        "mobile/src-tauri/tauri.conf.json": _mobile_tauri_conf_version(),
     }
     print("Version sources:")
     for name, value in sources.items():
@@ -70,11 +87,11 @@ def main() -> int:
     if len(versions) != 1:
         print(
             "\n✘ Version drift detected — run `make bump V=<version>` to sync "
-            "all five sources.",
+            "all seven sources.",
             file=sys.stderr,
         )
         return 1
-    print(f"\nAll five sources agree: {next(iter(versions))}")
+    print(f"\nAll seven sources agree: {next(iter(versions))}")
     return 0
 
 
