@@ -1029,6 +1029,10 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 row = model(**coerced)
                 row.uuid = uuid_
                 if entity == "tasks":
+                    # TaskService.create parity: a created-done task gets its
+                    # completed_at immediately.
+                    if row.status == "done":
+                        row.completed_at = datetime.now(UTC)
                     if parent_uuid is not None:
                         parent = (
                             await db.execute(
@@ -1083,107 +1087,120 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         group_fields = _FIELD_GROUPS[entity].get(field_group or "")
         update_allowed: set[str] = set(group_fields) if group_fields else set()
 
-        # Enum validation first — a bad value rejects the op before any
-        # assignment (the row must stay untouched for later API reads).
+        # Validation + FK resolution BEFORE any assignment: a rejected op
+        # must leave the row untouched AND report exactly one result.
+        reject: str | None = None
+
+        # Enum validation (the schemas' Literals). Unhashable/malformed
+        # values reject instead of raising.
         for (ent, field), values in _PUSH_ENUMS.items():
             if ent == entity and field in data and data[field] is not None:
-                if data[field] not in values:
-                    results.append(
-                        {"uuid": uuid_, "status": "rejected",
-                         "detail": f"invalid {field}: {data[field]!r}"}
-                    )
+                v = data[field]
+                if not isinstance(v, str) or v not in values:
+                    reject = f"invalid {field}: {v!r}"
                     break
-        else:
-            # Tasks: resolve FK identity + validate BEFORE assigning fields
-            # (a rejected op must leave the row untouched, and a bad parent
-            # must not half-apply).
-            if entity == "tasks":
-                parent_ok = True
-                if "parent_uuid" in data:
-                    parent_uuid = data["parent_uuid"]
-                    if parent_uuid is None:
-                        new_parent: int | None = None
+
+        # Tasks: resolve uuid-keyed FK identity (protocol §2) up front.
+        has_new_parent = False
+        new_parent: int | None = None
+        has_new_linked = False
+        new_linked: int | None = None
+        if reject is None and entity == "tasks":
+            if "parent_uuid" in data:
+                has_new_parent = True
+                parent_uuid = data["parent_uuid"]
+                if parent_uuid is None:
+                    new_parent = None
+                else:
+                    parent = (
+                        await db.execute(
+                            select(Task).where(Task.uuid == str(parent_uuid))
+                        )
+                    ).scalar_one_or_none()
+                    if parent is None or parent.is_deleted:
+                        # Phone-apply parity: an unresolvable parent promotes
+                        # to root — the relationship heals when the parent's
+                        # next change re-pulls (rejecting would DROP the op
+                        # and lose the task/edit entirely).
+                        new_parent = None
                     else:
-                        parent = (
-                            await db.execute(
-                                select(Task).where(Task.uuid == str(parent_uuid))
-                            )
-                        ).scalar_one_or_none()
-                        if parent is None or parent.is_deleted:
-                            results.append(
-                                {"uuid": uuid_, "status": "rejected",
-                                 "detail": "parent task not found (or deleted) on the desktop"}
-                            )
-                            parent_ok = False
-                        else:
-                            # Acyclic guard: the parent chain cannot include
-                            # this row (the TaskService rule).
-                            walk: Task | None = parent
-                            while walk is not None:
-                                if walk.id == row.id:
-                                    results.append(
-                                        {"uuid": uuid_, "status": "rejected",
-                                         "detail": "parent task would create a cycle"}
+                        # Acyclic guard (the TaskService rule): the parent
+                        # chain cannot include this row. Bounded walk — a
+                        # pre-existing corrupt cycle cannot loop forever.
+                        walk: Task | None = parent
+                        seen: set[int] = set()
+                        while walk is not None and walk.id not in seen:
+                            if walk.id == row.id:
+                                reject = "parent task would create a cycle"
+                                break
+                            seen.add(walk.id)
+                            pid = walk.parent_id
+                            walk = (
+                                None
+                                if pid is None
+                                else (
+                                    await db.execute(
+                                        select(Task).where(Task.id == pid)
                                     )
-                                    parent_ok = False
-                                    break
-                                pid = walk.parent_id
-                                if pid is None:
-                                    walk = None
-                                    continue
-                                walk = (
-                                    await db.execute(select(Task).where(Task.id == pid))
                                 ).scalar_one_or_none()
-                            if parent_ok:
-                                new_parent = parent.id
-                linked_type = data.get("linked_entity_type", row.linked_entity_type)
-                if linked_type is not None and linked_type not in ("entry", "note"):
-                    linked_type = None
-                link_ok = True
-                has_new_linked = "linked_entity_uuid" in data
-                new_linked: int | None = None
-                if has_new_linked:
-                    link_uuid = data["linked_entity_uuid"]
-                    if link_uuid is None or linked_type is None:
-                        new_linked = None
-                    elif linked_type == "entry":
-                        entry_link = (
-                            await db.execute(
-                                select(Entry).where(Entry.uuid == str(link_uuid))
                             )
-                        ).scalar_one_or_none()
-                        new_linked = entry_link.id if entry_link else None
-                    else:
-                        note_link = (
-                            await db.execute(
-                                select(Note).where(Note.uuid == str(link_uuid))
-                            )
-                        ).scalar_one_or_none()
-                        new_linked = note_link.id if note_link else None
-            if entity != "tasks" or (parent_ok and link_ok):
-                for k, v in data.items():
-                    if k in update_allowed:
-                        # JSON carries dates as ISO strings — coerce for the
-                        # column types (Date vs DateTime).
-                        if k in _DATE_COLUMNS.get(entity, set()) and isinstance(v, str):
-                            v = datetime.strptime(v, "%Y-%m-%d").date()
-                        if k in _DATETIME_COLUMNS.get(entity, set()) and isinstance(v, str):
-                            v = datetime.fromisoformat(v)
-                        setattr(row, k, v)
-                if entity == "tasks":
-                    if parent_ok and "parent_uuid" in data:
-                        row.parent_id = new_parent
-                    if has_new_linked:
-                        row.linked_entity_id = new_linked
-                        if new_linked is None:
-                            row.linked_entity_type = None
-                    # completed_at is service-managed on status transitions
-                    # (the TaskService contract) — clients never send it.
-                    if "status" in data:
-                        if data["status"] == "done" and row.completed_at is None:
-                            row.completed_at = datetime.now(UTC)
-                        elif data["status"] != "done":
-                            row.completed_at = None
+                        if reject is None:
+                            new_parent = parent.id
+            # The linked pair moves together: a type change without a uuid
+            # clears the id (never a new type over a stale id), and an
+            # unresolvable uuid clears the pair.
+            linked_type = data.get("linked_entity_type", row.linked_entity_type)
+            has_new_linked = "linked_entity_uuid" in data or (
+                "linked_entity_type" in data
+                and data["linked_entity_type"] != row.linked_entity_type
+            )
+            if has_new_linked:
+                link_uuid = data.get("linked_entity_uuid")
+                if link_uuid is None or linked_type not in ("entry", "note"):
+                    new_linked = None
+                elif linked_type == "entry":
+                    entry_link = (
+                        await db.execute(
+                            select(Entry).where(Entry.uuid == str(link_uuid))
+                        )
+                    ).scalar_one_or_none()
+                    new_linked = entry_link.id if entry_link else None
+                else:
+                    note_link = (
+                        await db.execute(
+                            select(Note).where(Note.uuid == str(link_uuid))
+                        )
+                    ).scalar_one_or_none()
+                    new_linked = note_link.id if note_link else None
+
+        if reject is not None:
+            results.append({"uuid": uuid_, "status": "rejected", "detail": reject})
+            continue
+
+        for k, v in data.items():
+            if k in update_allowed:
+                # JSON carries dates as ISO strings — coerce for the
+                # column types (Date vs DateTime).
+                if k in _DATE_COLUMNS.get(entity, set()) and isinstance(v, str):
+                    v = datetime.strptime(v, "%Y-%m-%d").date()
+                if k in _DATETIME_COLUMNS.get(entity, set()) and isinstance(v, str):
+                    v = datetime.fromisoformat(v)
+                setattr(row, k, v)
+        if entity == "tasks":
+            if has_new_parent:
+                row.parent_id = new_parent
+            if has_new_linked:
+                row.linked_entity_id = new_linked
+                if new_linked is None:
+                    row.linked_entity_type = None
+            # completed_at is service-managed on status transitions (the
+            # TaskService contract) — only for ops whose group carries
+            # status (a stray status in a content-group op must not flip it).
+            if "status" in update_allowed and data.get("status") == "done":
+                if row.completed_at is None:
+                    row.completed_at = datetime.now(UTC)
+            elif "status" in update_allowed and data.get("status") != "done":
+                row.completed_at = None
         # Same word-count invariant as EntryService.update: re-derive whenever
         # the body changed (push only carries plaintext entries — encryption
         # is desktop-side and not a push field group).

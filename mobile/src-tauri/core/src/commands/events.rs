@@ -786,7 +786,39 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         }
     }
 
-    let touched = !content.is_empty() || !meta.is_empty();
+    // Values-identical patches are no-ops: compare the effective values
+    // against the row we read (an identical write bumping updated_at would
+    // mask a newer desktop edit the same way an empty patch did).
+    let changed = title
+        .as_deref()
+        .is_some_and(|t| t != existing.title.as_str())
+        || description
+            .as_ref()
+            .is_some_and(|d| d.as_deref() != existing.description.as_deref())
+        || start_at
+            .as_deref()
+            .is_some_and(|t| t != existing.start_at.as_str())
+        || end_at
+            .as_ref()
+            .is_some_and(|e| e.as_deref() != existing.end_at.as_deref())
+        || all_day.is_some_and(|a| a != existing.all_day)
+        || color
+            .as_ref()
+            .is_some_and(|c| c.as_deref() != existing.color.as_deref())
+        || recurrence
+            .as_ref()
+            .is_some_and(|r| r.as_deref() != existing.recurrence.as_deref())
+        || interval.is_some_and(|i| i != existing.interval)
+        || weekdays
+            .as_ref()
+            .is_some_and(|w| w.as_deref() != existing.weekdays.as_deref())
+        || until
+            .as_ref()
+            .is_some_and(|u| u.as_deref() != existing.until.as_deref())
+        || notify_at
+            .as_ref()
+            .is_some_and(|n| n.as_deref() != existing.notify_at.as_deref());
+    let touched = changed && (!content.is_empty() || !meta.is_empty());
     if touched {
         conn.execute(
             "UPDATE events SET updated_at = CURRENT_TIMESTAMP WHERE id = ?1",

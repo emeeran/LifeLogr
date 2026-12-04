@@ -334,13 +334,16 @@ async def test_push_tasks_with_uuid_fk_resolution(db_session):
     assert child.completed_at is None
 
 
-async def test_push_task_rejects_unknown_parent_uuid(db_session):
+async def test_push_task_unresolvable_parent_promotes_to_root(db_session):
     from app.models.task import Task
 
     task = Task(title="T", uuid="task-orphan-uuid")
     db_session.add(task)
     await db_session.commit()
 
+    # Phone-apply parity: an unresolvable parent promotes to root (the
+    # relationship heals when the parent's next change re-pulls) — the op
+    # is applied, never dropped.
     results = await sync_service.push(
         db_session,
         [
@@ -354,8 +357,9 @@ async def test_push_task_rejects_unknown_parent_uuid(db_session):
             }
         ],
     )
-    assert results[0]["status"] == "rejected"
-    assert "parent task not found" in results[0]["detail"]
+    assert results[0]["status"] == "applied"
+    await db_session.refresh(task)
+    assert task.parent_id is None
 
 
 async def test_push_events_field_groups(db_session):
