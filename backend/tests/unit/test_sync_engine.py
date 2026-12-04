@@ -260,7 +260,7 @@ async def test_push_tasks_with_uuid_fk_resolution(db_session):
     child = Task(title="Child", uuid="task-child-uuid", parent_id=None)
     db_session.add_all([root, child])
     await db_session.commit()
-    root_id, child_id = root.id, child.id
+    root_id = root.id
 
     # Phone pushes a meta change naming the parent by UUID (integer ids
     # never cross the wire as identity — protocol §2).

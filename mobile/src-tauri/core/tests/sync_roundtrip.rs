@@ -514,9 +514,7 @@ impl FakeDesktop {
             let entity = change.get("entity").and_then(Value::as_str).unwrap_or("");
             let uuid = change.get("uuid").and_then(Value::as_str).unwrap_or("");
             self.push_results_seen.push(change.clone());
-            if entity != "entries" && entity != "notes" && entity != "events"
-                && entity != "tasks"
-            {
+            if entity != "entries" && entity != "notes" && entity != "events" && entity != "tasks" {
                 results.push(json!({ "uuid": uuid, "status": "rejected" }));
                 continue;
             }
@@ -543,8 +541,8 @@ impl FakeDesktop {
                         // Tasks: resolve the uuid-encoded FKs to desktop ids
                         // (the fixed desktop's create path does the same).
                         if entity == "tasks" {
-                            let parent_uuid = row.get("parent_uuid").cloned()
-                                .unwrap_or(Value::Null);
+                            let parent_uuid =
+                                row.get("parent_uuid").cloned().unwrap_or(Value::Null);
                             if let Some(pu) = parent_uuid.as_str() {
                                 let parent = rows.iter().position(|r| {
                                     r.get("uuid").and_then(Value::as_str) == Some(pu)
@@ -597,12 +595,9 @@ impl FakeDesktop {
                             }
                             match obj.get("status").and_then(Value::as_str) {
                                 Some("done") => {
-                                    rows[idx]["completed_at"] =
-                                        json!("2026-12-04 12:00:00")
+                                    rows[idx]["completed_at"] = json!("2026-12-04 12:00:00")
                                 }
-                                Some(_) => {
-                                    rows[idx]["completed_at"] = json!(null)
-                                }
+                                Some(_) => rows[idx]["completed_at"] = json!(null),
                                 None => {}
                             }
                         }
@@ -1393,68 +1388,118 @@ fn sync_engine_review_round_fixes() {
 fn sync_engine_pushes_tasks_and_events_with_uuid_fks() {
     let store = Store::open_in_memory().expect("store opens");
     let desktop = RefCell::new(FakeDesktop::new());
-    let transport = MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
 
-    sync_cmd(&store, &transport, "sync_pair",
-        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
     sync_cmd(&store, &transport, "sync_run_now", json!({}));
 
     // A phone-created task tree with a linked entry: the outbox ops carry
     // parent_uuid + linked_entity_uuid (integer ids never cross the wire).
     let root = lifelogr_mobile_core::commands::dispatch(
-        &store, "tasks_create",
+        &store,
+        "tasks_create",
         &json!({ "payload": { "title": "Phone root", "priority": "high" } }),
-    ).expect("root");
+    )
+    .expect("root");
     let root_id = root["id"].as_i64().unwrap();
     let entry = local_row_id(&store, "entries", "entry-one-uuid");
     let child = lifelogr_mobile_core::commands::dispatch(
-        &store, "tasks_create",
+        &store,
+        "tasks_create",
         &json!({ "payload": { "title": "Phone child", "parent_id": root_id,
                               "linked_entity_type": "entry", "linked_entity_id": entry } }),
-    ).expect("child");
+    )
+    .expect("child");
     let child_id = child["id"].as_i64().unwrap();
 
     // A phone event too.
     let event = lifelogr_mobile_core::commands::dispatch(
-        &store, "events_create",
+        &store,
+        "events_create",
         &json!({ "payload": { "title": "Phone standup", "start_at": "2026-12-10T09:00:00",
                               "recurrence": "weekly", "weekdays": "0,3" } }),
-    ).expect("event");
+    )
+    .expect("event");
     let event_id = event["id"].as_i64().unwrap();
 
     let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
-    assert!(r["pushed"].as_i64().unwrap() >= 3, "tasks + event drained: {r}");
+    assert!(
+        r["pushed"].as_i64().unwrap() >= 3,
+        "tasks + event drained: {r}"
+    );
 
     // The fake desktop holds the tree with RESOLVED parent id, and the
     // phone's rows adopted the desktop ids.
-    let desk_root = desktop.borrow().entities["tasks"].iter()
-        .find(|t| t["title"] == json!("Phone root")).cloned().unwrap();
-    let desk_child = desktop.borrow().entities["tasks"].iter()
-        .find(|t| t["title"] == json!("Phone child")).cloned().unwrap();
-    assert_eq!(desk_child["parent_id"], desk_root["id"],
-        "parent_uuid resolved to the desktop's parent id");
-    let remote_root: Option<i64> = store.conn().query_row(
-        "SELECT remote_id FROM tasks WHERE id = ?1", [root_id], |x| x.get(0)).unwrap();
+    let desk_root = desktop.borrow().entities["tasks"]
+        .iter()
+        .find(|t| t["title"] == json!("Phone root"))
+        .cloned()
+        .unwrap();
+    let desk_child = desktop.borrow().entities["tasks"]
+        .iter()
+        .find(|t| t["title"] == json!("Phone child"))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        desk_child["parent_id"], desk_root["id"],
+        "parent_uuid resolved to the desktop's parent id"
+    );
+    let remote_root: Option<i64> = store
+        .conn()
+        .query_row(
+            "SELECT remote_id FROM tasks WHERE id = ?1",
+            [root_id],
+            |x| x.get(0),
+        )
+        .unwrap();
     assert!(remote_root.is_some(), "task id_map adopted");
     let desk_child_id = desk_child["id"].as_i64().unwrap();
-    let remote_child: Option<i64> = store.conn().query_row(
-        "SELECT remote_id FROM tasks WHERE id = ?1", [child_id], |x| x.get(0)).unwrap();
+    let remote_child: Option<i64> = store
+        .conn()
+        .query_row(
+            "SELECT remote_id FROM tasks WHERE id = ?1",
+            [child_id],
+            |x| x.get(0),
+        )
+        .unwrap();
     assert_eq!(remote_child, Some(desk_child_id));
-    let desk_event = desktop.borrow().entities["events"].iter()
-        .find(|e| e["title"] == json!("Phone standup")).cloned().unwrap();
+    let desk_event = desktop.borrow().entities["events"]
+        .iter()
+        .find(|e| e["title"] == json!("Phone standup"))
+        .cloned()
+        .unwrap();
     assert_eq!(desk_event["recurrence"], json!("weekly"));
-    let remote_event: Option<i64> = store.conn().query_row(
-        "SELECT remote_id FROM events WHERE id = ?1", [event_id], |x| x.get(0)).unwrap();
+    let remote_event: Option<i64> = store
+        .conn()
+        .query_row(
+            "SELECT remote_id FROM events WHERE id = ?1",
+            [event_id],
+            |x| x.get(0),
+        )
+        .unwrap();
     assert!(remote_event.is_some(), "event id_map adopted");
 
     // A status push to done manages completed_at on the desktop side.
     lifelogr_mobile_core::commands::dispatch(
-        &store, "tasks_update",
+        &store,
+        "tasks_update",
         &json!({ "id": child_id, "payload": { "status": "done" } }),
-    ).expect("done");
+    )
+    .expect("done");
     let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
-    let desk_child = desktop.borrow().entities["tasks"].iter()
-        .find(|t| t["title"] == json!("Phone child")).cloned().unwrap();
-    assert!(desk_child["completed_at"].as_str().is_some(),
-        "completed_at is service-managed on the push");
+    let desk_child = desktop.borrow().entities["tasks"]
+        .iter()
+        .find(|t| t["title"] == json!("Phone child"))
+        .cloned()
+        .unwrap();
+    assert!(
+        desk_child["completed_at"].as_str().is_some(),
+        "completed_at is service-managed on the push"
+    );
 }
