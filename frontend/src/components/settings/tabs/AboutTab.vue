@@ -179,7 +179,8 @@ onMounted(() => {
         <img
           :src="isMobile ? '/logo-teal.png' : '/logo.png'"
           alt="LifeLogr logo"
-          class="logo-mark w-12 h-12 object-contain"
+          class="w-12 h-12 object-contain"
+          :class="{ 'logo-mark': !isMobile }"
         />
       </div>
 
@@ -394,6 +395,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* Desktop keeps the classic monochrome treatment; the mobile branch
+   skips .logo-mark so the teal mark shows in its own colors. */
 .logo-mark {
   filter: brightness(0) invert(1);
 }
