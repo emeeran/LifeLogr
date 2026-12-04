@@ -1333,11 +1333,17 @@ fn sync_engine_review_round_fixes() {
     )
     .expect("phone edit");
     {
+        // A timestamp strictly NEWER than the phone's just-written row —
+        // computed from now (a fixed date expired once the wall clock
+        // passed it, flaking CI).
+        let newer = (chrono::Local::now().naive_local() + chrono::Duration::hours(1))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let mut d = desktop.borrow_mut();
         for x in d.entities.get_mut("entries").unwrap() {
             if x["uuid"].as_str() == Some("entry-one-uuid") {
                 x["body"] = json!("desktop's claim");
-                x["updated_at"] = json!("2026-12-05 12:00:00");
+                x["updated_at"] = json!(newer);
             }
         }
     }
