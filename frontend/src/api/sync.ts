@@ -15,6 +15,8 @@ export interface SyncDevice {
 
 export interface DeviceSyncState {
   enabled: boolean
+  /** False when the flag is on but the LAN listener failed to bind. */
+  listener_running?: boolean
   persisted: boolean
   detail: string
 }

@@ -37,6 +37,12 @@ const revoking = ref<number | null>(null)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let pollUntil = 0
+// Unmount guard: a pending pairInit that resolves after onBeforeUnmount
+// must not arm new timers on a dead panel.
+let disposed = false
+// Generation counter: an in-flight listDevices from a CANCELLED pairing
+// must not close a pairing window opened afterwards.
+let pairingGeneration = 0
 
 const activeDevices = computed(() => devices.value.filter((d) => !d.revoked))
 const revokedDevices = computed(() => devices.value.filter((d) => d.revoked))
@@ -61,10 +67,13 @@ async function load(): Promise<void> {
     ])
     enabled.value = state.enabled
     devices.value = list
+    if (state.enabled && state.listener_running === false) {
+      emit('toast', 'error', 'Device sync is enabled but the listener is not running — check the logs')
+    }
   } catch (e: unknown) {
-    emit('toast', 'error', `Could not load device sync: ${errorMessage(e)}`)
+    if (!disposed) emit('toast', 'error', `Could not load device sync: ${errorMessage(e)}`)
   } finally {
-    loading.value = false
+    if (!disposed) loading.value = false
   }
 }
 
@@ -73,17 +82,23 @@ async function toggle(next: boolean): Promise<void> {
   try {
     const state = await deviceSyncApi.setState(next)
     enabled.value = state.enabled
-    emit(
-      'toast',
-      'success',
-      state.enabled
-        ? 'Device sync listener started on the LAN'
-        : 'Device sync listener stopped',
-    )
+    if (state.enabled && state.listener_running === false) {
+      emit(
+        'toast',
+        'error',
+        'Device sync is enabled but the listener failed to start — check the logs (LAN address/port bind failure)',
+      )
+    } else {
+      emit(
+        'toast',
+        'success',
+        state.enabled ? 'Device sync listener started on the LAN' : 'Device sync listener stopped',
+      )
+    }
   } catch (e: unknown) {
-    emit('toast', 'error', `Could not toggle device sync: ${errorMessage(e)}`)
+    if (!disposed) emit('toast', 'error', `Could not toggle device sync: ${errorMessage(e)}`)
   } finally {
-    toggling.value = false
+    if (!disposed) toggling.value = false
   }
 }
 
@@ -100,10 +115,12 @@ function stopPolling(): void {
 
 async function startPairing(): Promise<void> {
   pairingBusy.value = true
+  const generation = ++pairingGeneration
   try {
     const known = new Set(devices.value.map((d) => d.id))
     const name = deviceName.value.trim() || 'Phone'
     const init = await deviceSyncApi.pairInit(name)
+    if (disposed || generation !== pairingGeneration) return
     if (!init.code) {
       emit('toast', 'error', 'Pairing refused the desktop caller — open Settings on this machine')
       return
@@ -116,12 +133,14 @@ async function startPairing(): Promise<void> {
       nowMs.value = Date.now()
     }, 1000)
     pollTimer = setInterval(async () => {
+      if (generation !== pairingGeneration) return
       if (Date.now() > pollUntil) {
         stopPairing()
         return
       }
       try {
         const list = await deviceSyncApi.listDevices()
+        if (generation !== pairingGeneration || disposed) return
         devices.value = list
         const fresh = list.find((d) => !known.has(d.id) && !d.revoked)
         if (fresh) {
@@ -133,13 +152,16 @@ async function startPairing(): Promise<void> {
       }
     }, POLL_INTERVAL_MS)
   } catch (e: unknown) {
-    emit('toast', 'error', `Could not start pairing: ${errorMessage(e)}`)
+    if (!disposed) emit('toast', 'error', `Could not start pairing: ${errorMessage(e)}`)
   } finally {
-    pairingBusy.value = false
+    if (!disposed) pairingBusy.value = false
   }
 }
 
 function stopPairing(): void {
+  // Bump the generation so a poll already in flight from THIS window
+  // cannot act on (or close) a pairing opened later.
+  pairingGeneration += 1
   stopPolling()
   pairing.value = null
 }
@@ -168,7 +190,10 @@ async function revoke(device: SyncDevice): Promise<void> {
 }
 
 onMounted(load)
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  disposed = true
+  stopPairing()
+})
 </script>
 
 <template>
@@ -245,7 +270,7 @@ onBeforeUnmount(stopPolling)
         </SButton>
       </div>
 
-      <div v-if="!loading && activeDevices.length === 0" class="text-[12px] text-text-muted py-2">
+      <div v-if="!loading && devices.length === 0" class="text-[12px] text-text-muted py-2">
         No phones paired yet.
       </div>
 

@@ -26,6 +26,11 @@ session key → AES-256-GCM envelope for every request/response body
 
 * **Pairing**: SPAKE2 over the QR payload / short code so the secret never
   crosses the wire (FR-23). Desktop rate-limits pairing attempts (5/hour).
+  The pairing window's server state stores a verifier of the
+  **desktop-generated** code, so a LAN caller that starts its own window
+  cannot self-pair with a code of its choosing — the displayed code is the
+  only one `pair_confirm` accepts. The code is returned to loopback
+  callers only (the desktop settings UI).
   If the Rust↔Python SPAKE2 interop vectors fail, the approved fallback is a
   PBKDF2-HMAC-SHA256 (600k) stretch of the 6-digit code with the same
   rate-limit — weaker than a PAKE, acceptable only on a trusted LAN.

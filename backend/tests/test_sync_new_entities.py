@@ -23,6 +23,7 @@ from app.models.entry_event import EntryEvent
 from app.models.event import Event
 from app.models.reflection_prompt import EntryPrompt
 from app.models.sentiment import EntrySentiment
+from app.models.tag import EntryTag, Tag
 from app.models.task import Task
 from app.services import sync_service
 
@@ -301,3 +302,115 @@ async def test_legacy_db_gains_columns_and_backfills(db_engine: AsyncEngine) -> 
         await _migrate_schema(conn)
         ev_again = (await conn.execute(text("SELECT updated_at FROM events"))).scalar()
         assert str(ev_again) == base.isoformat(sep=" ")
+
+
+async def test_bootstrap_after_id_is_delete_proof(db_session: AsyncSession, monkeypatch) -> None:
+    """Keyset bootstrap pages (``after_id``) cannot skip survivors when rows
+    are purged between pages — the offset mode shifts; the id cursor cannot."""
+    monkeypatch.setattr(sync_service, "_PAGE_SIZE", 50)
+    entry_id = await _seed_entry(db_session)
+    tag_ids = []
+    for i in range(5):
+        tag = Tag(name=f"bt{i}", created_at=_BASE, updated_at=_BASE + timedelta(seconds=i))
+        db_session.add(tag)
+        await db_session.flush()
+        tag_ids.append(tag.id)
+        db_session.add(EntryTag(entry_id=entry_id, tag_id=tag.id))
+    await db_session.commit()
+
+    # Page 1: everything.
+    page1 = await sync_service.bootstrap_entity(db_session, "tags", 0, 200, after_id=None)
+    assert len(page1["items"]) == 5
+    assert page1["next_after_id"] == tag_ids[-1]
+
+    # Delete a low-id row between pages: the id cursor still reaches the rest.
+    await db_session.execute(text("DELETE FROM tags WHERE id = :i"), {"i": tag_ids[0]})
+    await db_session.commit()
+    page2 = await sync_service.bootstrap_entity(
+        db_session, "tags", 0, 200, after_id=tag_ids[1]
+    )
+    assert [i["id"] for i in page2["items"]] == tag_ids[2:]
+
+
+async def test_orm_inserts_stamp_updated_at_on_legacy_shaped_tables(
+    db_engine,
+) -> None:
+    """The three enrichment tables get their sync columns via ALTER on
+    upgraded DBs — with no DDL default. A Python-side model default must
+    stamp every ORM insert immediately, or rows are invisible to the pull
+    keyset until the next boot's backfill (CodeRabbit review, PR #28)."""
+    from datetime import datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.models.entry_event import EntryEvent
+    from app.models.reflection_prompt import EntryPrompt
+    from app.models.sentiment import EntrySentiment
+
+    base = datetime(2026, 11, 1, 12, 0, 0)
+    legacy_ddl = {
+        "entry_events": (
+            "CREATE TABLE entry_events (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL,"
+            " kind VARCHAR(50) NOT NULL, content VARCHAR(500) NOT NULL, label VARCHAR(255))"
+        ),
+        "entry_prompts": (
+            "CREATE TABLE entry_prompts (id INTEGER PRIMARY KEY, entry_id INTEGER,"
+            " prompt_text VARCHAR(500) NOT NULL, created_at DATETIME)"
+        ),
+        "entry_sentiments": (
+            "CREATE TABLE entry_sentiments (id INTEGER PRIMARY KEY, entry_id INTEGER,"
+            " primary_emotion VARCHAR(50) NOT NULL, secondary_emotion VARCHAR(50),"
+            " intensity INTEGER NOT NULL, valence FLOAT NOT NULL, created_at DATETIME)"
+        ),
+    }
+
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO entries (entry_date, body, is_deleted, is_encrypted, created_at,"
+                " updated_at, uuid) VALUES ('2026-11-01', 'seed', 0, 0, :ts, :ts, 'aaaa')"
+            ),
+            {"ts": base.isoformat(sep=" ")},
+        )
+        # Rebuild the three tables in their pre-sync legacy shape (no
+        # uuid/updated_at) — dropping the tables takes their indexes with
+        # them, avoiding the DROP COLUMN vs UNIQUE-index fight.
+        for table, ddl in legacy_ddl.items():
+            await conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+            await conn.execute(text(ddl))
+
+        from app.core.database import _migrate_schema
+
+        await _migrate_schema(conn)
+
+        # Raw SQL insert (no ORM): the ALTER-added column has no DDL
+        # default, so this row stays NULL until the next boot's backfill —
+        # the exact gap the Python-side default closes for ORM writers.
+        await conn.execute(
+            text("INSERT INTO entry_events (entry_id, kind, content) VALUES (1, 'weather', 'x')")
+        )
+
+    # The ORM path (weather service, Diarium import) must stamp updated_at
+    # and uuid itself, on a fresh session against the migrated schema.
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(EntryEvent(entry_id=1, kind="weather", content="orm", label=None))
+        session.add(EntryPrompt(entry_id=1, prompt_text="orm prompt"))
+        session.add(EntrySentiment(entry_id=1, primary_emotion="calm", intensity=5, valence=0.1))
+        await session.commit()
+
+    async with db_engine.connect() as conn:
+        for table, where in (
+            ("entry_events", "content = 'orm'"),
+            ("entry_prompts", "prompt_text = 'orm prompt'"),
+            ("entry_sentiments", "primary_emotion = 'calm'"),
+        ):
+            rows = (
+                await conn.execute(text(f"SELECT updated_at, uuid FROM {table} WHERE {where}"))
+            ).fetchall()
+            assert rows, table
+            assert all(r[0] is not None for r in rows), (
+                f"{table}: ORM insert must stamp updated_at even on an "
+                "ALTER-added column (invisible to the pull keyset otherwise)"
+            )
+            assert all(r[1] is not None for r in rows), f"{table}: ORM insert must stamp uuid"

@@ -225,3 +225,184 @@ async def test_push_round_trips_through_the_envelope(
     opened = sync_service.open_envelope(key, f"resp:{session_id}:2", r.json())
     assert opened["status"] == "stored"
     assert opened["id"] > 0
+
+
+# ---------------------------------------------------------------------------
+# Review hardening (PR #28): bounds, malformed input, error classification,
+# atomic uuid adoption, OCR-on-duplicate.
+# ---------------------------------------------------------------------------
+
+
+async def test_push_rejects_oversize_announced_and_encoded_chunks(
+    db_session: AsyncSession,
+) -> None:
+    """The announced size is capped before any staging byte is written, and
+    an oversized ENCODED chunk is refused before it is decoded into memory."""
+    entry_uuid = secrets.token_hex(16)
+    media_uuid = secrets.token_hex(16)
+    await _seed_entry(db_session, entry_uuid)
+    data = _png_bytes()
+
+    from app.core.config import settings
+
+    over_cap = int(settings.MAX_MEDIA_SIZE_BYTES) + 1
+    with pytest.raises(sync_service.SyncError) as exc:
+        await sync_service.media_push(
+            db_session,
+            _chunk_payload(
+                media_uuid,
+                0,
+                data,
+                _meta(entry_uuid, data) | {"size": over_cap, "sha256": "0" * 64},
+            ),
+        )
+    assert exc.value.status == 413
+    part, meta_json = sync_service._push_staging_paths(media_uuid)
+    assert not part.exists(), "an oversize announcement must never touch disk"
+
+    # Oversized ENCODED chunk (length check fires before the decode).
+    huge = "A" * (sync_service._PUSH_CHUNK_CAP_BYTES * 4 // 3 + 16)
+    with pytest.raises(sync_service.SyncError) as exc:
+        await sync_service.media_push(
+            db_session,
+            {
+                "uuid": media_uuid,
+                "offset": 0,
+                "chunk_b64": huge,
+                "chunk_sha256": "0" * 64,
+                "meta": _meta(entry_uuid, data),
+            },
+        )
+    assert exc.value.status == 413
+
+    # Malformed base64 is a 422, not a 500.
+    with pytest.raises(sync_service.SyncError) as exc:
+        await sync_service.media_push(
+            db_session,
+            {
+                "uuid": media_uuid,
+                "offset": 0,
+                "chunk_b64": "!!! not base64 !!!",
+                "chunk_sha256": "0" * 64,
+                "meta": _meta(entry_uuid, data),
+            },
+        )
+    assert exc.value.status == 422
+
+
+async def test_push_upload_rejection_classifies_validation_vs_operational(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    """A validation failure (bad signature) clears staging with a 422; an
+    operational failure keeps staging and answers 500 so the phone retries
+    the finalize instead of restarting the transfer."""
+    entry_uuid = secrets.token_hex(16)
+    media_uuid = secrets.token_hex(16)
+    await _seed_entry(db_session, entry_uuid)
+
+    # Validation: the blocked-signature check rejects an ELF payload.
+    elf = b"\x7fELF" + b"\x00" * 64
+    with pytest.raises(sync_service.SyncError) as exc:
+        await sync_service.media_push(
+            db_session,
+            _chunk_payload(media_uuid, 0, elf, _meta(entry_uuid, elf)),
+        )
+    assert exc.value.status == 422
+    part, meta_json = sync_service._push_staging_paths(media_uuid)
+    assert not part.exists() and not meta_json.exists(), "validation must clear staging"
+
+    # Operational: the upload pipeline itself fails after a valid signature.
+    from app.services import media_service as ms
+
+    async def _boom(self, *args: object, **kwargs: object) -> None:
+        raise OSError("disk hiccup")
+
+    monkeypatch.setattr(ms.MediaService, "upload", _boom)
+    retry_uuid = secrets.token_hex(16)
+    png = _png_bytes()
+    with pytest.raises(sync_service.SyncError) as exc:
+        await sync_service.media_push(
+            db_session,
+            _chunk_payload(retry_uuid, 0, png, _meta(entry_uuid, png)),
+        )
+    assert exc.value.status == 500
+    part, meta_json = sync_service._push_staging_paths(retry_uuid)
+    assert part.exists() and meta_json.exists(), "operational failures keep staging for retry"
+
+
+async def test_push_uuid_is_atomic_with_the_row(db_session: AsyncSession) -> None:
+    """The phone uuid is written in the upload's own transaction: a row
+    exists after finalize with EXACTLY that uuid (no follow-up commit), and
+    the media table carries no intermediate identity."""
+    entry_uuid = secrets.token_hex(16)
+    media_uuid = secrets.token_hex(16)
+    await _seed_entry(db_session, entry_uuid)
+    data = _png_bytes()
+
+    result = await sync_service.media_push(
+        db_session, _chunk_payload(media_uuid, 0, data, _meta(entry_uuid, data))
+    )
+    assert result["status"] == "stored"
+    row = (
+        await db_session.execute(select(Media).where(Media.uuid == media_uuid))
+    ).scalar_one()
+    assert row.id == result["id"]
+
+
+async def test_push_duplicate_recomputes_ocr_text(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    """A retry after a lost finalize response gets the OCR text back (the
+    phone embeds it; a lost response must not lose the text)."""
+    entry_uuid = secrets.token_hex(16)
+    media_uuid = secrets.token_hex(16)
+    await _seed_entry(db_session, entry_uuid)
+    data = _png_bytes()
+
+    monkeypatch.setattr(
+        "app.services.ocr_service.ocr_image_bytes",
+        lambda file_data, lang="eng": "recognized text",
+    )
+
+    first = await sync_service.media_push(
+        db_session, _chunk_payload(media_uuid, 0, data, _meta(entry_uuid, data, ocr_lang="eng"))
+    )
+    assert first["ocr_text"] == "recognized text"
+    # The retry's duplicate answer carries the same text.
+    again = await sync_service.media_push(
+        db_session,
+        _chunk_payload(media_uuid, 0, data, _meta(entry_uuid, data, ocr_lang="eng")),
+    )
+    assert again["status"] == "duplicate"
+    assert again["ocr_text"] == "recognized text"
+
+
+async def test_push_ocr_skips_oversize_dimensions(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    """A crafted huge-dimension image never reaches Tesseract (pixel budget
+    guard) — the push still completes, just without OCR text."""
+    import io
+
+    from PIL import Image
+
+    entry_uuid = secrets.token_hex(16)
+    media_uuid = secrets.token_hex(16)
+    await _seed_entry(db_session, entry_uuid)
+
+    # A thin, huge-dimension PNG (cheap to encode, huge pixel count).
+    buf = io.BytesIO()
+    Image.new("RGB", (30000, 2000), (10, 10, 10)).save(buf, format="PNG")
+    huge = buf.getvalue()
+    calls: list[object] = []
+    monkeypatch.setattr(
+        "app.services.ocr_service.ocr_image_bytes",
+        lambda file_data, lang="eng": calls.append(1) or "should not run",
+    )
+
+    result = await sync_service.media_push(
+        db_session, _chunk_payload(media_uuid, 0, huge, _meta(entry_uuid, huge, ocr_lang="eng"))
+    )
+    assert result["status"] == "stored"
+    assert "ocr_text" not in result
+    assert not calls, "the pixel-budget guard must skip Tesseract entirely"

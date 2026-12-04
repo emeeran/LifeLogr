@@ -59,8 +59,13 @@ class EntryEvent(Base):
     kind: Mapped[str] = mapped_column(String(50), nullable=False)
     content: Mapped[str] = mapped_column(String(500), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # default= (Python-side) matters for legacy DBs where the column was
+    # ALTER-added without a DDL default: ORM inserts then omit the column
+    # and would store NULL — invisible to the keyset pull until the next
+    # boot's backfill. The Python-side default stamps every insert
+    # regardless of the table's DDL shape (PR #28 review).
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
+        DateTime, default=func.now(), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     entry: Mapped["Entry"] = relationship(  # noqa: F821

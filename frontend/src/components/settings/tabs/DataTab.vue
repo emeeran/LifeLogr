@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import { isMobile } from '../../../utils/runtime'
 import { useLocalStorage } from '@vueuse/core'
 import { HardDrive, FileUp, FileDown, Cloud, Wrench, ShieldCheck, Smartphone } from 'lucide-vue-next'
 import StoragePanel from '../panels/StoragePanel.vue'
@@ -23,11 +24,14 @@ const legacyPillIds: Record<string, string> = {
   diagnostics: 'maintenance',
 }
 
+// The Devices panel manages the desktop's pairing trust chain — its API
+// has no mobile-router routes, so the pill is desktop-only (a mobile tap
+// would mount a panel that can only error).
 const pills = [
   { id: 'import', label: 'Import', icon: FileUp },
   { id: 'export', label: 'Export', icon: FileDown },
   { id: 'backup-restore', label: 'Backup & Restore', icon: Cloud },
-  { id: 'devices', label: 'Devices', icon: Smartphone },
+  ...(isMobile ? [] : [{ id: 'devices', label: 'Devices', icon: Smartphone }]),
   { id: 'security', label: 'Security', icon: ShieldCheck },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
   { id: 'storage', label: 'Storage', icon: HardDrive },

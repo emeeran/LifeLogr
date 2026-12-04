@@ -285,7 +285,10 @@ phase is their mobile debut (pull coverage landed in Phase A).
 
 - [ ] **F1** `events_*`/`tasks_*` commands + recurrence expansion ported to
   Rust (daily/weekly/monthly/yearly, interval, weekdays, until) with the
-  desktop's unit tests mirrored.
+  desktop's unit tests mirrored. **Includes the desktop-side push
+  extension**: `_FIELD_GROUPS` + uuid-based FK resolution (parent_id,
+  linked entities) for events/tasks, so phone-side edits reach the desktop
+  — pull alone cannot (review note, PR #28).
 - [ ] **F2** Calendar UI as a sixth bottom tab (Calendar, per §10) with
   event chips, agenda, colours; event editor as a sheet.
 - [ ] **F3** Tasks tree + Kanban on mobile: `useTaskTree` reuse, subtree

@@ -34,7 +34,9 @@ async def _pair_and_open(client: AsyncClient) -> tuple[str, bytes]:
     r = await client.post("/api/v1/sync/pair/init", json={"device_name": "media-pull-test"})
     assert r.status_code == 200, r.text
     pairing = r.json()
-    code = "654321"
+    # Loopback test client → the desktop-generated code is in the response;
+    # the pairing window is bound to it (self-chosen codes are rejected).
+    code = pairing["code"]
     secret = sync_service.derive_pairing_secret(code, pairing["salt"])
     proof = sync_service.proof_of(secret, f"{pairing['pairing_id']}:media-pull-test")
     r = await client.post(

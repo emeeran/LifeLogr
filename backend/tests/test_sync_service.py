@@ -73,6 +73,45 @@ def test_envelope_rejects_tampered_ct() -> None:
 # ---------------------------------------------------------------------------
 
 
+async def test_pairing_rejects_a_self_chosen_code(client: AsyncClient) -> None:
+    """The security property the whole pairing flow rests on (PR #28 review):
+
+    a LAN caller can reach pair/init and pair_confirm, but the window is
+    bound to the code the DESKTOP generated. A caller that picks its own
+    code and computes a perfectly valid proof for it must be rejected —
+    otherwise the displayed code is decoration and any LAN peer can pair.
+    """
+    r = await client.post("/api/v1/sync/pair/init", json={"device_name": "rogue-phone"})
+    assert r.status_code == 200
+    pairing = r.json()
+    rogue_code = "000000"
+    secret = sync_service.derive_pairing_secret(rogue_code, pairing["salt"])
+    proof = sync_service.proof_of(secret, f"{pairing['pairing_id']}:rogue-phone")
+    r = await client.post(
+        "/api/v1/sync/pair/confirm",
+        json={"pairing_id": pairing["pairing_id"], "code": rogue_code, "proof": proof},
+    )
+    assert r.status_code == 401, "a self-chosen code must never pair"
+
+
+async def test_pairing_code_only_returned_to_loopback() -> None:
+    """A non-loopback pair/init gets the window, never the code."""
+    import httpx
+
+    from app.main import app
+
+    # Non-loopback CLIENT but a trusted Host header (loopback origin), so
+    # the request clears the Host/CSRF guard and reaches the route — which
+    # must still refuse to hand the code to a non-loopback caller.
+    app_transport = httpx.ASGITransport(app=app, client=("192.168.1.50", 51000))
+    async with AsyncClient(transport=app_transport, base_url="http://localhost:9999") as c:
+        r = await c.post("/api/v1/sync/pair/init", json={"device_name": "lan-phone"})
+    assert r.status_code == 200
+    body = r.json()
+    assert "code" not in body
+    assert body["pairing_id"] and body["salt"]
+
+
 # NOTE: intentionally NO local `client` fixture — the root conftest's
 # `client` overrides get_db onto the throwaway test engine. A local fixture
 # here would point the app at the real data dir (learned the hard way: it
@@ -83,7 +122,10 @@ async def _pair_and_open(client: AsyncClient) -> tuple[int, str, bytes]:
     r = await client.post("/api/v1/sync/pair/init", json={"device_name": "test-phone"})
     assert r.status_code == 200
     pairing = r.json()
-    code = "654321"
+    # The test client connects from loopback (ASGITransport default), so the
+    # desktop-generated code is in the response — the pairing window is
+    # bound to THIS code (see test_pairing_rejects_a_self_chosen_code).
+    code = pairing["code"]
     secret = sync_service.derive_pairing_secret(code, pairing["salt"])
     proof = sync_service.proof_of(secret, f"{pairing['pairing_id']}:test-phone")
     r = await client.post(

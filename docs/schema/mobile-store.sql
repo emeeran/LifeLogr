@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS entries (
     external_updated_at TEXT,
     sync_hash           TEXT,
     template_id         INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+    -- Denormalized word count (desktop parity: stats SUMs it instead of
+    -- loading bodies; NULL marks pre-column rows until a write heals them).
+    word_count          INTEGER,
     created_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     field_groups        TEXT                       -- JSON {content,meta,tags,flags}
@@ -94,9 +97,14 @@ CREATE TABLE IF NOT EXISTS entry_tags (
     tracking_value TEXT,
     uuid           TEXT UNIQUE,
     remote_id      TEXT UNIQUE,                    -- 'entry_id:tag_id' on desktop
+    -- Pull-cursor column (desktop parity — the keyset walks
+    -- (updated_at, entry_id, tag_id)); junction rows are insert/delete
+    -- only, so the onupdate half stays inert.
+    updated_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (entry_id, tag_id)
 );
 CREATE INDEX IF NOT EXISTS ix_entry_tags_tag_id ON entry_tags(tag_id);
+CREATE INDEX IF NOT EXISTS ix_entry_tags_updated ON entry_tags(updated_at, entry_id, tag_id);
 
 -- ---------------------------------------------------------------------------
 -- Notes (hierarchical, tabbed pages, tags-in-text convention)
@@ -143,12 +151,17 @@ CREATE INDEX IF NOT EXISTS ix_notes_folder_pinned_updated
 CREATE INDEX IF NOT EXISTS ix_notes_deleted_updated ON notes(is_deleted, updated_at);
 
 CREATE TABLE IF NOT EXISTS note_tags (
-    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
-    tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-    uuid    TEXT UNIQUE,
+    note_id     INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    tag_id      INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    uuid        TEXT UNIQUE,
+    -- Pull-cursor column. On the desktop this exists only via the boot
+    -- migration (the ORM mapping cannot declare it — raw-pull table); the
+    -- phone store mirrors the table, not the ORM mapping.
+    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (note_id, tag_id)
 );
 CREATE INDEX IF NOT EXISTS ix_note_tags_tag_id ON note_tags(tag_id);
+CREATE INDEX IF NOT EXISTS ix_note_tags_updated ON note_tags(updated_at, note_id, tag_id);
 
 CREATE TABLE IF NOT EXISTS note_pages (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -174,9 +187,12 @@ CREATE TABLE IF NOT EXISTS note_media (
     file_size    INTEGER NOT NULL CHECK (file_size <= 26214400),
     storage_path TEXT NOT NULL,
     caption      TEXT,
-    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- Pull-cursor column (desktop parity — the keyset walks (updated_at, id)).
+    updated_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS ix_note_media_note_id ON note_media(note_id);
+CREATE INDEX IF NOT EXISTS ix_note_media_updated ON note_media(updated_at, id);
 
 -- ---------------------------------------------------------------------------
 -- Media + voice recordings (entry-scoped, desktop layout parity)
@@ -194,9 +210,12 @@ CREATE TABLE IF NOT EXISTS media (
     caption      TEXT,
     is_inline    INTEGER NOT NULL DEFAULT 0,
     thumb_state  TEXT NOT NULL DEFAULT 'none',     -- none|ready|pending|absent
-    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- Pull-cursor column (desktop parity — the keyset walks (updated_at, id)).
+    updated_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS ix_media_entry_id ON media(entry_id);
+CREATE INDEX IF NOT EXISTS ix_media_updated ON media(updated_at, id);
 
 CREATE TABLE IF NOT EXISTS voice_recordings (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -210,7 +229,9 @@ CREATE TABLE IF NOT EXISTS voice_recordings (
     -- desktop model's comment — add-only migrations can't drop them).
     transcription    TEXT,
     is_transcribed   INTEGER NOT NULL DEFAULT 0,
-    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- Pull-cursor column (desktop parity — the keyset walks (updated_at, id)).
+    updated_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS ix_voice_recordings_entry_id ON voice_recordings(entry_id);
 CREATE INDEX IF NOT EXISTS ix_voice_recordings_media_id ON voice_recordings(media_id);
