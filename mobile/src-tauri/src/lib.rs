@@ -421,7 +421,193 @@ pub fn run() {
             tasks_reorder,
             search_all,
             system_integrity,
+            sync_pair,
+            sync_run_now,
+            sync_status,
+            sync_forget,
+            sync_log,
+            sync_conflicts,
+            sync_conflict_resolve,
+            sync_media_status,
+            sync_media_pull,
+            sync_media_sync_files,
+            entries_decrypt,
+            notes_decrypt,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LifeLogr mobile");
+}
+
+// ── Sync (Phase E) — the engine lives in the core; the shell owns the
+// transport (plain HTTP to the desktop's LAN listener) and the app's media
+// directory. Every command runs the synchronous engine on a blocking task:
+// the engine holds no locks across network I/O by design, but the KDFs
+// (PBKDF2 600k at pairing, scrypt at decryption) are deliberately slow.
+// ────────────────────────────────────────────────────────────────────────────
+
+use lifelogr_mobile_core::sync::transport::SyncTransport;
+use std::time::Duration;
+
+struct HttpTransport {
+    client: reqwest::blocking::Client,
+}
+
+impl HttpTransport {
+    fn new() -> Self {
+        Self {
+            client: reqwest::blocking::Client::builder()
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(120))
+                .build()
+                .expect("reqwest client builds"),
+        }
+    }
+}
+
+impl SyncTransport for HttpTransport {
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &Value,
+    ) -> Result<(u16, Value), String> {
+        let mut req = self.client.post(url).json(body);
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
+        let resp = req.send().map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        // A non-JSON body (a proxy error page, a bare 500) still becomes a
+        // {detail: "..."} shape the engine maps onto a wire error.
+        let text = resp.text().map_err(|e| e.to_string())?;
+        let parsed = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "detail": text }));
+        Ok((status, parsed))
+    }
+
+    fn get_binary(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<(u16, String, Vec<u8>), String> {
+        let mut req = self.client.get(url);
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
+        let resp = req.send().map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let bytes = resp.bytes().map_err(|e| e.to_string())?;
+        Ok((status, ctype, bytes.to_vec()))
+    }
+}
+
+/// Run one sync-engine command on the caller's blocking task.
+fn run_sync(app: &tauri::AppHandle, command: &str, args: Value) -> R {
+    let transport = HttpTransport::new();
+    let store = app.state::<Store>();
+    let media_dir = app.path().app_data_dir().ok().map(|d| d.join("media"));
+    lifelogr_mobile_core::sync::dispatch(&store, &transport, media_dir.as_deref(), command, &args)
+}
+
+async fn sync_command(app: tauri::AppHandle, command: &'static str, args: Value) -> R {
+    match tauri::async_runtime::spawn_blocking(move || run_sync(&app, command, args)).await {
+        Ok(result) => result,
+        Err(e) => Err(WireError::internal(format!("sync task failed: {e}"))),
+    }
+}
+
+#[tauri::command]
+async fn sync_pair(
+    app: tauri::AppHandle,
+    host: String,
+    port: i64,
+    code: String,
+    device_name: String,
+) -> R {
+    sync_command(
+        app,
+        "sync_pair",
+        json!({ "host": host, "port": port, "code": code, "deviceName": device_name }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn sync_run_now(app: tauri::AppHandle) -> R {
+    sync_command(app, "sync_run_now", json!({})).await
+}
+
+#[tauri::command]
+async fn sync_status(app: tauri::AppHandle) -> R {
+    sync_command(app, "sync_status", json!({})).await
+}
+
+#[tauri::command]
+async fn sync_forget(app: tauri::AppHandle) -> R {
+    sync_command(app, "sync_forget", json!({})).await
+}
+
+#[tauri::command]
+async fn sync_log(app: tauri::AppHandle, limit: Option<i64>) -> R {
+    sync_command(app, "sync_log", json!({ "limit": limit })).await
+}
+
+#[tauri::command]
+async fn sync_conflicts(app: tauri::AppHandle) -> R {
+    sync_command(app, "sync_conflicts", json!({})).await
+}
+
+#[tauri::command]
+async fn sync_conflict_resolve(app: tauri::AppHandle, id: i64, keep: String) -> R {
+    sync_command(
+        app,
+        "sync_conflict_resolve",
+        json!({ "id": id, "keep": keep }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn sync_media_status(app: tauri::AppHandle) -> R {
+    sync_command(app, "sync_media_status", json!({})).await
+}
+
+#[tauri::command]
+async fn sync_media_pull(app: tauri::AppHandle, uuid: String) -> R {
+    sync_command(app, "sync_media_pull", json!({ "uuid": uuid })).await
+}
+
+#[tauri::command]
+async fn sync_media_sync_files(app: tauri::AppHandle, max_bytes: Option<i64>) -> R {
+    sync_command(
+        app,
+        "sync_media_sync_files",
+        json!({ "maxBytes": max_bytes }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn entries_decrypt(app: tauri::AppHandle, id: i64, passphrase: String) -> R {
+    sync_command(
+        app,
+        "entries_decrypt",
+        json!({ "id": id, "passphrase": passphrase }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn notes_decrypt(app: tauri::AppHandle, id: i64, passphrase: String) -> R {
+    sync_command(
+        app,
+        "notes_decrypt",
+        json!({ "id": id, "passphrase": passphrase }),
+    )
+    .await
 }

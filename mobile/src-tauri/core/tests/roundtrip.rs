@@ -57,12 +57,22 @@ fn bundled_sqlite_has_fts5_and_the_schema_applies() {
         .expect("triggers exist");
     assert_eq!(triggers, 3, "the FTS trigger contract must be installed");
 
-    // user_version stamped by the migration policy.
+    // user_version stamped by the migration policy (v2 = the Phase E
+    // media_files bookkeeping table).
     let version: i64 = store
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("user_version readable");
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
+    let media_files: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_files'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("media_files readable");
+    assert_eq!(media_files, 1, "the v2 media transfer table exists");
 }
 
 /// B3: create → get through the router contract, response shape included.

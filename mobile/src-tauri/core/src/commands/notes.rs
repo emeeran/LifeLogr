@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::{arg_i64, arg_opt_i64, arg_payload};
 use crate::error::{CmdResult, WireError};
+use crate::sync::push::enqueue_outbox;
 use crate::util::iso_ts;
 use crate::Store;
 
@@ -419,6 +420,17 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
     // Tags + body in ONE transaction: a crash can no longer leave a saved
     // body with stale tag associations.
     sync_note_tags(&tx, id, &body)?;
+    // Sync outbox (C5): the create rides the next drain with the desktop's
+    // notes push field union.
+    enqueue_outbox(
+        &tx,
+        "notes",
+        id,
+        "create",
+        "",
+        None,
+        &serde_json::json!({ "title": title, "body": body }),
+    )?;
     tx.commit().map_err(WireError::from)?;
     let conn: &Connection = &guard;
     match get_note_row(conn, id, false)? {
@@ -512,6 +524,13 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             }
         }
     }
+    let base_updated_at: Option<String> = {
+        let conn: &Connection = &guard;
+        conn.query_row("SELECT updated_at FROM notes WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .ok()
+    };
     let tx = guard.transaction().map_err(WireError::from)?;
     if let Some(t) = &title {
         tx.execute(
@@ -577,6 +596,41 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         [id],
     )
     .map_err(WireError::from)?;
+    // Sync outbox: per-group ops (desktop notes push groups:
+    // content = body, meta = title, flags = pin/trash).
+    if body.is_some() {
+        enqueue_outbox(
+            &tx,
+            "notes",
+            id,
+            "update",
+            "content",
+            base_updated_at.as_deref(),
+            &serde_json::json!({ "body": body }),
+        )?;
+    }
+    if title.is_some() {
+        enqueue_outbox(
+            &tx,
+            "notes",
+            id,
+            "update",
+            "meta",
+            base_updated_at.as_deref(),
+            &serde_json::json!({ "title": title }),
+        )?;
+    }
+    if is_pinned.is_some() {
+        enqueue_outbox(
+            &tx,
+            "notes",
+            id,
+            "update",
+            "flags",
+            base_updated_at.as_deref(),
+            &serde_json::json!({ "is_pinned": is_pinned }),
+        )?;
+    }
     tx.commit().map_err(WireError::from)?;
     let conn: &Connection = &guard;
     match get_note_row(conn, id, false)? {
@@ -591,6 +645,11 @@ pub fn delete(store: &Store, args: &Value) -> CmdResult {
         if get_note_row(conn, id, false)?.is_none() {
             return Err(WireError::not_found("Note not found"));
         }
+        let base: Option<String> = conn
+            .query_row("SELECT updated_at FROM notes WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .ok();
         // Desktop: soft delete re-parents the note's children into its slot,
         // so they stay live and visible instead of dangling under deleted
         // rows.
@@ -607,6 +666,16 @@ pub fn delete(store: &Store, args: &Value) -> CmdResult {
             [id],
         )
         .map_err(WireError::from)?;
+        // Sync outbox: trash is a flags-group push.
+        enqueue_outbox(
+            conn,
+            "notes",
+            id,
+            "update",
+            "flags",
+            base.as_deref(),
+            &serde_json::json!({ "is_deleted": 1 }),
+        )?;
         Ok(Value::Null)
     })
 }
@@ -624,12 +693,26 @@ pub fn restore(store: &Store, args: &Value) -> CmdResult {
         if !exists {
             return Err(WireError::not_found("Note not found"));
         }
+        let base: Option<String> = conn
+            .query_row("SELECT updated_at FROM notes WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .ok();
         conn.execute(
             "UPDATE notes SET is_deleted = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP \
              WHERE id = ?1",
             [id],
         )
         .map_err(WireError::from)?;
+        enqueue_outbox(
+            conn,
+            "notes",
+            id,
+            "update",
+            "flags",
+            base.as_deref(),
+            &serde_json::json!({ "is_deleted": 0 }),
+        )?;
         match get_note_row(conn, id, false)? {
             None => Err(WireError::internal("restored note not readable")),
             Some(n) => note_json_full(conn, &n),
@@ -648,11 +731,26 @@ pub fn set_pinned(store: &Store, args: &Value) -> CmdResult {
         if get_note_row(conn, id, false)?.is_none() {
             return Err(WireError::not_found("Note not found"));
         }
+        let base: Option<String> = conn
+            .query_row("SELECT updated_at FROM notes WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .ok();
         conn.execute(
             "UPDATE notes SET is_pinned = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
             rusqlite::params![pinned, id],
         )
         .map_err(WireError::from)?;
+        // Sync outbox: pin state is a flags-group push.
+        enqueue_outbox(
+            conn,
+            "notes",
+            id,
+            "update",
+            "flags",
+            base.as_deref(),
+            &serde_json::json!({ "is_pinned": pinned }),
+        )?;
         match get_note_row(conn, id, false)? {
             None => Err(WireError::internal("note not readable")),
             Some(n) => note_json_full(conn, &n),

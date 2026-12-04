@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use super::{arg_i64, arg_opt_i64, arg_payload, arg_str};
 use crate::error::{CmdResult, WireError};
+use crate::sync::push::enqueue_outbox;
 use crate::util::{self, format_date, parse_date, week_start};
 use crate::Store;
 
@@ -436,6 +437,19 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
         )
         .map_err(WireError::from)?;
     }
+    // Sync outbox (C5): a create rides the next drain as op=create with the
+    // pushable field set (the union the desktop's push create path accepts).
+    enqueue_outbox(
+        &tx,
+        "entries",
+        id,
+        "create",
+        "",
+        None,
+        &serde_json::json!({
+            "entry_date": entry_date, "title": title, "body": body, "mood": mood,
+        }),
+    )?;
     tx.commit().map_err(WireError::from)?;
     {
         let conn: &Connection = &guard;
@@ -507,6 +521,15 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             }
         }
     }
+    // base_updated_at: the pre-edit timestamp the desktop's conflict check
+    // compares against (both sides changed the same group → conflict).
+    let base_updated_at: Option<String> = {
+        let conn: &Connection = &guard;
+        conn.query_row("SELECT updated_at FROM entries WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .ok()
+    };
     let tx = guard.transaction().map_err(WireError::from)?;
     if let Some(t) = &title {
         tx.execute(
@@ -592,6 +615,39 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         rusqlite::params![id],
     )
     .map_err(WireError::from)?;
+    // Sync outbox: one op per touched field group (the desktop's push
+    // contract is per-group LWW; body/mood/summary → content, title/
+    // entry_date → meta). Tag edits are pull-covered only in v1 — the
+    // desktop's entries push has no tags group.
+    if body.is_some() || mood.is_some() {
+        let mut data = serde_json::Map::new();
+        if let Some(b) = &body {
+            data.insert("body".into(), serde_json::json!(b));
+        }
+        if let Some(m) = &mood {
+            data.insert("mood".into(), serde_json::json!(m));
+        }
+        enqueue_outbox(
+            &tx,
+            "entries",
+            id,
+            "update",
+            "content",
+            base_updated_at.as_deref(),
+            &serde_json::Value::Object(data),
+        )?;
+    }
+    if title.is_some() {
+        enqueue_outbox(
+            &tx,
+            "entries",
+            id,
+            "update",
+            "meta",
+            base_updated_at.as_deref(),
+            &serde_json::json!({ "title": title }),
+        )?;
+    }
     tx.commit().map_err(WireError::from)?;
     {
         let conn: &Connection = &guard;
@@ -604,19 +660,41 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
 
 pub fn delete(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    store.with(|conn| {
+    let mut guard = store.conn();
+    {
+        let conn: &Connection = &guard;
         if get_entry_row(conn, id)?.is_none() {
             return Err(WireError::not_found("Entry not found"));
         }
-        conn.execute(
-            "UPDATE entries SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
-             updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
-            [id],
-        )
-        .map_err(WireError::from)?;
-        // 204 No Content — the SPA's DELETE paths expect an empty result.
-        Ok(Value::Null)
-    })
+    }
+    let base_updated_at: Option<String> = {
+        let conn: &Connection = &guard;
+        conn.query_row("SELECT updated_at FROM entries WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .ok()
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    tx.execute(
+        "UPDATE entries SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
+         updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
+        [id],
+    )
+    .map_err(WireError::from)?;
+    // Sync outbox: trash is a flags-group push (is_deleted travels as data,
+    // never as a hard delete — the desktop's trash sweep owns purging).
+    enqueue_outbox(
+        &tx,
+        "entries",
+        id,
+        "update",
+        "flags",
+        base_updated_at.as_deref(),
+        &serde_json::json!({ "is_deleted": 1 }),
+    )?;
+    tx.commit().map_err(WireError::from)?;
+    // 204 No Content — the SPA's DELETE paths expect an empty result.
+    Ok(Value::Null)
 }
 
 pub fn restore(store: &Store, args: &Value) -> CmdResult {
@@ -632,12 +710,26 @@ pub fn restore(store: &Store, args: &Value) -> CmdResult {
         if !exists {
             return Err(WireError::not_found("Entry not found"));
         }
+        let base: Option<String> = conn
+            .query_row("SELECT updated_at FROM entries WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .ok();
         conn.execute(
             "UPDATE entries SET is_deleted = 0, deleted_at = NULL, updated_at = CURRENT_TIMESTAMP \
              WHERE id = ?1",
             [id],
         )
         .map_err(WireError::from)?;
+        enqueue_outbox(
+            conn,
+            "entries",
+            id,
+            "update",
+            "flags",
+            base.as_deref(),
+            &serde_json::json!({ "is_deleted": 0 }),
+        )?;
         match get_entry_row(conn, id)? {
             None => Err(WireError::internal("restored entry not readable")),
             Some((row, body)) => Ok(entry_json_full(conn, &row, &body)),
@@ -888,6 +980,50 @@ pub fn merge(store: &Store, args: &Value) -> CmdResult {
             [id],
         )
         .map_err(WireError::from)?;
+    }
+    // Sync outbox: the survivor's merged content + meta push as updates; the
+    // sources push their trash flags. The desktop then holds the same merge
+    // (bodies concatenated, sources in its restorable trash).
+    {
+        let base: Option<String> = tx
+            .query_row(
+                "SELECT updated_at FROM entries WHERE id = ?1",
+                [survivor_id],
+                |r| r.get(0),
+            )
+            .ok();
+        let _ = base;
+        enqueue_outbox(
+            &tx,
+            "entries",
+            survivor_id,
+            "update",
+            "content",
+            None,
+            &serde_json::json!({ "body": merged_body, "mood": merged_mood }),
+        )?;
+        if merged_title.is_some() {
+            enqueue_outbox(
+                &tx,
+                "entries",
+                survivor_id,
+                "update",
+                "meta",
+                None,
+                &serde_json::json!({ "title": merged_title }),
+            )?;
+        }
+        for id in &source_ids {
+            enqueue_outbox(
+                &tx,
+                "entries",
+                *id,
+                "update",
+                "flags",
+                None,
+                &serde_json::json!({ "is_deleted": 1 }),
+            )?;
+        }
     }
     tx.commit().map_err(WireError::from)?;
     {

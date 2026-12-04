@@ -492,6 +492,18 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
 );
 CREATE INDEX IF NOT EXISTS ix_sync_outbox_created ON sync_outbox(created_at);
 
+-- Media transfer bookkeeping (Phase E): the pull manifest's file list, the
+-- pull status and the on-device path. App-local — never synced.
+CREATE TABLE IF NOT EXISTS media_files (
+    uuid         TEXT PRIMARY KEY,
+    size         INTEGER NOT NULL,
+    storage_path TEXT NOT NULL,             -- desktop-relative layout: <type>/<uuid>.<ext>
+    media_type   TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'missing',  -- missing|ready
+    local_path   TEXT,
+    updated_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Hard-delete events for rows with no soft delete on the desktop (media,
 -- voice_recordings, tags, entry_tags, note_tags, note_media) plus the
 -- Phase A additions: events/tasks (purge paths — their soft delete travels

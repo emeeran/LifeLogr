@@ -13,6 +13,7 @@ pub mod commands;
 pub mod error;
 pub mod schema;
 pub mod store;
+pub mod sync;
 pub mod util;
 
 pub use error::{CmdResult, WireError};

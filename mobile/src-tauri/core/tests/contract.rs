@@ -26,14 +26,22 @@ fn manifest_and_registry_are_in_lockstep() {
         })
         .collect();
 
-    let registry: BTreeSet<String> = lifelogr_mobile_core::commands::COMMANDS
+    let mut registry: BTreeSet<String> = lifelogr_mobile_core::commands::COMMANDS
         .iter()
         .map(|c| c.to_string())
         .collect();
+    // Phase E: the sync command surface is a second registry over the same
+    // manifest (transport-injected, dispatched through sync::dispatch).
+    registry.extend(
+        lifelogr_mobile_core::sync::COMMANDS
+            .iter()
+            .map(|c| c.to_string()),
+    );
 
     assert_eq!(
         manifest_commands, registry,
-        "mobile/route-manifest.json and commands::COMMANDS drifted — reconcile them in the same \
-         change (the plan's CI drift-check contract)"
+        "mobile/route-manifest.json and the command registries (commands::COMMANDS + \
+         sync::COMMANDS) drifted — reconcile them in the same change (the plan's CI \
+         drift-check contract)"
     );
 }

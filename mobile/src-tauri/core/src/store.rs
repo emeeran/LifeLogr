@@ -92,6 +92,24 @@ fn migrate(conn: &Connection) -> Result<(), WireError> {
         conn.pragma_update(None, "user_version", 1)
             .map_err(WireError::from)?;
     }
+    if version < 2 {
+        // v2 (Phase E): media transfer bookkeeping — the pull manifest's
+        // file list, pull status and on-device paths.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS media_files (\
+                 uuid        TEXT PRIMARY KEY,\
+                 size        INTEGER NOT NULL,\
+                 storage_path TEXT NOT NULL,\
+                 media_type  TEXT NOT NULL,\
+                 status      TEXT NOT NULL DEFAULT 'missing',\
+                 local_path  TEXT,\
+                 updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\
+             );",
+        )
+        .map_err(WireError::from)?;
+        conn.pragma_update(None, "user_version", 2)
+            .map_err(WireError::from)?;
+    }
     let applied: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(WireError::from)?;
