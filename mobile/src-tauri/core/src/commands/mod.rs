@@ -9,6 +9,7 @@
 
 pub mod drafts;
 pub mod entries;
+pub mod events;
 pub mod notes;
 pub mod search;
 pub mod system;
@@ -32,6 +33,13 @@ pub const COMMANDS: &[&str] = &[
     "entries_purge",
     "entries_trash",
     "entries_trash_empty",
+    "events_list",
+    "events_get",
+    "events_create",
+    "events_update",
+    "events_delete",
+    "events_restore",
+    "events_trash",
     "entries_merge",
     "entries_search",
     "entries_calendar",
@@ -83,6 +91,13 @@ pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
         "entries_purge" => entries::purge(store, args),
         "entries_trash" => entries::trash(store, args),
         "entries_trash_empty" => entries::trash_empty(store),
+        "events_list" => events::list(store, args),
+        "events_get" => events::get(store, args),
+        "events_create" => events::create(store, args),
+        "events_update" => events::update(store, args),
+        "events_delete" => events::delete(store, args),
+        "events_restore" => events::restore(store, args),
+        "events_trash" => events::trash(store, args),
         "entries_merge" => entries::merge(store, args),
         "entries_search" => entries::search(store, args),
         "entries_calendar" => entries::calendar(store, args),

@@ -319,7 +319,10 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
         ));
     }
 
-    store.with(|conn| {
+    let mut guard = store.conn();
+    let tx = guard.transaction().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &tx;
         if let Some(p) = parent_id {
             if get_task_row(conn, p, false)?.is_none() {
                 return Err(WireError::not_found("Parent task not found"));
@@ -361,13 +364,19 @@ pub fn create(store: &Store, args: &Value) -> CmdResult {
             ],
         )
         .map_err(WireError::from)?;
-        let id = conn.last_insert_rowid();
-        apply_status(conn, id, &status)?;
-        match get_task_row(conn, id, false)? {
-            None => Err(WireError::internal("created task not readable")),
-            Some(t) => Ok(task_json(&t)),
+        let id = tx.last_insert_rowid();
+        apply_status(&tx, id, &status)?;
+        // Sync outbox: the create carries the full wire shape (uuid-FKs).
+        enqueue_task_outbox(&tx, id, "create", "", None)?;
+        tx.commit().map_err(WireError::from)?;
+        {
+            let conn: &Connection = &guard;
+            match get_task_row(conn, id, false)? {
+                None => Err(WireError::internal("created task not readable")),
+                Some(t) => Ok(task_json(&t)),
+            }
         }
-    })
+    }
 }
 
 pub fn update(store: &Store, args: &Value) -> CmdResult {
@@ -462,10 +471,20 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         ));
     }
 
-    store.with(|conn| {
+    let mut guard = store.conn();
+    let base_updated_at: Option<String> = {
+        let conn: &Connection = &guard;
         if get_task_row(conn, id, false)?.is_none() {
             return Err(WireError::not_found("Task not found"));
         }
+        conn.query_row("SELECT updated_at FROM tasks WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .ok()
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &tx;
         if let Some(Some(p)) = parent_id {
             if get_task_row(conn, p, false)?.is_none() {
                 return Err(WireError::not_found("Parent task not found"));
@@ -564,42 +583,83 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             [id],
         )
         .map_err(WireError::from)?;
+        // Sync outbox: per-group ops rebuilt from the post-write row
+        // (uuid-FKs resolved), same as the entries contract.
+        let touched_content = notes.is_some();
+        let touched_meta = title.is_some()
+            || status.is_some()
+            || priority.is_some()
+            || start_date.is_some()
+            || due_date.is_some()
+            || progress.is_some()
+            || parent_id.is_some()
+            || linked_type.is_some()
+            || linked_id.is_some();
+        if touched_content {
+            enqueue_task_outbox(&tx, id, "update", "content", base_updated_at.as_deref())?;
+        }
+        if touched_meta {
+            enqueue_task_outbox(&tx, id, "update", "meta", base_updated_at.as_deref())?;
+        }
+        tx.commit().map_err(WireError::from)?;
+    }
+    {
+        let conn: &Connection = &guard;
         match get_task_row(conn, id, false)? {
             None => Err(WireError::internal("updated task not readable")),
             Some(t) => Ok(task_json(&t)),
         }
-    })
+    }
 }
 
 pub fn delete(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    store.with(|conn| {
+    let mut guard = store.conn();
+    let bases: Vec<(i64, Option<String>)> = {
+        let conn: &Connection = &guard;
         if get_task_row(conn, id, false)?.is_none() {
             return Err(WireError::not_found("Task not found"));
         }
         // Soft delete takes the WHOLE subtree; deleted_at on each row lets
         // restore skip branches that were separately deleted earlier.
         let ids = subtree_ids(conn, id)?;
-        let list = ids
-            .iter()
-            .map(|i| i.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        conn.execute(
-            &format!(
-                "UPDATE tasks SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
-                 updated_at = CURRENT_TIMESTAMP WHERE id IN ({list})"
-            ),
-            [],
-        )
-        .map_err(WireError::from)?;
-        Ok(Value::Null)
-    })
+        ids.iter()
+            .map(|i| {
+                conn.query_row("SELECT updated_at FROM tasks WHERE id = ?1", [i], |r| {
+                    r.get(0)
+                })
+                .map(|ts| (*i, ts))
+                .unwrap_or((*i, None))
+            })
+            .collect()
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    let list = bases
+        .iter()
+        .map(|(i, _)| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    tx.execute(
+        &format!(
+            "UPDATE tasks SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, \
+             updated_at = CURRENT_TIMESTAMP WHERE id IN ({list})"
+        ),
+        [],
+    )
+    .map_err(WireError::from)?;
+    // Sync outbox: every subtree row pushes its trash flag.
+    for (row_id, base) in &bases {
+        enqueue_task_outbox(&tx, *row_id, "update", "flags", base.as_deref())?;
+    }
+    tx.commit().map_err(WireError::from)?;
+    Ok(Value::Null)
 }
 
 pub fn restore(store: &Store, args: &Value) -> CmdResult {
     let id = arg_i64(args, "id")?;
-    store.with(|conn| {
+    let mut guard = store.conn();
+    let (ids, bases): (Vec<i64>, Vec<(i64, Option<String>)>) = {
+        let conn: &Connection = &guard;
         if get_task_row(conn, id, true)?.is_none() {
             return Err(WireError::not_found("Task not found"));
         }
@@ -615,24 +675,44 @@ pub fn restore(store: &Store, args: &Value) -> CmdResult {
             }
             cur = get_task_row(conn, p, true)?.map(|t| t.parent_id);
         }
-        let list = ids
+        let bases = ids
             .iter()
-            .map(|i| i.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        conn.execute(
-            &format!(
-                "UPDATE tasks SET is_deleted = 0, deleted_at = NULL, \
-                 updated_at = CURRENT_TIMESTAMP WHERE id IN ({list})"
-            ),
-            [],
-        )
-        .map_err(WireError::from)?;
+            .map(|i| {
+                conn.query_row("SELECT updated_at FROM tasks WHERE id = ?1", [i], |r| {
+                    r.get(0)
+                })
+                .map(|ts| (*i, ts))
+                .unwrap_or((*i, None))
+            })
+            .collect();
+        (ids, bases)
+    };
+    let tx = guard.transaction().map_err(WireError::from)?;
+    let list = ids
+        .iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    tx.execute(
+        &format!(
+            "UPDATE tasks SET is_deleted = 0, deleted_at = NULL, \
+             updated_at = CURRENT_TIMESTAMP WHERE id IN ({list})"
+        ),
+        [],
+    )
+    .map_err(WireError::from)?;
+    // Sync outbox: every restored row pushes its un-trash flag.
+    for (row_id, base) in &bases {
+        enqueue_task_outbox(&tx, *row_id, "update", "flags", base.as_deref())?;
+    }
+    tx.commit().map_err(WireError::from)?;
+    {
+        let conn: &Connection = &guard;
         match get_task_row(conn, id, false)? {
             None => Err(WireError::internal("restored task not readable")),
             Some(t) => Ok(task_json(&t)),
         }
-    })
+    }
 }
 
 pub fn reorder(store: &Store, args: &Value) -> CmdResult {
@@ -718,15 +798,97 @@ pub fn reorder(store: &Store, args: &Value) -> CmdResult {
         {
             let tx = guard.transaction().map_err(WireError::from)?;
             for (id, parent, pos) in &items {
+                let base: Option<String> = tx
+                    .query_row("SELECT updated_at FROM tasks WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })
+                    .ok();
                 tx.execute(
                     "UPDATE tasks SET parent_id = ?1, position = ?2, \
                      updated_at = CURRENT_TIMESTAMP WHERE id = ?3",
                     rusqlite::params![parent, pos, id],
                 )
                 .map_err(WireError::from)?;
+                // Sync outbox: a drag-drop is a meta-group change (parent +
+                // position travel as parent_uuid/position).
+                enqueue_task_outbox(&tx, *id, "update", "meta", base.as_deref())?;
             }
             tx.commit().map_err(WireError::from)?;
         }
     }
     Ok(json!({ "reordered": items.len() }))
+}
+
+// ── Sync outbox (Phase F: tasks push with uuid-encoded FK identity) ───────
+//
+// The desktop's tasks field groups: content (notes), meta (title/status/
+// priority/dates/progress/parent_uuid/position/linked pair), flags (trash).
+// FK identity crosses the wire as UUIDs (protocol §2 — integer ids never
+// are identity); the desktop resolves parent_uuid and the polymorphic
+// linked_entity_uuid to its own ids on apply.
+
+fn enqueue_task_outbox(
+    conn: &Connection,
+    id: i64,
+    op: &str,
+    field_group: &str,
+    base_updated_at: Option<&str>,
+) -> Result<(), WireError> {
+    let data: Value = conn
+        .query_row(
+            "SELECT title, notes, status, priority, start_date, due_date, progress, \
+             parent_id, position, linked_entity_type, linked_entity_id, is_deleted, deleted_at, \
+             (SELECT uuid FROM tasks p WHERE p.id = tasks.parent_id), \
+             (SELECT uuid FROM entries e WHERE e.id = linked_entity_id AND \
+               linked_entity_type = 'entry'), \
+             (SELECT uuid FROM notes n WHERE n.id = linked_entity_id AND \
+               linked_entity_type = 'note') \
+             FROM tasks WHERE id = ?1",
+            [id],
+            |r| {
+                let parent_uuid: Option<String> = r.get(13)?;
+                let linked_entry_uuid: Option<String> = r.get(14)?;
+                let linked_note_uuid: Option<String> = r.get(15)?;
+                let linked_uuid = linked_entry_uuid.or(linked_note_uuid);
+                let linked_type: Option<String> = r.get(9)?;
+                Ok(if op == "create" {
+                    json!({
+                        "title": r.get::<_, String>(0)?,
+                        "notes": r.get::<_, Option<String>>(1)?,
+                        "status": r.get::<_, String>(2)?,
+                        "priority": r.get::<_, String>(3)?,
+                        "start_date": r.get::<_, Option<String>>(4)?,
+                        "due_date": r.get::<_, Option<String>>(5)?,
+                        "progress": r.get::<_, Option<i64>>(6)?,
+                        "parent_uuid": parent_uuid,
+                        "position": r.get::<_, f64>(8)?,
+                        "linked_entity_type": linked_type,
+                        "linked_entity_uuid": linked_uuid,
+                        "is_deleted": r.get::<_, i64>(11)? != 0,
+                    })
+                } else if field_group == "content" {
+                    json!({ "notes": r.get::<_, Option<String>>(1)? })
+                } else if field_group == "meta" {
+                    json!({
+                        "title": r.get::<_, String>(0)?,
+                        "status": r.get::<_, String>(2)?,
+                        "priority": r.get::<_, String>(3)?,
+                        "start_date": r.get::<_, Option<String>>(4)?,
+                        "due_date": r.get::<_, Option<String>>(5)?,
+                        "progress": r.get::<_, Option<i64>>(6)?,
+                        "parent_uuid": parent_uuid,
+                        "position": r.get::<_, f64>(8)?,
+                        "linked_entity_type": linked_type,
+                        "linked_entity_uuid": linked_uuid,
+                    })
+                } else {
+                    json!({
+                        "is_deleted": r.get::<_, i64>(11)? != 0,
+                        "deleted_at": r.get::<_, Option<String>>(12)?,
+                    })
+                })
+            },
+        )
+        .map_err(WireError::from)?;
+    crate::sync::push::enqueue_outbox(conn, "tasks", id, op, field_group, base_updated_at, &data)
 }

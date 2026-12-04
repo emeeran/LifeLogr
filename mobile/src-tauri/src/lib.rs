@@ -385,6 +385,13 @@ pub fn run() {
             entries_purge,
             entries_trash,
             entries_trash_empty,
+            events_list,
+            events_get,
+            events_create,
+            events_update,
+            events_delete,
+            events_restore,
+            events_trash,
             entries_merge,
             entries_search,
             entries_calendar,
@@ -636,4 +643,45 @@ async fn notes_decrypt(app: tauri::AppHandle, id: i64, passphrase: String) -> R 
         json!({ "id": id, "passphrase": passphrase }),
     )
     .await
+}
+
+// ── Events (frontend/src/api/mobile/router.ts: events handlers) ───────────
+
+#[tauri::command]
+fn events_list(store: State<'_, Store>, from: String, to: String) -> R {
+    dispatch_via(&store, "events_list", json!({ "from": from, "to": to }))
+}
+
+#[tauri::command]
+fn events_get(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "events_get", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn events_create(store: State<'_, Store>, payload: Value) -> R {
+    dispatch_via(&store, "events_create", json!({ "payload": payload }))
+}
+
+#[tauri::command]
+fn events_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "events_update",
+        json!({ "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn events_delete(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "events_delete", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn events_restore(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "events_restore", json!({ "id": id }))
+}
+
+#[tauri::command]
+fn events_trash(store: State<'_, Store>) -> R {
+    dispatch_via(&store, "events_trash", json!({}))
 }

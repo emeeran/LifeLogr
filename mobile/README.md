@@ -145,3 +145,19 @@ Conventions:
   construction.
 - The KDFs are deliberately slow; `[profile.dev.package."*"]` optimizes
   dependencies so the test suite stays fast without giving up debug builds.
+
+## Events + tasks push (Phase F)
+
+The events commands live in `core/src/commands/events.rs` — the recurrence
+expansion is a line-for-line port of the desktop's
+`EventService.expand_occurrences` (branch-for-branch, including the
+direct window jumps and the missing-day skip rules), pinned by the same
+test cases in `tests/events_recurrence.rs`. Event timestamps normalize to
+the desktop API's `YYYY-MM-DDTHH:MM:SS` form on every write path,
+including the sync apply.
+
+Tasks/events mutations enqueue `sync_outbox` ops with **uuid-encoded FK
+identity**: `parent_uuid` and the polymorphic `linked_entity_uuid` cross
+the wire, and the desktop's push resolves them to its own ids (integer ids
+are never identity — protocol §2). Task status pushes manage
+`completed_at` service-side, matching `TaskService`.

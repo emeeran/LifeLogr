@@ -278,6 +278,29 @@ const deleteNotePage: Handler = async ({ params }) =>
   invoke('notes_pages_delete', { noteId: num(params.id), pageId: num(params.pageId) })
 
 // ---------------------------------------------------------------------------
+// Handlers — events (Phase F route-table extension: the Calendar tab needs
+// the occurrences window, CRUD, trash — the desktop's CalendarGrid drove
+// these same REST paths from api/events.ts).
+const listEvents: Handler = async ({ query }) =>
+  invoke('events_list', {
+    from: query.get('from') ?? '',
+    to: query.get('to') ?? '',
+  })
+
+const getEvent: Handler = async ({ params }) => invoke('events_get', { id: num(params.id) })
+
+const createEvent: Handler = async ({ body }) => invoke('events_create', { payload: body ?? {} })
+
+const updateEvent: Handler = async ({ params, body }) =>
+  invoke('events_update', { id: num(params.id), payload: body ?? {} })
+
+const deleteEvent: Handler = async ({ params }) => invoke('events_delete', { id: num(params.id) })
+
+const restoreEvent: Handler = async ({ params }) =>
+  invoke('events_restore', { id: num(params.id) })
+
+const listDeletedEvents: Handler = () => invoke('events_trash')
+
 // Handlers — tasks (Phase C route-table extension: the Tasks tab previously
 // had no mobile routes at all and 404'd at the router level)
 // ---------------------------------------------------------------------------
@@ -311,6 +334,13 @@ const reorderTasks: Handler = async ({ body }) => {
 // ---------------------------------------------------------------------------
 
 const ROUTES: Route[] = [
+  { method: 'GET', pattern: /^\/events$/, handler: listEvents },
+  { method: 'POST', pattern: /^\/events$/, handler: createEvent },
+  { method: 'GET', pattern: /^\/events\/trash$/, handler: listDeletedEvents },
+  { method: 'GET', pattern: /^\/events\/(?<id>\d+)$/, handler: getEvent },
+  { method: 'PATCH', pattern: /^\/events\/(?<id>\d+)$/, handler: updateEvent },
+  { method: 'DELETE', pattern: /^\/events\/(?<id>\d+)$/, handler: deleteEvent },
+  { method: 'POST', pattern: /^\/events\/(?<id>\d+)\/restore$/, handler: restoreEvent },
   { method: 'GET', pattern: /^\/entries$/, handler: listEntries },
   { method: 'GET', pattern: /^\/entries\/(?<id>\d+)$/, handler: getEntry },
   { method: 'POST', pattern: /^\/entries$/, handler: createEntry },

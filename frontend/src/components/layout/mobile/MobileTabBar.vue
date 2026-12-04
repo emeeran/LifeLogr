@@ -1,11 +1,14 @@
 <script setup lang="ts">
-// Mobile bottom tab bar (PRD §8): Journal · Notes · Search · Tasks ·
-// Settings. Same router/stores as the desktop Sidebar — a layout profile,
-// not a fork. Search is an action (opens the global palette overlay) rather
-// than a route, matching the desktop's mod+k behavior.
+// Mobile bottom tab bar (PRD §8): Journal · Calendar · Notes · Search ·
+// Tasks · Settings. Same router/stores as the desktop Sidebar — a layout
+// profile, not a fork. Search is an action (opens the global palette
+// overlay) rather than a route, matching the desktop's mod+k behavior.
+// Calendar is the Phase F sixth tab (§10 decision): the shared
+// CalendarGrid view over the on-device events commands.
 import { useUiStore, type ViewType } from '../../../stores/ui'
 import {
   BookOpen,
+  CalendarDays,
   NotebookPen,
   Search,
   ListChecks,
@@ -24,6 +27,7 @@ interface Tab {
 
 const tabs: Tab[] = [
   { id: 'journal', view: 'timeline', icon: BookOpen, label: 'Journal' },
+  { id: 'calendar', view: 'calendar', icon: CalendarDays, label: 'Calendar' },
   { id: 'notes', view: 'notes', icon: NotebookPen, label: 'Notes' },
   { id: 'search', view: null, icon: Search, label: 'Search' },
   { id: 'tasks', view: 'tasks', icon: ListChecks, label: 'Tasks' },
