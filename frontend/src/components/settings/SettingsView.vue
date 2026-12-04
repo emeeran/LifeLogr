@@ -497,11 +497,19 @@ function showToast(type: 'success' | 'error' | 'info', message: string) {
 }
 
 provide('settings-highlight', highlightKey)
+
+// Dev builds only — the sync engine's commands (sync_status / sync_pair /
+// sync_run_now) don't exist until Phase E; mounting the harness in a
+// production build errored on every Settings open.
+const showSyncDebug = isMobile && import.meta.env.DEV
 </script>
 <template>
   <div class="flex flex-col h-full">
-    <!-- P4 live-test harness: dev mobile builds only (real Sync screen is P5). -->
-    <SyncDebug v-if="isMobile" />
+    <!-- P4 live-test harness: DEV mobile builds only. The sync engine's
+         commands (sync_status/sync_pair/sync_run_now) don't exist until
+         Phase E — a production build mounted this unconditionally and
+         errored on every Settings open ("pair command not found"). -->
+    <SyncDebug v-if="showSyncDebug" />
     <div class="px-4 py-2.5 border-b border-border">
       <h2 class="text-xs font-semibold text-text-primary tracking-wide">
         Settings

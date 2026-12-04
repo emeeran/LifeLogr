@@ -747,3 +747,177 @@ fn drafts_survive_a_real_restart() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ---------------------------------------------------------------------------
+// Tags + templates (the commands the journal editor's chip row, inline `#`
+// autocomplete and composer picker hit — the "tag missing / templates
+// missing" fixes).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tags_tree_shapes_and_counts() {
+    let store = store();
+    // Two roots, one child; an entry tagged with the child (live) and one
+    // soft-deleted entry tagged with a root (must NOT count).
+    let live = create(&store, "2026-12-04", None, "live");
+    let trashed = create(&store, "2026-12-03", None, "gone");
+    let (root_id, child_id) = {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO tags (uuid, name, parent_id, is_tracker) VALUES (lower(hex(randomblob(16))), 'mood', NULL, 0)",
+            [],
+        )
+        .expect("root");
+        let root_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO tags (uuid, name, parent_id, is_tracker) VALUES (lower(hex(randomblob(16))), 'calm', ?1, 0)",
+            [root_id],
+        )
+        .expect("child");
+        let child_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, ?2, lower(hex(randomblob(16))))",
+            rusqlite::params![live["id"].as_i64().unwrap(), child_id],
+        )
+        .expect("assoc live");
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, ?2, lower(hex(randomblob(16))))",
+            rusqlite::params![trashed["id"].as_i64().unwrap(), root_id],
+        )
+        .expect("assoc trashed");
+        (root_id, child_id)
+    };
+    cmd(&store, "entries_delete", json!({ "id": trashed["id"] })).expect("delete");
+
+    let tree = cmd(&store, "tags_list", json!({})).expect("tree");
+    let roots = tree.as_array().unwrap();
+    assert_eq!(roots.len(), 1, "one root");
+    assert_eq!(roots[0]["id"], json!(root_id));
+    assert_eq!(roots[0]["name"], "mood");
+    // entry_count counts LIVE entries only.
+    assert_eq!(
+        roots[0]["entry_count"], 0,
+        "the trashed entry does not count"
+    );
+    // Children are nested TagBrief.
+    let children = roots[0]["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["id"], json!(child_id));
+    assert_eq!(children[0]["name"], "calm");
+    assert!(children[0].get("parent_id").is_none(), "TagBrief shape");
+}
+
+#[test]
+fn tags_create_duplicate_rename_delete() {
+    let store = store();
+
+    let made = cmd(
+        &store,
+        "tags_create",
+        json!({ "payload": { "name": "coffee", "parent_id": null } }),
+    )
+    .expect("create");
+    assert_eq!(made["name"], "coffee");
+    assert_eq!(made["children"].as_array().unwrap().len(), 0);
+    assert_eq!(made["entry_count"], 0);
+
+    // Case-insensitive duplicate → 409 (the SPA treats this as harmless).
+    let err = cmd(
+        &store,
+        "tags_create",
+        json!({ "payload": { "name": "COFFEE" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+
+    // Rename; a same-name rename is fine, a colliding one 409s.
+    let renamed = cmd(
+        &store,
+        "tags_update",
+        json!({ "id": made["id"], "payload": { "name": "tea" } }),
+    )
+    .expect("rename");
+    assert_eq!(renamed["name"], "tea");
+    cmd(
+        &store,
+        "tags_create",
+        json!({ "payload": { "name": "coffee" } }),
+    )
+    .expect("recreate");
+    let err = cmd(
+        &store,
+        "tags_update",
+        json!({ "id": made["id"], "payload": { "name": "Coffee" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409);
+
+    // Delete cascades associations (FK) and answers 204-null.
+    let id = made["id"].as_i64().unwrap();
+    let entry = create(&store, "2026-12-04", None, "body");
+    {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO entry_tags (entry_id, tag_id, uuid) VALUES (?1, ?2, lower(hex(randomblob(16))))",
+            rusqlite::params![entry["id"].as_i64().unwrap(), id],
+        )
+        .expect("assoc");
+    }
+    assert!(cmd(&store, "tags_delete", json!({ "id": id }))
+        .expect("delete")
+        .is_null());
+    let n: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM entry_tags WHERE tag_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "associations cascade with the tag");
+    let err = cmd(&store, "tags_delete", json!({ "id": id })).unwrap_err();
+    assert_eq!(err.status, 404);
+}
+
+#[test]
+fn builtin_templates_seed_and_create() {
+    let store = store();
+    let list = cmd(&store, "templates_list", json!({})).expect("list");
+    let items = list.as_array().unwrap();
+    let names: Vec<&str> = items.iter().filter_map(|t| t["name"].as_str()).collect();
+    // Desktop parity: the four built-ins seed on first open.
+    for expected in [
+        "Daily Reflection",
+        "Gratitude Journal",
+        "Travel Log",
+        "Weekly Review",
+    ] {
+        assert!(names.contains(&expected), "missing builtin {expected}");
+    }
+    assert!(items.iter().all(|t| t["is_builtin"] == true));
+    let daily = items
+        .iter()
+        .find(|t| t["name"] == "Daily Reflection")
+        .unwrap();
+    assert!(daily["body"].as_str().unwrap().contains("Grateful for"));
+    assert!(daily["created_at"].as_str().unwrap().contains('T'));
+
+    // User templates land with is_builtin false and the full response shape.
+    let made = cmd(
+        &store,
+        "templates_create",
+        json!({ "payload": { "name": "Morning pages", "body": "## Stream\n\n" } }),
+    )
+    .expect("create");
+    assert_eq!(made["is_builtin"], false);
+    assert_eq!(made["name"], "Morning pages");
+
+    // Validation parity: empty body rejected.
+    let err = cmd(
+        &store,
+        "templates_create",
+        json!({ "payload": { "name": "x", "body": "" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422);
+}

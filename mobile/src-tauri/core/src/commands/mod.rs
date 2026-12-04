@@ -10,6 +10,7 @@
 pub mod drafts;
 pub mod entries;
 pub mod system;
+pub mod tags;
 
 use serde_json::Value;
 
@@ -35,6 +36,12 @@ pub const COMMANDS: &[&str] = &[
     "entries_stats",
     "drafts_get",
     "drafts_save",
+    "tags_list",
+    "tags_create",
+    "tags_update",
+    "tags_delete",
+    "templates_list",
+    "templates_create",
     "system_integrity",
 ];
 
@@ -58,6 +65,12 @@ pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
         "entries_stats" => entries::stats(store, args),
         "drafts_get" => drafts::get(store),
         "drafts_save" => drafts::save(store, args),
+        "tags_list" => tags::list(store),
+        "tags_create" => tags::create(store, args),
+        "tags_update" => tags::update(store, args),
+        "tags_delete" => tags::delete(store, args),
+        "templates_list" => tags::templates_list(store),
+        "templates_create" => tags::templates_create(store, args),
         "system_integrity" => system::integrity(store),
         other => Err(WireError::not_found(format!("unknown command: {other}"))),
     }

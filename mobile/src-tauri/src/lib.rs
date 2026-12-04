@@ -125,6 +125,44 @@ fn entries_stats(store: State<'_, Store>, weeks: i64) -> R {
     dispatch_via(&store, "entries_stats", json!({ "weeks": weeks }))
 }
 
+// ── Tags (editor chip row + inline # autocomplete) ──────────────────────────
+
+#[tauri::command]
+fn tags_list(store: State<'_, Store>) -> R {
+    dispatch_via(&store, "tags_list", json!({}))
+}
+
+#[tauri::command]
+fn tags_create(store: State<'_, Store>, payload: Value) -> R {
+    dispatch_via(&store, "tags_create", json!({ "payload": payload }))
+}
+
+#[tauri::command]
+fn tags_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
+    dispatch_via(
+        &store,
+        "tags_update",
+        json!({ "id": id, "payload": payload }),
+    )
+}
+
+#[tauri::command]
+fn tags_delete(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "tags_delete", json!({ "id": id }))
+}
+
+// ── Templates (composer picker) ─────────────────────────────────────────────
+
+#[tauri::command]
+fn templates_list(store: State<'_, Store>) -> R {
+    dispatch_via(&store, "templates_list", json!({}))
+}
+
+#[tauri::command]
+fn templates_create(store: State<'_, Store>, payload: Value) -> R {
+    dispatch_via(&store, "templates_create", json!({ "payload": payload }))
+}
+
 // ── Drafts + system ─────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -177,6 +215,12 @@ pub fn run() {
             entries_stats,
             drafts_get,
             drafts_save,
+            tags_list,
+            tags_create,
+            tags_update,
+            tags_delete,
+            templates_list,
+            templates_create,
             system_integrity,
         ])
         .run(tauri::generate_context!())

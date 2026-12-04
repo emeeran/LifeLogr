@@ -89,6 +89,43 @@ fn migrate(conn: &Connection) -> Result<(), WireError> {
                 "schema apply failed (FTS5 missing from the bundled SQLite?): {e}"
             ))
         })?;
+        // The desktop seeds these at boot (database._seed_builtin_templates)
+        // — the phone mirrors them so the composer picker works on a fresh
+        // store. Same names and bodies, byte for byte.
+        let seeded: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM templates WHERE is_builtin = 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(WireError::from)?;
+        if seeded == 0 {
+            for (name, body) in [
+                (
+                    "Daily Reflection",
+                    "## How I'm feeling\n\n\n## What I did today\n\n\n## Grateful for\n\n",
+                ),
+                (
+                    "Gratitude Journal",
+                    "## Three things I'm grateful for\n\n1. \n2. \n3. \n\n## Why\n\n",
+                ),
+                (
+                    "Travel Log",
+                    "## Location\n\n\n## Highlights\n\n\n## Photos & Memories\n\n",
+                ),
+                (
+                    "Weekly Review",
+                    "## Wins this week\n\n\n## Challenges\n\n\n## Goals for next week\n\n",
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO templates (uuid, name, body, is_builtin) \
+                     VALUES (lower(hex(randomblob(16))), ?1, ?2, 1)",
+                    rusqlite::params![name, body],
+                )
+                .map_err(WireError::from)?;
+            }
+        }
         conn.pragma_update(None, "user_version", 1)
             .map_err(WireError::from)?;
     }
