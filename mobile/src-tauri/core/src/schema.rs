@@ -13,4 +13,10 @@ pub const SCHEMA_SQL: &str = include_str!("../../../../docs/schema/mobile-store.
 /// Bump when the schema changes; `store::migrate` walks 0..=CURRENT.
 /// v1 = the Phase B base schema as committed with the plan.
 /// v2 = Phase E: the `media_files` transfer bookkeeping table.
-pub const SCHEMA_VERSION: i64 = 2;
+/// v3 = H5: the FTS decrypt triggers drop their delete-by-rowid (the
+/// encrypt trigger already removed the row; deleting a missing row is the
+/// SQLITE_CORRUPT case this build's SQLite rejects).
+/// v4 = H5 round 2: the encrypt triggers use the FTS 'delete' command with
+/// OLD values (delete-by-rowid on the just-changed row is the same
+/// SQLITE_CORRUPT case).
+pub const SCHEMA_VERSION: i64 = 4;

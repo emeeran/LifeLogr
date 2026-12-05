@@ -408,13 +408,21 @@ END;
 CREATE TRIGGER IF NOT EXISTS fts_entry_encrypt AFTER UPDATE ON entries
 WHEN NEW.is_encrypted = 1 AND OLD.is_encrypted = 0
 BEGIN
-    DELETE FROM entries_fts WHERE rowid = NEW.id;
+    -- The 'delete' command with OLD values: delete-by-rowid on a row whose
+    -- content ALREADY changed (the encrypt UPDATE rewrote body) is this
+    -- build's SQLITE_CORRUPT case.
+    INSERT INTO entries_fts(entries_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
 END;
 
 CREATE TRIGGER IF NOT EXISTS fts_entry_decrypt AFTER UPDATE ON entries
 WHEN NEW.is_encrypted = 0 AND OLD.is_encrypted = 1 AND NEW.is_deleted = 0
 BEGIN
-    DELETE FROM entries_fts WHERE rowid = NEW.id;
+    -- No delete-by-rowid here: the encrypt trigger already removed the row,
+    -- and delete-by-rowid on a MISSING (or content-changed) row is exactly
+    -- the SQLITE_CORRUPT case this build's SQLite rejects. The insert alone
+    -- restores the index; an encrypt→decrypt round trip is the only path
+    -- here and it starts un-indexed by construction.
     INSERT INTO entries_fts(rowid, title, body)
     VALUES (NEW.id, COALESCE(NEW.title, ''), NEW.body);
 END;
@@ -457,13 +465,16 @@ END;
 CREATE TRIGGER IF NOT EXISTS fts_note_encrypt AFTER UPDATE ON notes
 WHEN NEW.is_encrypted = 1 AND OLD.is_encrypted = 0
 BEGIN
-    DELETE FROM notes_fts WHERE rowid = NEW.id;
+    -- Same 'delete'-with-OLD-values rule as fts_entry_encrypt.
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
 END;
 
 CREATE TRIGGER IF NOT EXISTS fts_note_decrypt AFTER UPDATE ON notes
 WHEN NEW.is_encrypted = 0 AND OLD.is_encrypted = 1 AND NEW.is_deleted = 0
 BEGIN
-    DELETE FROM notes_fts WHERE rowid = NEW.id;
+    -- Same rule as fts_entry_decrypt: the encrypt trigger already removed
+    -- the row; the insert alone restores the index.
     INSERT INTO notes_fts(rowid, title, body)
     VALUES (NEW.id, COALESCE(NEW.title, ''), NEW.body);
 END;

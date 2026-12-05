@@ -86,6 +86,50 @@ const listNoteMedia: Handler = async ({ params }) =>
   invoke('notes_media_list', { noteId: num(params.id) })
 
 // ---------------------------------------------------------------------------
+// Handlers — encryption (H5: on-phone encryption with the desktop's exact
+// at-rest contract; the SPA's api/encryption.ts drives these REST paths).
+const encryptEntry: Handler = async ({ params, body }) =>
+  invoke('entries_encrypt', {
+    id: num(params.id),
+    passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
+  })
+
+const decryptEntry: Handler = async ({ params, body }) =>
+  invoke('entries_decrypt', {
+    id: num(params.id),
+    passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
+  })
+
+const encryptNote: Handler = async ({ params, body }) =>
+  invoke('notes_encrypt', {
+    id: num(params.id),
+    passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
+  })
+
+const decryptNote: Handler = async ({ params, body }) =>
+  invoke('notes_decrypt', {
+    id: num(params.id),
+    passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
+  })
+
+const entryEncryptionStatus: Handler = async ({ params }) =>
+  invoke('entries_encryption_status', { id: num(params.id) })
+
+const noteEncryptionStatus: Handler = async ({ params }) =>
+  invoke('notes_encryption_status', { id: num(params.id) })
+
+const encryptText: Handler = async ({ body }) =>
+  invoke('encrypt_text', {
+    text: ((body ?? {}) as { text?: string }).text ?? '',
+    passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
+  })
+
+const decryptText: Handler = async ({ body }) =>
+  invoke('decrypt_text', {
+    encryptedText: ((body ?? {}) as { encrypted_text?: string }).encrypted_text ?? '',
+    passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
+  })
+
 // Handlers — app lock (P3). Reminders routes were removed with the reminders
 // module (Calendar & Tasks plan T1.5) — the backend now serves events/tasks.
 // ---------------------------------------------------------------------------
@@ -334,6 +378,38 @@ const reorderTasks: Handler = async ({ body }) => {
 // ---------------------------------------------------------------------------
 
 const ROUTES: Route[] = [
+  {
+    method: 'POST',
+    pattern: /^\/entries\/(?<id>\d+)\/encryption\/encrypt$/,
+    handler: encryptEntry,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/entries\/(?<id>\d+)\/encryption\/decrypt$/,
+    handler: decryptEntry,
+  },
+  {
+    method: 'GET',
+    pattern: /^\/entries\/(?<id>\d+)\/encryption\/status$/,
+    handler: entryEncryptionStatus,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/notes\/(?<id>\d+)\/encryption\/encrypt$/,
+    handler: encryptNote,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/notes\/(?<id>\d+)\/encryption\/decrypt$/,
+    handler: decryptNote,
+  },
+  {
+    method: 'GET',
+    pattern: /^\/notes\/(?<id>\d+)\/encryption\/status$/,
+    handler: noteEncryptionStatus,
+  },
+  { method: 'POST', pattern: /^\/encryption\/encrypt-text$/, handler: encryptText },
+  { method: 'POST', pattern: /^\/encryption\/decrypt-text$/, handler: decryptText },
   { method: 'GET', pattern: /^\/events$/, handler: listEvents },
   { method: 'POST', pattern: /^\/events$/, handler: createEvent },
   { method: 'GET', pattern: /^\/events\/trash$/, handler: listDeletedEvents },

@@ -110,6 +110,54 @@ fn migrate(conn: &Connection) -> Result<(), WireError> {
         conn.pragma_update(None, "user_version", 2)
             .map_err(WireError::from)?;
     }
+    if version < 3 {
+        // v3 (H5): the FTS decrypt triggers no longer delete-by-rowid —
+        // the encrypt trigger already removed the row, and deleting a
+        // missing row is the SQLITE_CORRUPT case this SQLite rejects.
+        conn.execute_batch(
+            "DROP TRIGGER IF EXISTS fts_entry_decrypt; \
+             CREATE TRIGGER fts_entry_decrypt AFTER UPDATE ON entries \
+             WHEN NEW.is_encrypted = 0 AND OLD.is_encrypted = 1 AND NEW.is_deleted = 0 \
+             BEGIN \
+                 INSERT INTO entries_fts(rowid, title, body) \
+                 VALUES (NEW.id, COALESCE(NEW.title, ''), NEW.body); \
+             END; \
+             DROP TRIGGER IF EXISTS fts_note_decrypt; \
+             CREATE TRIGGER fts_note_decrypt AFTER UPDATE ON notes \
+             WHEN NEW.is_encrypted = 0 AND OLD.is_encrypted = 1 AND NEW.is_deleted = 0 \
+             BEGIN \
+                 INSERT INTO notes_fts(rowid, title, body) \
+                 VALUES (NEW.id, COALESCE(NEW.title, ''), NEW.body); \
+             END;",
+        )
+        .map_err(WireError::from)?;
+        conn.pragma_update(None, "user_version", 3)
+            .map_err(WireError::from)?;
+    }
+    if version < 4 {
+        // v4 (H5 round 2): the encrypt triggers de-index with the FTS
+        // 'delete' command + OLD values — delete-by-rowid consults the
+        // already-changed content row and corrupts.
+        conn.execute_batch(
+            "DROP TRIGGER IF EXISTS fts_entry_encrypt; \
+             CREATE TRIGGER fts_entry_encrypt AFTER UPDATE ON entries \
+             WHEN NEW.is_encrypted = 1 AND OLD.is_encrypted = 0 \
+             BEGIN \
+                 INSERT INTO entries_fts(entries_fts, rowid, title, body) \
+                 VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body); \
+             END; \
+             DROP TRIGGER IF EXISTS fts_note_encrypt; \
+             CREATE TRIGGER fts_note_encrypt AFTER UPDATE ON notes \
+             WHEN NEW.is_encrypted = 1 AND OLD.is_encrypted = 0 \
+             BEGIN \
+                 INSERT INTO notes_fts(notes_fts, rowid, title, body) \
+                 VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body); \
+             END;",
+        )
+        .map_err(WireError::from)?;
+        conn.pragma_update(None, "user_version", 4)
+            .map_err(WireError::from)?;
+    }
     let applied: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(WireError::from)?;

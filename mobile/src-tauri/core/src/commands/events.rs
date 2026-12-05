@@ -866,6 +866,13 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
     }
     if let Some(n) = &notify_at {
         set_opt_str(conn, id, "notify_at", n)?;
+        // A moved reminder fires again: clear the delivery stamp whenever
+        // notify_at changes (the desktop's stale-stamp rule).
+        conn.execute(
+            "UPDATE events SET notified_at = NULL WHERE id = ?1 AND notify_at IS NOT ?2",
+            rusqlite::params![id, n],
+        )
+        .map_err(WireError::from)?;
     }
     if !content.is_empty() {
         enqueue_event_outbox(&tx, id, "update", "content", base_updated_at.as_deref())?;

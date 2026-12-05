@@ -174,3 +174,44 @@ pub fn hex_eq(a: &str, b: &str) -> bool {
         .fold(0u8, |acc, (x, y)| acc | (x ^ y))
         == 0
 }
+
+/// Encrypt plaintext into the at-rest token format — `_encrypt`:
+/// base64(12-byte random nonce ‖ AES-256-GCM ct), empty AAD.
+pub fn encrypt_entry_token(plaintext: &[u8], key: &[u8; 32]) -> String {
+    let nonce = random_bytes(12);
+    let ct = aes_gcm_encrypt(key, &nonce, plaintext, &[]);
+    let mut raw = nonce;
+    raw.extend_from_slice(&ct);
+    b64().encode(&raw)
+}
+
+/// A fresh scrypt v2 salt: 16 random bytes in the wire form "v2:<b64>".
+pub fn fresh_v2_salt() -> String {
+    format!("{KDF_V2_PREFIX}{}", b64().encode(random_bytes(16)))
+}
+
+/// The free-text selection envelope: `v2:<b64 salt>:<b64 nonce+ct>` — a
+/// selection has no DB row to keep its KDF salt in, so a fresh scrypt salt
+/// travels inside the envelope (`EncryptionService.encrypt_free_text`).
+pub fn encrypt_free_text_envelope(text: &[u8], passphrase: &str) -> Result<String, String> {
+    let salt = random_bytes(16);
+    let salt_text = format!("{KDF_V2_PREFIX}{}", b64().encode(&salt));
+    let key = derive_entry_key(passphrase, Some(&salt_text))?;
+    let token = encrypt_entry_token(text, &key);
+    Ok(format!("{KDF_V2_PREFIX}{}:{}", b64().encode(&salt), token))
+}
+
+/// Decrypt a free-text envelope; legacy (salt-less) tokens fall back to the
+/// deterministic KDF so previously-encrypted selections stay readable.
+pub fn decrypt_free_text_envelope(envelope: &str, passphrase: &str) -> Result<Vec<u8>, String> {
+    if let Some(rest) = envelope.strip_prefix(KDF_V2_PREFIX) {
+        if let Some((salt_b64, token)) = rest.split_once(':') {
+            let salt_text = format!("{KDF_V2_PREFIX}{salt_b64}");
+            let key = derive_entry_key(passphrase, Some(&salt_text))?;
+            return decrypt_entry_token(token, &key);
+        }
+    }
+    // Legacy envelope: base64 nonce+ct with the deterministic-salt KDF.
+    let key = derive_entry_key(passphrase, None)?;
+    decrypt_entry_token(envelope, &key)
+}
