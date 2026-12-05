@@ -8,12 +8,12 @@ import {
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { maskDDMMYYYY } from '../../composables/useFormat'
+import { maskedDateCaret } from '../../composables/useMaskedDateInput'
 
 /**
  * Date-mask caret preservation (T34): editing a middle digit of the masked
  * dd-mm-yyyy field must leave the caret at the edited position, not jump to
- * the end. The pure mapping is exported from EntryEditor.vue's plain
- * <script> block; the DOM tests drive the real mounted input.
+ * the end. The pure mapping lives in composables/useMaskedDateInput.ts; the DOM tests drive the real mounted input.
  */
 
 vi.mock('../../api/entries', async () => {
@@ -100,7 +100,7 @@ async function mountEditor() {
     },
   })
   await flushPromises()
-  return { wrapper, maskedDateCaret: mod.maskedDateCaret }
+  return { wrapper }
 }
 
 /** The masked dd-mm-yyyy date field in the editor header. */
@@ -125,7 +125,6 @@ async function typeInto(
 
 describe('maskedDateCaret (pure mapping)', () => {
   it('places the caret right after the same digit count', async () => {
-    const { maskedDateCaret } = await import('./EntryEditor.vue')
     // 3 digits before the caret → offset 4 in '25-18-2026' (after the typed 1).
     expect(maskedDateCaret('25-18-2026', 3)).toBe(4)
     // 5 digits → offset 7 in '30-11-9202' (after the typed 9).
@@ -133,7 +132,6 @@ describe('maskedDateCaret (pure mapping)', () => {
   })
 
   it('clamps at both ends', async () => {
-    const { maskedDateCaret } = await import('./EntryEditor.vue')
     expect(maskedDateCaret('25-08-2026', 0)).toBe(0)
     // More digits before the caret than the mask kept (overlong input).
     expect(maskedDateCaret('25-08-2026', 9)).toBe(10)

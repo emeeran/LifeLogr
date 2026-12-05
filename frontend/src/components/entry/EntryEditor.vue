@@ -1,33 +1,6 @@
-<script lang="ts">
-/**
- * Caret mapping for the masked dd-mm-yyyy date input (used by onDateInput
- * below). Lives in this plain <script> block — not <script setup>, which
- * cannot export — so the mask's caret contract is unit-testable without
- * mounting the whole editor.
- *
- * Returns the offset in `masked` that sits right after its `digitsBefore`-th
- * digit: the caret keeps the same count of digits before it, so editing a
- * middle digit (the month) no longer jumps to the end. Clamped to the string:
- * more digits before the caret than the mask kept (overlong input is dropped
- * by maskDDMMYYYY) parks at the end.
- */
-export function maskedDateCaret(masked: string, digitsBefore: number): number {
-  if (digitsBefore <= 0) return 0
-  let seen = 0
-  for (let i = 0; i < masked.length; i++) {
-    if (/\d/.test(masked[i])) {
-      seen++
-      if (seen === digitsBefore) return i + 1
-    }
-  }
-  return masked.length
-}
-</script>
-
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useEntriesStore } from '../../stores/entries'
-import { useTagsStore } from '../../stores/tags'
 import { useUiStore } from '../../stores/ui'
 import {
   X,
@@ -54,10 +27,13 @@ import {
 } from 'lucide-vue-next'
 import EncryptionBadge from '../common/EncryptionBadge.vue'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
+import PromptDialog, { type PromptRequest } from '../common/PromptDialog.vue'
 import { ApiError, isTauri } from '../../api/client'
 import { entriesApi } from '../../api/entries'
 import EditorToolbar from '../editor/EditorToolbar.vue'
 import EditorStatusBar from './EditorStatusBar.vue'
+import EntryTagChips from './EntryTagChips.vue'
+import { useEntryTagEditor } from '../../composables/useEntryTagEditor'
 import EditorContextMenu from '../editor/EditorContextMenu.vue'
 import MediaViewer from '../media/MediaViewer.vue'
 import MediaGrid from '../media/MediaGrid.vue'
@@ -78,12 +54,9 @@ import {
   decryptEntry,
   encryptionStatus,
 } from '../../api/encryption'
-import {
-  isoToDDMMYYYYInput,
-  maskDDMMYYYY,
-  parseDDMMYYYY,
-  todayIsoKey,
-} from '../../composables/useFormat'
+import { todayIsoKey } from '../../composables/useFormat'
+import { useMaskedDateInput } from '../../composables/useMaskedDateInput'
+import { useEntryDraftMirror } from '../../composables/useEntryDraftMirror'
 import { useTtsStore } from '../../stores/tts'
 import { useDragDrop } from '../../composables/useDragDrop'
 import { useLocalStorage } from '@vueuse/core'
@@ -149,52 +122,13 @@ const tagIds = ref<number[]>([])
 const entryDate = ref('')
 // Masked dd-mm-yyyy mirror of entryDate — the journal's date display standard.
 // entryDate stays ISO (API contract); dateDisplay is what the user edits.
-const dateDisplay = ref('')
-const dateInvalid = ref(false)
-
-/** Keep the dd-mm-yyyy mask while typing (maskDDMMYYYY) and mirror to ISO. */
-function onDateInput(e: Event) {
-  const el = e.target as HTMLInputElement
-  const masked = maskDDMMYYYY(el.value)
-  // Digits before the caret in the raw value (read BEFORE the mask rewrites
-  // el.value): the caret is then placed after the same digit count in the
-  // masked text, so editing a middle digit — the month — stays where the
-  // edit happened instead of jumping to the end.
-  const digitsBefore = el.value
-    .slice(0, el.selectionStart ?? el.value.length)
-    .replace(/\D/g, '').length
-  dateDisplay.value = masked
-  nextTick(() => {
-    el.selectionStart = el.selectionEnd = maskedDateCaret(masked, digitsBefore)
-  })
-  const iso = parseDDMMYYYY(masked)
-  if (iso) {
-    entryDate.value = iso
-    dateInvalid.value = false
-  } else if (masked.replace(/\D/g, '').length === 8) {
-    dateInvalid.value = true // complete but not a real calendar date
-  }
-}
-
-function onDateBlur() {
-  const iso = parseDDMMYYYY(dateDisplay.value)
-  if (iso) {
-    entryDate.value = iso
-    dateInvalid.value = false
-    dateDisplay.value = isoToDDMMYYYYInput(iso)
-  } else if (dateDisplay.value.trim()) {
-    dateInvalid.value = true
-  } else {
-    dateInvalid.value = false
-  }
-}
-
-/** Programmatic entryDate setter (load paths): keep the mask in sync. */
-function setEntryDate(iso: string) {
-  entryDate.value = iso
-  dateDisplay.value = isoToDDMMYYYYInput(iso)
-  dateInvalid.value = false
-}
+const {
+  dateDisplay,
+  dateInvalid,
+  onDateInput,
+  onDateBlur,
+  setDate: setEntryDate,
+} = useMaskedDateInput(entryDate)
 // ── Mood (spec §9 ED10) ──
 // No mood selector in the editor anymore, but the field still round-trips:
 // `mood` is loaded from the entry and re-sent on save so an existing value
@@ -318,64 +252,9 @@ actions.paragraph = () => {
 
 // ── Tags are explicit (managed in the chip row at the bottom of the editor)
 //    and sent as tag_ids on save — a #token in the body is plain text. ──
-const tagsStore = useTagsStore()
-if (!tagsStore.tags.length) void tagsStore.fetchTree()
-const entryTagChips = computed(() =>
-  tagIds.value.flatMap((id) => {
-    const t = tagsStore.tags.find((x) => x.id === id)
-    return t ? [t] : []
-  }),
-)
-const tagQuery = ref('')
-const tagMenuActive = ref(false)
-const tagMenuIndex = ref(0)
-// Existing tags matching the query, minus already-chosen ones.
-const tagMenuRows = computed(() => {
-  const q = tagQuery.value.trim().toLowerCase()
-  return tagsStore.tags
-    .filter((t) => !tagIds.value.includes(t.id))
-    .filter((t) => !q || t.name.toLowerCase().includes(q))
-    .slice(0, 6)
-})
-async function addTag(name: string) {
-  const clean = name.trim().replace(/^#/, '')
-  if (!clean) return
-  const existing = tagsStore.tags.find((t) => t.name.toLowerCase() === clean.toLowerCase())
-  let id = existing?.id
-  if (id == null) {
-    try {
-      const created = await tagsStore.createTag({ name: clean })
-      if (created) id = created.id
-    } catch {
-      toast.error(`Couldn't create tag "${clean}"`)
-      return
-    }
-  }
-  if (id == null || tagIds.value.includes(id)) return
-  tagIds.value = [...tagIds.value, id]
-  markChanged()
-  tagQuery.value = ''
-  tagMenuActive.value = false
-  tagMenuIndex.value = 0
-}
-function removeTag(id: number) {
-  tagIds.value = tagIds.value.filter((t) => t !== id)
-  markChanged()
-}
-function onTagQueryKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter' && tagMenuRows.value.length) {
-    e.preventDefault()
-    void addTag(tagMenuRows.value[tagMenuIndex.value]?.name ?? tagQuery.value)
-  } else if (e.key === 'Escape') {
-    tagMenuActive.value = false
-  } else if (e.key === 'ArrowDown') {
-    e.preventDefault()
-    tagMenuIndex.value = Math.min(tagMenuIndex.value + 1, tagMenuRows.value.length - 1)
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault()
-    tagMenuIndex.value = Math.max(tagMenuIndex.value - 1, 0)
-  }
-}
+const tagEditor = useEntryTagEditor(tagIds, () => markChanged())
+const { addTag } = tagEditor
+
 function onEditorInput() {
   onInput()
 }
@@ -421,6 +300,9 @@ const {
   createEntry: (data) => entries.createEntry(data),
   updateEntry: (id, data) => entries.updateEntry(id, data),
   setEditingEntryId: (id) => {
+    // An autosave just created the entry: the new-entry draft is persisted
+    // now, so drop it before the id moves (the manual save does the same).
+    discardDraft()
     ui.editingEntryId = id
   },
 })
@@ -465,7 +347,11 @@ function snapshot(saved?: { body: string; title: string | null; tagIds: number[]
   dirty.value = false
   ui.editorIsDirty = false
   // Content just persisted — it is the new crash-recovery baseline.
-  draftBaseline = { title: savedTitle, body: saved?.body ?? body.value }
+  drafts.setBaseline(savedTitle, saved?.body ?? body.value)
+  // After a save (manual or autosave), a mirror written before it is stale —
+  // drop it, or refresh it with keystrokes typed mid-request, so a later load
+  // can't offer outdated text as "recovery".
+  if (saved) drafts.syncAfterSave()
 }
 
 function isDirty(): boolean {
@@ -481,116 +367,22 @@ function isDirty(): boolean {
 // ── Modal prompt (spec §9 ED9 — native window.prompt is banned here) ──
 // One small in-editor dialog serves the credential/title prompts: entry title
 // on create, encryption passphrases. Resolves null on cancel.
-interface PromptRequest {
-  title: string
-  message?: string
-  placeholder?: string
-  password?: boolean
-}
-const promptReq = ref<PromptRequest | null>(null)
-const promptValue = ref('')
-const promptInput = ref<HTMLInputElement | null>(null)
-let promptResolve: ((value: string | null) => void) | null = null
-
+const promptDialog = ref<InstanceType<typeof PromptDialog> | null>(null)
 function askPrompt(req: PromptRequest): Promise<string | null> {
-  promptValue.value = ''
-  promptReq.value = req
-  void nextTick(() => promptInput.value?.focus())
-  return new Promise((resolve) => {
-    promptResolve = resolve
-  })
-}
-function submitPrompt() {
-  const value = promptValue.value
-  promptReq.value = null
-  promptResolve?.(value)
-  promptResolve = null
-}
-function cancelPrompt() {
-  promptReq.value = null
-  promptResolve?.(null)
-  promptResolve = null
+  return promptDialog.value?.ask(req) ?? Promise.resolve(null)
 }
 
-// ── Crash-recovery draft (spec §9 ED11) ──
-// Same contract as the notes editor's crash mirror: a debounced localStorage
-// mirror, restore/discard prompt, encrypted bodies never mirrored, clean
-// saves/closes discard the draft — only unclean exits offer restore. It lives
-// in this file (not useDraftRecovery) because the journal editor stays mounted
-// across entries: the mirror is per-entry, rescan runs on every load, and the
-// close path here must suppress the unmount flush.
-const ENTRY_DRAFTS_KEY = 'lifelogr-entry-drafts'
-interface EntryDraft {
-  title: string
-  body: string
-  savedAt: number
-}
-const pendingDraft = ref<EntryDraft | null>(null)
-let draftBaseline = { title: '', body: '' }
-let draftTimer: ReturnType<typeof setTimeout> | null = null
-/** Set by close() so the unmount flush can't resurrect a discarded draft. */
-let draftCleanExit = false
-
-function draftId(): string {
-  return String(ui.editingEntryId ?? -1)
-}
-function readDrafts(): Record<string, EntryDraft> {
-  try {
-    const raw = localStorage.getItem(ENTRY_DRAFTS_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, EntryDraft>)
-      : {}
-  } catch {
-    return {} // corrupt/unavailable storage must never block the editor
-  }
-}
-function writeDraft(id: string, draft: EntryDraft | null) {
-  try {
-    const all = readDrafts()
-    if (draft) all[id] = draft
-    else delete all[id]
-    localStorage.setItem(ENTRY_DRAFTS_KEY, JSON.stringify(all))
-  } catch {
-    /* quota / privacy mode — keep writing */
-  }
-}
-function draftIsUnsaved(): boolean {
-  return (
-    title.value !== draftBaseline.title || body.value !== draftBaseline.body
-  )
-}
-/** Mirror the buffers now (no debounce) — before a buffer swap / unmount.
- *  Takes the id explicitly: callers that flush a *switching-out* entry run
- *  after ui.editingEntryId already moved, so the default would misfile the
- *  outgoing buffers under the incoming entry's key. */
-function flushDraft(id: string = draftId()) {
-  if (isEncrypted.value || !draftIsUnsaved()) return
-  if (!title.value && !body.value) return
-  writeDraft(id, {
-    title: title.value,
-    body: body.value,
-    savedAt: Date.now(),
-  })
-}
-/** Called after the buffers are (re)loaded or saved — this is the baseline the
- *  differ compares against, so a stored draft that matches it is not a loss. */
-function rescanDraft() {
-  draftBaseline = { title: title.value, body: body.value }
-  if (isEncrypted.value) {
-    writeDraft(draftId(), null)
-    pendingDraft.value = null
-    return
-  }
-  const stored = readDrafts()[draftId()]
-  pendingDraft.value =
-    stored && (stored.title || stored.body) && draftIsUnsaved() ? stored : null
-}
-function discardDraft() {
-  pendingDraft.value = null
-  writeDraft(draftId(), null)
-}
+// ── Crash-recovery draft (spec §9 ED11) ── (useEntryDraftMirror)
+const drafts = useEntryDraftMirror({
+  entryId: () => ui.editingEntryId,
+  title,
+  body,
+  encrypted: () => isEncrypted.value,
+})
+const { pendingDraft } = drafts
+const flushDraft = drafts.flush
+const rescanDraft = drafts.rescan
+const discardDraft = drafts.discard
 function restoreDraft() {
   const draft = pendingDraft.value
   if (!draft) return
@@ -601,17 +393,6 @@ function restoreDraft() {
   pushHistory()
   void nextTick(() => textarea.value?.focus())
 }
-// Debounced mirror while typing (covers the autosave window — a crash between
-// keystroke and persisted entry must not lose more than a few seconds).
-watch([title, body], () => {
-  if (draftTimer) clearTimeout(draftTimer)
-  draftTimer = setTimeout(() => {
-    draftTimer = null
-    if (pendingDraft.value) return // prompt unresolved — don't overwrite it
-    if (draftIsUnsaved()) flushDraft()
-    else writeDraft(draftId(), null) // saved/undone → mirror obsolete
-  }, 1000)
-})
 
 // ── Undo / Redo history ── (extracted to useEditorHistory composable)
 // ── Find & Replace ── (extracted to useFindReplace composable)
@@ -858,10 +639,9 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('click', onWindowClick)
   window.removeEventListener('beforeunload', beforeUnloadGuard)
-  if (draftTimer) clearTimeout(draftTimer)
   // Unclean exit → keep the mirror fresh; a clean close() already discarded it
-  // and flags draftCleanExit so this flush can't resurrect the draft (ED11).
-  if (!draftCleanExit) flushDraft()
+  // and marked a clean exit so this flush can't resurrect the draft (ED11).
+  drafts.dispose()
   // The buffers die with the component — a stale shared dirty flag would make
   // the router guard prompt for edits that no longer exist anywhere.
   ui.editorIsDirty = false
@@ -920,10 +700,13 @@ function onContextMenu(e: MouseEvent) {
 
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  // A modal (ConfirmDialog's hotkey) already handled this Esc — e.g. dismissing
+  // the recovery or delete prompt — so it must not also close the editor.
+  if (e.defaultPrevented) return
 
   // Close active overlays in priority order
-  if (promptReq.value) {
-    cancelPrompt()
+  if (promptDialog.value?.isOpen()) {
+    promptDialog.value.cancel()
     return
   }
   if (showDeleteConfirm.value) {
@@ -1123,7 +906,7 @@ async function save(): Promise<boolean> {
 
 function close() {
   // A deliberate close is a clean exit — discard the crash draft (ED11).
-  draftCleanExit = true
+  drafts.markCleanExit()
   discardDraft()
   entries.refreshAll()
   ui.startEditing(null)
@@ -1698,56 +1481,7 @@ async function applySuggestedTag(name: string) {
 
     <!-- Tags, pinned at the bottom of the entry: the chip row IS the tag
          editor (explicit tags — a #token in the body is plain text) -->
-    <div
-      v-if="!focusMode && !isEncrypted"
-      class="flex flex-wrap items-center gap-1.5 px-3 pt-2 border-t border-border"
-    >
-      <span
-        v-for="t in entryTagChips"
-        :key="t.id"
-        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent/15 text-accent"
-        >#{{ t.name
-        }}<button
-          class="hover:text-text-primary cursor-pointer"
-          :aria-label="`Remove tag ${t.name}`"
-          title="Remove tag"
-          @click="removeTag(t.id)"
-        >
-          <X :size="10" /></button
-      ></span>
-      <div class="relative inline-flex items-center">
-        <input
-          v-model="tagQuery"
-          class="w-24 px-2 py-0.5 rounded-full text-[11px] bg-surface-hover text-text-primary placeholder:text-text-muted/70 outline-none focus:ring-1 focus:ring-accent/50"
-          placeholder="+ tag"
-          aria-label="Add tag"
-          @focus="tagMenuActive = true; tagMenuIndex = 0"
-          @blur="tagMenuActive = false"
-          @input="tagMenuIndex = 0"
-          @keydown="onTagQueryKeydown"
-        />
-        <div
-          v-if="tagMenuActive && tagMenuRows.length"
-          class="absolute bottom-full left-0 mb-1 bg-surface border border-border rounded-lg shadow-xl p-1 z-50 min-w-40"
-          role="listbox"
-          aria-label="Tag suggestions"
-        >
-          <button
-            v-for="(row, i) in tagMenuRows"
-            :key="row.id"
-            type="button"
-            role="option"
-            :aria-selected="i === tagMenuIndex"
-            class="block w-full text-left px-2 py-1 rounded text-[11px] cursor-pointer transition-colors"
-            :class="i === tagMenuIndex ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:bg-surface-hover'"
-            @mousedown.prevent="addTag(row.name)"
-            @mousemove="tagMenuIndex = i"
-          >
-            #{{ row.name }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <EntryTagChips v-if="!focusMode && !isEncrypted" :editor="tagEditor" />
 
     <!-- Status bar + Bottom controls -->
     <div class="border-t border-border" v-if="!focusMode">
@@ -2010,42 +1744,7 @@ async function applySuggestedTag(name: string) {
     />
 
     <!-- Title / passphrase prompt (spec §9 ED9 — no native window.prompt) -->
-    <div
-      v-if="promptReq"
-      class="fixed inset-0 z-[220] flex items-center justify-center bg-black/50"
-      @click.self="cancelPrompt"
-    >
-      <div class="bg-surface rounded-lg shadow-xl w-80 border border-border p-4">
-        <h3 class="text-sm font-semibold text-text-primary mb-2">
-          {{ promptReq.title }}
-        </h3>
-        <p v-if="promptReq.message" class="text-xs text-text-secondary mb-3">
-          {{ promptReq.message }}
-        </p>
-        <input
-          ref="promptInput"
-          v-model="promptValue"
-          :type="promptReq.password ? 'password' : 'text'"
-          :placeholder="promptReq.placeholder ?? ''"
-          class="w-full bg-surface-hover border border-border rounded px-2 py-1.5 text-xs text-text-primary outline-none focus:border-accent mb-3"
-          @keydown.enter.prevent="submitPrompt"
-        />
-        <div class="flex justify-end gap-2">
-          <button
-            class="px-3 py-1.5 rounded text-xs text-text-secondary hover:text-text-primary cursor-pointer"
-            @click="cancelPrompt"
-          >
-            Cancel
-          </button>
-          <button
-            class="px-3 py-1.5 rounded bg-accent text-white text-xs cursor-pointer hover:bg-accent-hover transition-colors"
-            @click="submitPrompt"
-          >
-            OK
-          </button>
-        </div>
-      </div>
-    </div>
+    <PromptDialog ref="promptDialog" />
 
     <!-- Context Menu / AI Result Panel -->
     <EditorContextMenu
