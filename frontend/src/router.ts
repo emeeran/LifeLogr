@@ -6,18 +6,26 @@ import { isMobile } from './utils/runtime'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    // Mobile lands on the timeline (capture-first, PRD §8); desktop keeps the calendar.
-    { path: '/', redirect: isMobile ? '/timeline' : '/calendar' },
+    // Both profiles land on the calendar — the desktop's Journal view is
+    // the month grid (capture-first on mobile via the day cells + FAB).
+    { path: '/', redirect: '/calendar' },
     {
       path: '/calendar',
       name: 'calendar',
       component: () => import('./components/calendar/CalendarGrid.vue'),
     },
-    {
-      path: '/timeline',
-      name: 'timeline',
-      component: () => import('./components/timeline/TimelineView.vue'),
-    },
+    // Mobile has one journal surface (the calendar grid) — /timeline
+    // REDIRECTS to /calendar, so the route NAME lands on 'calendar' and
+    // the FAB/active-view sync follows. Desktop keeps the list view.
+    ...(isMobile
+      ? [{ path: '/timeline', redirect: '/calendar' }]
+      : [
+          {
+            path: '/timeline',
+            name: 'timeline',
+            component: () => import('./components/timeline/TimelineView.vue'),
+          },
+        ]),
     {
       path: '/notes',
       name: 'notes',
