@@ -1333,11 +1333,17 @@ fn sync_engine_review_round_fixes() {
     )
     .expect("phone edit");
     {
+        // A timestamp strictly NEWER than the phone's just-written row —
+        // computed from now (a fixed date expired once the wall clock
+        // passed it, flaking CI).
+        let newer = (chrono::Local::now().naive_local() + chrono::Duration::hours(1))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let mut d = desktop.borrow_mut();
         for x in d.entities.get_mut("entries").unwrap() {
             if x["uuid"].as_str() == Some("entry-one-uuid") {
                 x["body"] = json!("desktop's claim");
-                x["updated_at"] = json!("2026-12-05 12:00:00");
+                x["updated_at"] = json!(newer);
             }
         }
     }
@@ -1727,4 +1733,53 @@ fn applock_encryption_notify_and_wipe() {
     assert_eq!(pairing, 0, "the pairing settings are gone");
     let st = sync_cmd(&store, &transport, "applock_is_set", json!({}));
     assert_eq!(st["is_set"], true, "the app lock survives the wipe");
+}
+
+#[test]
+fn notes_search_command_roundtrip() {
+    let store = Store::open_in_memory().expect("store opens");
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "Chai recipe", "body": "Steep the leaves #tea" } }),
+    )
+    .expect("note");
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "Other", "body": "unrelated" } }),
+    )
+    .expect("note2");
+
+    // FTS path: full-word matches.
+    let hits = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_search",
+        &json!({ "q": "chai", "offset": 0, "limit": 20 }),
+    )
+    .expect("search");
+    assert_eq!(hits["total"], 1);
+    assert_eq!(hits["items"][0]["title"], "Chai recipe");
+    assert!(hits["items"][0]["body_snippet"]
+        .as_str()
+        .unwrap()
+        .contains("Steep"));
+
+    // Substring the tokenizer can't match → LIKE fallback.
+    let hits = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_search",
+        &json!({ "q": "recip", "offset": 0, "limit": 20 }),
+    )
+    .expect("partial");
+    assert_eq!(hits["total"], 1, "substring matches the note");
+
+    // Validation: empty q.
+    let err = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_search",
+        &json!({ "q": "  ", "offset": 0, "limit": 20 }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422);
 }

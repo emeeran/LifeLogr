@@ -166,6 +166,15 @@ fn templates_create(store: State<'_, Store>, payload: Value) -> R {
 // ── Notes (Notes tab: rail, list, editor with tabbed pages) ─────────────────
 
 #[tauri::command]
+fn notes_search(store: State<'_, Store>, q: String, offset: i64, limit: i64) -> R {
+    dispatch_via(
+        &store,
+        "notes_search",
+        json!({ "q": q, "offset": offset, "limit": limit }),
+    )
+}
+
+#[tauri::command]
 fn notes_list(
     store: State<'_, Store>,
     offset: i64,
@@ -407,6 +416,7 @@ pub fn run() {
             templates_list,
             templates_create,
             notes_list,
+            notes_search,
             notes_get,
             notes_create,
             notes_update,

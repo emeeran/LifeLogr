@@ -1025,7 +1025,7 @@ onUnmounted(() => {
 })
 
 // Exposed so a parent (e.g. NotesView) can guard note-level switching.
-defineExpose({ isDirty })
+defineExpose({ isDirty, saveNow })
 </script>
 
 <template>
