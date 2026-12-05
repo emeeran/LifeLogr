@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.jobs import jobs
 from app.models.entry import Entry
-from app.routers.entries import _run_entry_import
+from app.services.entry_import_service import run_entry_import
 
 from tests.helpers.diarium_diary import build_diary
 
@@ -59,7 +59,7 @@ ENTRIES = [
 class TestEntryImportProgress:
     async def test_phases_and_rows(self, db_session: AsyncSession) -> None:
         events, report = _collector()
-        result = await _run_entry_import(db_session, ENTRIES, skip_duplicates=False, report=report)
+        result = await run_entry_import(db_session, ENTRIES, skip_duplicates=False, report=report)
 
         assert result["imported"] == 3
         assert result["skipped"] == 0

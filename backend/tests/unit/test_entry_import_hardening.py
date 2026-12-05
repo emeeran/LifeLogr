@@ -210,17 +210,17 @@ class TestImportHardening:
             # instead make a genuinely oversized member and cap it via monkeypatch
             # of the module constant in the second half of this test.
             zf.writestr("huge.md", "x" * (200 * 1024))
-        from app.routers import entries as entries_mod
+        from app.services import entry_import_service as import_mod
 
-        original = entries_mod._MAX_IMPORT_MEMBER_BYTES
-        entries_mod._MAX_IMPORT_MEMBER_BYTES = 1024
+        original = import_mod.MAX_IMPORT_MEMBER_BYTES
+        import_mod.MAX_IMPORT_MEMBER_BYTES = 1024
         try:
             r = await client.post(
                 "/api/v1/entries/import/file",
                 files={"file": ("vault.zip", buf.getvalue(), "application/zip")},
             )
         finally:
-            entries_mod._MAX_IMPORT_MEMBER_BYTES = original
+            import_mod.MAX_IMPORT_MEMBER_BYTES = original
         assert r.status_code == 413
         assert "Archive member" in r.json()["detail"]
 
