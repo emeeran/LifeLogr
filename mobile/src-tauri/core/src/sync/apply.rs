@@ -758,3 +758,35 @@ pub fn apply_tombstones(conn: &Connection, tombstones: &[Value]) -> Result<u64, 
     }
     Ok(n)
 }
+
+/// Entity → the parent entities its rows FK into (from the fks registry) —
+/// used by the pull to skip dependents of an entity skipped this run, so
+/// children don't apply against a missing parent with nulled FKs.
+const DEPENDENTS: &[(&str, &[&str])] = &[
+    (
+        "entries",
+        &[
+            "entry_tags",
+            "media",
+            "voice_recordings",
+            "tasks",
+            "entry_events",
+            "entry_prompts",
+            "entry_sentiments",
+        ],
+    ),
+    ("notes", &["note_pages", "note_tags", "note_media"]),
+    ("tags", &["entry_tags", "note_tags"]),
+    ("note_folders", &["notes"]),
+    ("templates", &["entries"]),
+    ("media", &["voice_recordings"]),
+    ("tasks", &["tasks"]),
+];
+
+/// True when `entity` FKs into any entity skipped this run.
+pub fn depends_on_skipped(entity: &str, skipped: &[&'static str]) -> bool {
+    DEPENDENTS
+        .iter()
+        .filter(|(parent, _)| skipped.contains(parent))
+        .any(|(_, deps)| deps.contains(&entity))
+}

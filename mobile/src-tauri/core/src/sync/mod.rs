@@ -416,25 +416,40 @@ fn run_now(
         }
     }
 
-    let (pulled, tombstones) = if engine.cfg.bootstrapped {
+    let (pulled, tombstones, skipped) = if engine.cfg.bootstrapped {
         pull_all(store, &mut engine)?
     } else {
+        // An older desktop can 500 mid-bootstrap (the junction pagination
+        // fix is desktop-side) — bootstrap degrades internally to the
+        // keyset pull: counts and FK-pending rows are preserved, and every
+        // entity that did not bootstrap keeps its empty cursor and re-pulls.
         bootstrap(store, &mut engine)?
     };
     let pushed = push::drain(store, &mut engine)?;
     let media_items = media::reconcile_manifest(store, &mut engine)?;
 
-    // Retry the FK-pending rows from this run now that every entity page
-    // has landed (the second pass nulls still-missing FKs).
     let conn = store.conn();
     set_setting(&conn, "sync.bootstrapped", "1")?;
     set_setting(
         &conn,
         "sync.last_result",
-        &format!(
-            "ok: pulled {}, pushed {}, tombstones {}, media {}",
-            pulled, pushed, tombstones, media_items
-        ),
+        &if skipped.is_empty() {
+            format!(
+                "ok: pulled {}, pushed {}, tombstones {}, media {}",
+                pulled, pushed, tombstones, media_items
+            )
+        } else {
+            // A partial run must never read as a clean success — the
+            // skipped entities retry on the next sync.
+            format!(
+                "partial (skipped {}): pulled {}, pushed {}, tombstones {}, media {}",
+                skipped.join(", "),
+                pulled,
+                pushed,
+                tombstones,
+                media_items
+            )
+        },
     )?;
     log_sync(
         &conn,
@@ -454,9 +469,13 @@ fn run_now(
 
 /// Keyset pull for every entity: page until the desktop returns an empty
 /// page, advancing the cursor only after the page applies.
-fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError> {
+fn pull_all(
+    store: &Store,
+    engine: &mut Engine,
+) -> Result<(u64, u64, Vec<&'static str>), WireError> {
     let mut pulled = 0u64;
     let mut tombstones = 0u64;
+    let mut skipped: Vec<&'static str> = Vec::new();
     // FK-pending rows per entity — retried once after every entity has
     // paged (the parent may arrive in a LATER entity of this same run).
     let mut pending: Vec<(&'static str, Vec<Value>)> = Vec::new();
@@ -474,10 +493,40 @@ fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError>
                 let conn = store.conn();
                 sync_cursor(&conn, "__tombstones")
             };
-            let resp = engine.call(
+            // A skipped parent's dependents skip too: applying children
+            // against a missing parent nulls their FKs (the shape heals on
+            // the parent's next change, but links land broken).
+            if apply::depends_on_skipped(entity, &skipped) {
+                log_sync(
+                    &store.conn(),
+                    "pull-skip",
+                    entity,
+                    0,
+                    "parent entity was skipped this run",
+                )?;
+                skipped.push(entity);
+                continue;
+            }
+            let resp = match engine.call(
                 "changes",
                 &json!({ "cursor": cursor, "entity": entity, "tombstone_cursor": tomb_cursor }),
-            )?;
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    // Per-entity resilience: an older desktop may not serve
+                    // this entity (400) or may 500 on it — one bad entity
+                    // must not fail the whole sync run.
+                    log_sync(
+                        &store.conn(),
+                        "pull-skip",
+                        entity,
+                        0,
+                        &format!("entity skipped: {e}"),
+                    )?;
+                    skipped.push(entity);
+                    break;
+                }
+            };
             let items = resp
                 .get("items")
                 .and_then(Value::as_array)
@@ -551,12 +600,15 @@ fn pull_all(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError>
         }
         tx.commit().map_err(WireError::from)?;
     }
-    Ok((pulled, tombstones))
+    Ok((pulled, tombstones, skipped))
 }
 
 /// First sync: the logical JSON dump, `after_id`-paginated per entity (the
 /// delete-proof mode the desktop documents for Phase E).
-fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError> {
+fn bootstrap(
+    store: &Store,
+    engine: &mut Engine,
+) -> Result<(u64, u64, Vec<&'static str>), WireError> {
     let resp = engine.call("bootstrap/manifest", &json!({}))?;
     let entities = resp
         .get("entities")
@@ -566,7 +618,16 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
     let mut pulled = 0u64;
     // FK-pending rows per entity — retried once after every entity paged.
     let mut pending: Vec<(&'static str, Vec<Value>)> = Vec::new();
+    // Set when a bootstrap page fails: degrade to the keyset pull for every
+    // entity that never bootstrapped (older desktops 500 on junction
+    // pages; /changes works on every version since v1).
+    let mut fallback = false;
     for entity in apply::APPLY_ORDER {
+        if fallback {
+            // Remaining entities keep their (empty) cursor — the pull
+            // below fetches them.
+            break;
+        }
         let count = entities.get(*entity).and_then(Value::as_i64).unwrap_or(0);
         if count == 0 {
             let conn = store.conn();
@@ -581,7 +642,20 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
             if let Some(a) = after_id {
                 payload["after_id"] = json!(a);
             }
-            let resp = engine.call(&format!("bootstrap/{entity}"), &payload)?;
+            let resp = match engine.call(&format!("bootstrap/{entity}"), &payload) {
+                Ok(r) => r,
+                Err(e) => {
+                    log_sync(
+                        &store.conn(),
+                        "bootstrap-fallback",
+                        entity,
+                        0,
+                        &format!("bootstrap page failed ({e}); degrading to keyset pull"),
+                    )?;
+                    fallback = true;
+                    break;
+                }
+            };
             let items = resp
                 .get("items")
                 .and_then(Value::as_array)
@@ -624,6 +698,8 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
             pending.push((entity, entity_pending));
         }
     }
+    // The FK-pending retry runs BEFORE any fallback so buffered rows are
+    // never dropped (their entities' cursors already advanced).
     if !pending.is_empty() {
         let mut guard = store.conn();
         let tx = guard.transaction().map_err(WireError::from)?;
@@ -640,7 +716,12 @@ fn bootstrap(store: &Store, engine: &mut Engine) -> Result<(u64, u64), WireError
         }
         tx.commit().map_err(WireError::from)?;
     }
-    Ok((pulled, 0))
+    if fallback {
+        // The counts from the bootstrap so far carry into the pull's.
+        let (p, t, skipped) = pull_all(store, engine)?;
+        return Ok((pulled + p, t, skipped));
+    }
+    Ok((pulled, 0, Vec::new()))
 }
 
 fn sync_cursor(conn: &rusqlite::Connection, entity: &str) -> String {
