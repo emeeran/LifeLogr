@@ -54,7 +54,7 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
   files are unlinked only during permanent purge and only **after** the DB commit.
 - **Inline migrations, no Alembic.** Schema evolution lives in
   `backend/app/core/database.py` and must be idempotent on every boot.
-- **Version parity.** Five version sources move together via `make bump`; docs
+- **Version parity.** Seven version sources move together via `make bump`; docs
   version strings must match `frontend/package.json` (`make check-version`,
   `make docs-check`).
 - **No silent failures.** Never write `except: pass`; log with context.
@@ -153,9 +153,9 @@ Frequently used variables:
 | `make fe-lint` | ESLint over `src` and `tests` |
 | `make fe-build` | Production SPA build |
 | `make check` | Everything CI runs: backend lint+tests, frontend typecheck+tests+lint |
-| `make check-version` | The five version sources agree |
+| `make check-version` | The seven version sources agree |
 | `make docs-check` | Docs version strings match `frontend/package.json` |
-| `make bump V=x.y.z` | Bump all five version sources |
+| `make bump V=x.y.z` | Bump all seven version sources |
 | `make clean` | Remove Python caches |
 
 ---
@@ -705,11 +705,12 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 Full checklist: [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
-### The five version sources
+### The seven version sources
 
 `frontend/package.json` (source of truth for gates), `backend/pyproject.toml`,
 `backend/app/core/config.py` (`APP_VERSION`), `desktop/src-tauri/Cargo.toml`,
-`desktop/src-tauri/tauri.conf.json`.
+`desktop/src-tauri/tauri.conf.json`, `mobile/src-tauri/Cargo.toml`, and
+`mobile/src-tauri/tauri.conf.json` (the Android APK's `versionName`/`versionCode`).
 
 ---
 

@@ -11,18 +11,18 @@ Run everything CI runs, plus the two checks CI only partially covers:
 
 ```bash
 make check          # ruff + mypy (strict) + pytest + vue-tsc + vitest + eslint
-make check-version  # the five version sources agree
+make check-version  # the seven version sources agree
 make docs-check     # doc version strings match frontend/package.json
 ```
 
-`docs-check` exists because a past version bump updated the five version
+`docs-check` exists because a past version bump updated the version
 sources but not the docs, and the gate went red after the tag. `make bump`
 never edits docs — after bumping, update the version strings in
 `README.md`, `docs/ARCHITECTURE.md`, and `docs/manual/*` in the same commit.
 
 ## Cutting the release
 
-1. `make bump V=x.y.z` — never edit the five version sources by hand.
+1. `make bump V=x.y.z` — never edit the seven version sources by hand.
 2. Refresh the lockfiles if dependencies moved (`uv.lock`, `Cargo.lock` — both
    0.19.1 and 0.21.1 needed a follow-up lockfile-refresh commit).
 3. Move the changelog's `[Unreleased]` section to `## [x.y.z] — <date>`.

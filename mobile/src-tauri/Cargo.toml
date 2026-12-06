@@ -1,6 +1,6 @@
 [package]
 name = "lifelogr-mobile"
-version = "0.21.2"
+version = "0.22.1"
 edition = "2021"
 license = "MIT"
 description = "LifeLogr Android shell (Tauri v2) — typed wrappers over the on-device core"

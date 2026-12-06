@@ -148,7 +148,7 @@ jobs:
         # trash-and-shell = soft-delete restore + SPA shell routes.
         run: npm run test:e2e -- --reporter=line
 
-  # Version is duplicated in 4 source files (see `make bump`); fail the build on
+  # Version is duplicated in 7 source files (see `make bump`); fail the build on
   # drift so a manual edit to one can't ship a mismatched bundle.
   version-parity:
     runs-on: ubuntu-latest
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: All five version sources must agree
+      - name: All seven version sources must agree
         run: python scripts/check_version.py
       - name: Docs reference the release version
         run: make docs-check

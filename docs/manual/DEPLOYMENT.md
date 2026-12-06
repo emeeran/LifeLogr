@@ -335,7 +335,7 @@ The backend is bundled using `desktop/scripts/pyinstaller.spec`:
 Two workflows:
 
 - **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), frontend
-  lint/typecheck/unit/build, Playwright e2e, version parity across the five sources plus
+  lint/typecheck/unit/build, Playwright e2e, version parity across the seven sources plus
   `make docs-check`, `cargo check` on the Rust shell, **web-deb** packaging-script
   syntax + `shellcheck`, the **web-deb-build** job (manual dispatch: builds and validates
   the web `.deb` metadata), and **docker-build** (`docker build`, no push).
@@ -371,7 +371,7 @@ cd desktop && make build    # AppImage + .deb into src-tauri/target/release/bund
 ### Release Workflow
 
 ```bash
-# 1. Update version (all five sources at once)
+# 1. Update version (all seven sources at once)
 #   make bump V=x.y.z
 
 # 2. Commit and tag
