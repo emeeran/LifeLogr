@@ -26,16 +26,18 @@ pub trait SyncTransport {
     /// headers. Returns (status, content-type, response headers, bytes) —
     /// the headers carry the desktop's `X-Sync-Media-Sha256` digest the
     /// phone verifies.
-    fn get_binary(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String>;
+    fn get_binary(&self, url: &str, headers: &[(String, String)]) -> Result<BinaryReply, String>;
 }
+
+/// A raw binary transport reply: (status, content-type, headers, bytes).
+/// `MockTransport`'s default binary handler has this shape; naming it keeps
+/// the struct's default parameter readable (and clippy's type-complexity
+/// check quiet).
+pub type BinaryReply = (u16, String, Vec<(String, String)>, Vec<u8>);
 
 /// A `SyncTransport` that never leaves the process — the tests' fake
 /// desktop lives behind it.
-pub struct MockTransport<F, B = fn(&str, &[(String, String)]) -> (u16, String, Vec<(String, String)>, Vec<u8>)>
+pub struct MockTransport<F, B = fn(&str, &[(String, String)]) -> BinaryReply>
 where
     F: Fn(&str, &[(String, String)], &Value) -> (u16, Value),
 {
@@ -50,14 +52,21 @@ where
     pub fn new(handler: F) -> Self {
         Self {
             handler,
-            binary: |_, _| (404, "application/octet-stream".into(), Vec::new(), Vec::new()),
+            binary: |_, _| {
+                (
+                    404,
+                    "application/octet-stream".into(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            },
         }
     }
 
     /// Attach a binary handler so tests can exercise the media-pull path.
     pub fn with_binary<B>(self, binary: B) -> MockTransport<F, B>
     where
-        B: Fn(&str, &[(String, String)]) -> (u16, String, Vec<(String, String)>, Vec<u8>),
+        B: Fn(&str, &[(String, String)]) -> BinaryReply,
     {
         MockTransport {
             handler: self.handler,
@@ -69,7 +78,7 @@ where
 impl<F, B> SyncTransport for MockTransport<F, B>
 where
     F: Fn(&str, &[(String, String)], &Value) -> (u16, Value),
-    B: Fn(&str, &[(String, String)]) -> (u16, String, Vec<(String, String)>, Vec<u8>),
+    B: Fn(&str, &[(String, String)]) -> BinaryReply,
 {
     fn post_json(
         &self,
@@ -80,11 +89,7 @@ where
         Ok((self.handler)(url, headers, body))
     }
 
-    fn get_binary(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String> {
+    fn get_binary(&self, url: &str, headers: &[(String, String)]) -> Result<BinaryReply, String> {
         Ok((self.binary)(url, headers))
     }
 }

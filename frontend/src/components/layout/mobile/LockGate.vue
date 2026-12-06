@@ -42,9 +42,9 @@ async function unlock() {
 <template>
   <div v-if="locked" class="lock-gate" role="dialog" aria-label="App lock">
     <div class="lock-card">
-      <!-- The desktop's own brand mark — the lock gate is the app's first
-           screen, so it carries the real logo (not a generic icon). -->
-      <img src="/logo.png" alt="LifeLogr" class="lock-logo" />
+      <!-- The teal brand mark (the launcher icon's own design) — the lock
+           gate is the app's first screen, so it carries the brand logo. -->
+      <img src="/logo-teal.png" alt="LifeLogr" class="lock-logo" />
       <p class="lock-title">LifeLogr is locked</p>
       <input
         v-model="passcode"

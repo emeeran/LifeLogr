@@ -577,7 +577,7 @@ async fn wipe_device_data(app: tauri::AppHandle) -> R {
 // (PBKDF2 600k at pairing, scrypt at decryption) are deliberately slow.
 // ────────────────────────────────────────────────────────────────────────────
 
-use lifelogr_mobile_core::sync::transport::SyncTransport;
+use lifelogr_mobile_core::sync::transport::{BinaryReply, SyncTransport};
 
 mod noop_transport;
 use noop_transport::NoopTransport;
@@ -638,11 +638,7 @@ impl SyncTransport for HttpTransport {
         Ok((status, parsed))
     }
 
-    fn get_binary(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String> {
+    fn get_binary(&self, url: &str, headers: &[(String, String)]) -> Result<BinaryReply, String> {
         let mut req = self.client.get(url);
         for (k, v) in headers {
             req = req.header(k, v);
@@ -657,7 +653,11 @@ impl SyncTransport for HttpTransport {
         let resp_headers: Vec<(String, String)> = resp
             .headers()
             .iter()
-            .filter_map(|(k, v)| v.to_str().ok().map(|val| (k.as_str().to_string(), val.to_string())))
+            .filter_map(|(k, v)| {
+                v.to_str()
+                    .ok()
+                    .map(|val| (k.as_str().to_string(), val.to_string()))
+            })
             .collect();
         let ctype = resp
             .headers()
