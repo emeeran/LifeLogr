@@ -143,8 +143,14 @@ async def push(request: Request, x_sync_session: str = Header(default=""), db: A
 
 @router.post("/media/manifest")
 async def media_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    session_id, _payload = await _open_session_payload(request, x_sync_session, db)
-    return sync_service.seal_response(session_id, {"items": await sync_service.media_manifest(db)})
+    session_id, payload = await _open_session_payload(request, x_sync_session, db)
+    after_id = payload.get("after_id")
+    page = await sync_service.media_manifest(
+        db,
+        after_id=int(after_id) if after_id is not None else None,
+        limit=max(1, min(int(payload.get("limit", 500)), 500)),
+    )
+    return sync_service.seal_response(session_id, page)
 
 
 @router.post("/media/push")
@@ -271,5 +277,12 @@ async def media_pull(
     return Response(
         content=data,
         media_type=media_type,
-        headers={"X-Sync-Media-Uuid": uuid, "Accept-Ranges": "none"},
+        headers={
+            "X-Sync-Media-Uuid": uuid,
+            "Accept-Ranges": "none",
+            # The blob's digest: the phone verifies every pull (protocol §media:
+            # "chunk + sha256"). The raw-byte deviation dropped the sha256 —
+            # without it a corrupted transfer is stored as a good file.
+            "X-Sync-Media-Sha256": hashlib.sha256(data).hexdigest(),
+        },
     )

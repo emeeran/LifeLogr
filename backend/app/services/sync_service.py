@@ -176,6 +176,21 @@ def _rate_limited(key: str) -> bool:
     return False
 
 
+def _sweep_expired() -> None:
+    """Drop expired sessions/pairing windows (bounded memory on long uptimes)."""
+    global _active_pairing_id
+
+    now = time.monotonic()
+    for session_id, sess in list(_sessions.items()):
+        if now > sess["expires"]:
+            _sessions.pop(session_id, None)
+    for pairing_id, entry in list(_pairing_state.items()):
+        if now - entry["created"] > _PAIRING_WINDOW_SECONDS:
+            _pairing_state.pop(pairing_id, None)
+    if _active_pairing_id not in _pairing_state:
+        _active_pairing_id = None
+
+
 def _new_pairing_salt() -> str:
     return secrets.token_hex(16)
 
@@ -206,6 +221,8 @@ async def pair_init(db: AsyncSession, device_name: str, *, loopback: bool) -> di
     the desktop's screen.
     """
     global _active_pairing_id
+
+    _sweep_expired()
 
     if not loopback:
         for pid, entry in _pairing_state.items():
@@ -300,6 +317,7 @@ async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str)
 
 
 async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, proof: str) -> dict[str, Any]:
+    _sweep_expired()
     device = (await db.execute(select(SyncDevice).where(SyncDevice.id == device_id))).scalar_one_or_none()
     if device is None or device.revoked_at is not None:
         raise SyncError(401, "unknown or revoked device")
@@ -342,6 +360,7 @@ async def validate_session(
     """
     sess = _sessions.get(session_id)
     if sess is None or time.monotonic() > sess["expires"]:
+        _sessions.pop(session_id, None)
         raise SyncError(401, "session expired — reopen")
     device = (await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))).scalar_one()
     if device.revoked_at is not None:
@@ -361,6 +380,7 @@ async def open_session_envelope(
     """
     sess = _sessions.get(session_id)
     if sess is None or time.monotonic() > sess["expires"]:
+        _sessions.pop(session_id, None)
         raise SyncError(401, "session expired — reopen")
     device = (await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))).scalar_one()
     if device.revoked_at is not None:
@@ -609,24 +629,34 @@ async def changes(db: AsyncSession, cursor: str, entity: str,
             "tombstone_cursor": str(tomb_new)}
 
 
-async def media_manifest(db: AsyncSession) -> list[dict[str, Any]]:
-    rows = (
-        await db.execute(
-            select(Media.id, Media.uuid, Media.storage_path, Media.file_size, Media.media_type).where(
-                Media.uuid.is_not(None)
-            )
-        )
-    ).all()
-    return [
-        {
-            "id": r.id,
-            "uuid": r.uuid,
-            "storage_path": r.storage_path,
-            "size": r.file_size,
-            "media_type": r.media_type,
-        }
-        for r in rows
-    ]
+async def media_manifest(
+    db: AsyncSession, *, after_id: int | None = None, limit: int = 500
+) -> dict[str, Any]:
+    """One page of attachment identities for the phone's media reconcile.
+
+    Keyset-paged by ``id`` like ``bootstrap_entity``: a first sync of a large
+    library must not build (or hold) one list of every file.
+    """
+    stmt = select(
+        Media.id, Media.uuid, Media.storage_path, Media.file_size, Media.media_type
+    ).where(Media.uuid.is_not(None))
+    if after_id is not None:
+        stmt = stmt.where(Media.id > after_id)
+    rows = (await db.execute(stmt.order_by(Media.id).limit(limit))).all()
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "uuid": r.uuid,
+                "storage_path": r.storage_path,
+                "size": r.file_size,
+                "media_type": r.media_type,
+            }
+            for r in rows
+        ],
+        # Present only when the page is full, so the phone knows to ask again.
+        "next_after_id": rows[-1].id if len(rows) == limit else None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -979,19 +1009,27 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
     # apply bumps updated_at — comparing against the live value would mark
     # the second op a conflict against the phone's own earlier op.
     pre_batch_updated: dict[tuple[str, str], Any] = {}
+    loaded_rows: dict[tuple[str, str], Any] = {}
+    wanted: dict[str, set[str]] = defaultdict(set)
     for change in changes_in:
         entity = str(change.get("entity") or "")
         uuid_ = str(change.get("uuid") or "")
-        if entity in _SYNC_TABLES and uuid_:
-            row = (
-                await db.execute(
-                    select(_SYNC_TABLES[entity])
-                    .where(text(f"{entity}.uuid = :u"))
-                    .params({"u": uuid_})
-                )
-            ).scalar_one_or_none()
-            if row is not None:
-                pre_batch_updated[(entity, uuid_)] = getattr(row, "updated_at", None)
+        if entity in _FIELD_GROUPS and uuid_:
+            wanted[entity].add(uuid_)
+    # One lookup per entity per chunk instead of one per change: a 500-change
+    # batch used to cost ~500 SELECTs before any work was applied.
+    for entity, uuids in wanted.items():
+        model = _SYNC_TABLES[entity]
+        unique = list(uuids)
+        for start in range(0, len(unique), 400):
+            chunk = unique[start : start + 400]
+            rows = (
+                (await db.execute(select(model).where(model.uuid.in_(chunk)))).scalars().all()
+            )
+            for row in rows:
+                key = (entity, row.uuid)
+                pre_batch_updated[key] = row.updated_at
+                loaded_rows[key] = row
 
     results: list[dict[str, Any]] = []
     for change in changes_in:
@@ -1004,11 +1042,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
             results.append({"uuid": uuid_, "status": "rejected", "detail": "unsupported entity"})
             continue
         model = _SYNC_TABLES[entity]
-        row = (
-            await db.execute(
-                select(model).where(text(f"{entity}.uuid = :u")).params({"u": uuid_})
-            )
-        ).scalar_one_or_none()
+        row = loaded_rows.get((entity, uuid_))
         if row is None:
             if change.get("op") == "create":
                 allowed = {c for group in _FIELD_GROUPS[entity].values() for c in group}
@@ -1074,12 +1108,14 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     row.word_count = _word_count(body if isinstance(body, str) else None)
                 db.add(row)
                 await db.flush()
+                loaded_rows[(entity, uuid_)] = row
+                pre_batch_updated[(entity, uuid_)] = row.updated_at
                 results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
             else:
                 results.append({"uuid": uuid_, "status": "missing"})
             continue
 
-        desktop_updated = pre_batch_updated.get((entity, uuid_), getattr(row, "updated_at", None))
+        desktop_updated = pre_batch_updated.get((entity, uuid_))
         base_updated = base
         if desktop_updated is not None and base_updated and str(desktop_updated) > str(base_updated):
             # Both sides changed the same field group → conflict marker (§3):

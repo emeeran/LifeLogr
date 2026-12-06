@@ -10,6 +10,7 @@ import { openExternal } from '../../../utils/externalLink'
 import { useLocalStorage } from '@vueuse/core'
 import { useJobProgress } from '../../../composables/useJobProgress'
 import { useConfirm } from '../../../composables/useConfirm'
+import { formatBytes } from '../../../composables/useFormat'
 import type { JobState, JobStartResponse } from '../../../api/jobs'
 import type { BackupVerification } from '../../../api/backup'
 import OperationProgress from '../../common/OperationProgress.vue'
@@ -96,13 +97,6 @@ onUnmounted(() => stopJobWatch?.())
 const importing = ref(false)
 const verifying = ref(false)
 
-function formatBytesShort(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
-
 function reportVerification(report: BackupVerification): void {
   if (report.legacy) {
     emit(
@@ -119,7 +113,7 @@ function reportVerification(report: BackupVerification): void {
     emit(
       'toast',
       'success',
-      `Backup verified — ${report.files} file${report.files === 1 ? '' : 's'}, ${formatBytesShort(report.bytes)}, ${when}`,
+      `Backup verified — ${report.files} file${report.files === 1 ? '' : 's'}, ${formatBytes(report.bytes)}, ${when}`,
     )
     return
   }

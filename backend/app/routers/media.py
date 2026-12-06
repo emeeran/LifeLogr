@@ -27,7 +27,12 @@ from app.schemas.media import (
     MediaTimelineItem,
     MediaTimelineResponse,
 )
-from app.services.media_service import MediaService, media_file_response, spool_upload
+from app.services.media_service import (
+    MediaService,
+    _MEDIA_SECURITY_HEADERS,
+    media_file_response,
+    spool_upload,
+)
 from app.services.ocr_service import OcrLanguageUnavailable, ocr_image_bytes
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
@@ -225,9 +230,16 @@ async def get_media_thumbnail(media_id: int, db: AsyncSession = Depends(get_db))
     svc = MediaService(db)
     source, content_type = await svc.get_thumbnail(media_id)
     if isinstance(source, bytes):
-        return Response(source, media_type=content_type, headers={"Cache-Control": "no-store"})
+        return Response(
+            source,
+            media_type=content_type,
+            headers={"Cache-Control": "no-store", **_MEDIA_SECURITY_HEADERS},
+        )
     return FileResponse(
-        path=str(source), media_type=content_type, content_disposition_type="inline"
+        path=str(source),
+        media_type=content_type,
+        content_disposition_type="inline",
+        headers=_MEDIA_SECURITY_HEADERS,
     )
 
 

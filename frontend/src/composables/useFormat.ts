@@ -85,3 +85,16 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
+
+/** Human byte size with GB/TB support (settings backups, storage panels). */
+export function formatBytes(bytes: number): string {
+  if (bytes === 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  return `${parseFloat((bytes / 1024 ** i).toFixed(1))} ${units[i]}`
+}
+
+/** True for the bare "image" category or any full image/* MIME. */
+export function isImageType(t: string): boolean {
+  return t === 'image' || t.startsWith('image/')
+}

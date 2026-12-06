@@ -26,6 +26,39 @@ from app.services import sync_service
 from app.services.hashtag import extract_hashtags
 
 
+async def test_media_manifest_pages_by_id(db_session):
+    """A first sync must page the media manifest, not build one huge list."""
+    from datetime import date
+
+    from app.models.entry import Entry
+    from app.models.media import Media
+
+    entry = Entry(entry_date=date(2026, 1, 1), body="x")
+    db_session.add(entry)
+    await db_session.flush()
+    for i in range(3):
+        db_session.add(
+            Media(
+                entry_id=entry.id,
+                filename=f"{i}.png",
+                media_type="image",
+                file_size=1,
+                storage_path=f"images/{i}.png",
+            )
+        )
+    await db_session.commit()
+
+    first = await sync_service.media_manifest(db_session, limit=2)
+    assert [i["storage_path"] for i in first["items"]] == ["images/0.png", "images/1.png"]
+    assert first["next_after_id"] == first["items"][-1]["id"]
+
+    second = await sync_service.media_manifest(
+        db_session, after_id=first["next_after_id"], limit=2
+    )
+    assert [i["storage_path"] for i in second["items"]] == ["images/2.png"]
+    assert second["next_after_id"] is None
+
+
 async def test_pair_init_reuses_active_loopback_window_for_lan(db_session):
     # Module-global pairing state leaks across tests (windows live 300 s) —
     # reset so the LAN reuse finds THIS test's window, not a prior one's.

@@ -28,7 +28,7 @@ import {
   Maximize2,
 } from 'lucide-vue-next'
 import { mediaApi } from '../../api/media'
-import { formatFileSize } from '../../composables/useFormat'
+import { formatFileSize, isImageType } from '../../composables/useFormat'
 import { useModalFocus } from '../../composables/useModalFocus'
 import type { MediaResponse } from '../../types'
 
@@ -46,7 +46,6 @@ const emit = defineEmits<{ close: [] }>()
 
 const index = defineModel<number>('index', { default: 0 })
 
-const isImage = (type: string) => type === 'image' || type.startsWith('image/')
 const isVideo = (type: string) => type === 'video' || type.startsWith('video/')
 const isAudio = (type: string) => type === 'audio' || type.startsWith('audio/')
 
@@ -76,7 +75,7 @@ const FULL_RES_ZOOM = 2
 const displayUrl = computed(() => {
   if (
     !props.single &&
-    isImage(activeType.value) &&
+    isImageType(activeType.value) &&
     zoom.value <= FULL_RES_ZOOM
   )
     return current.value ? mediaApi.thumbUrl(current.value.id) : ''
@@ -93,7 +92,7 @@ const activeName = computed(() =>
 const typeLabel = computed(() => {
   const t = activeType.value
   if (!t) return ''
-  if (isImage(t)) return 'Image'
+  if (isImageType(t)) return 'Image'
   if (isVideo(t)) return 'Video'
   if (isAudio(t)) return 'Audio'
   return 'Document'
@@ -126,7 +125,7 @@ function zoomOut() {
 
 /** Zoomable in the viewer: images and videos (audio/docs have no frame). */
 const zoomable = computed(
-  () => isImage(activeType.value) || isVideo(activeType.value),
+  () => isImageType(activeType.value) || isVideo(activeType.value),
 )
 
 function onKey(e: KeyboardEvent) {
@@ -262,7 +261,7 @@ onUnmounted(() => {
     <template v-if="current || single">
       <!-- Image (zoom + pan) -->
       <img
-        v-if="isImage(activeType)"
+        v-if="isImageType(activeType)"
         :src="displayUrl"
         :alt="activeName"
         class="max-w-full max-h-[calc(100vh-7rem)] object-contain transition-transform duration-100"

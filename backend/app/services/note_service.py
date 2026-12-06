@@ -391,43 +391,21 @@ class NoteService:
         return page
 
     async def search(self, query: str, offset: int, limit: int) -> tuple[list[Note], int]:
-        """Full-text search via the notes_fts index (falls back to ILIKE on error)."""
-        from sqlalchemy import text as sa_text
+        """Full-text search via FTS5 (ILIKE only when the index is unusable)."""
+        from app.core.fts import fts_page_ids
 
-        # Sanitise the query for FTS5 MATCH (shared helper quotes each token).
-        from app.core.fts import sanitize_fts_query
-
-        fts_query = sanitize_fts_query(query)
-
-        try:
-            fts_sql = sa_text(
-                """
-                SELECT n.id FROM notes_fts fts
-                JOIN notes n ON n.id = fts.rowid
-                WHERE notes_fts MATCH :q AND n.is_deleted = 0
-                ORDER BY bm25(notes_fts)
-                LIMIT :lim OFFSET :off
-                """
+        page = await fts_page_ids(self.db, "notes", query, offset=offset, limit=limit)
+        if page is not None:
+            note_ids, total = page
+            if not note_ids:
+                return [], total
+            result = await self.db.execute(
+                select(Note).options(*_note_list_options()).where(Note.id.in_(note_ids))
             )
-            rows = (
-                await self.db.execute(fts_sql, {"q": fts_query, "lim": limit, "off": offset})
-            ).fetchall()
-            note_ids = [r[0] for r in rows]
-            if note_ids:
-                count_sql = sa_text(
-                    "SELECT COUNT(*) FROM notes_fts fts JOIN notes n ON n.id = fts.rowid "
-                    "WHERE notes_fts MATCH :q AND n.is_deleted = 0"
-                )
-                total = (await self.db.execute(count_sql, {"q": fts_query})).scalar_one()
-                result = await self.db.execute(
-                    select(Note).options(*_note_list_options()).where(Note.id.in_(note_ids))
-                )
-                note_map = {n.id: n for n in result.scalars().all()}
-                return [note_map[nid] for nid in note_ids if nid in note_map], total
-            # FTS returned 0 rows — fall through to ILIKE (e.g. triggers missing in test DB).
-        except Exception:
-            logger.warning("Note FTS search failed, falling back to ILIKE", exc_info=True)
+            note_map = {n.id: n for n in result.scalars().all()}
+            return [note_map[nid] for nid in note_ids if nid in note_map], total
 
+        # FTS index unavailable (triggers missing / corrupt) — ILIKE fallback.
         pattern = f"%{query}%"
         base = (
             select(Note)

@@ -14,6 +14,13 @@ Two concerns live here:
 
 from __future__ import annotations
 
+import logging
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
 # Base tables that have a maintained FTS5 shadow index (``<table>_fts``).
 FTS_BASE_TABLES: tuple[str, ...] = ("entries", "notes")
 
@@ -42,7 +49,8 @@ def sanitize_fts_query(query: str) -> str:
     something unintended. We split on whitespace and wrap each token in
     double-quotes — a quoted token is a literal phrase — so any input becomes a
     conjunction of literal term searches. Empty input yields ``""``, which FTS5
-    treats as match-nothing (callers fall back to ILIKE on zero rows).
+    treats as match-nothing (a real empty result — callers must not treat it as
+    an index failure).
 
     A literal double-quote inside a token is doubled (``"`` → ``""``) per the
     FTS5 string-quoting rule, so a token containing a quote can't prematurely
@@ -54,6 +62,50 @@ def sanitize_fts_query(query: str) -> str:
 
 def _fts_table(base: str) -> str:
     return f"{base}_fts"
+
+
+async def fts_page_ids(
+    db: AsyncSession,
+    base: str,
+    query: str,
+    *,
+    offset: int = 0,
+    limit: int = 20,
+) -> tuple[list[int], int] | None:
+    """Ordered ids + total for a MATCH query, or ``None`` when FTS fails.
+
+    Keeping this in one place means the entry and note searches share the same
+    zero-row rule: an empty FTS result is a real empty result, not a reason to
+    scan every body with ``ILIKE``. Only an actual FTS error asks the caller to
+    fall back (e.g. a database whose triggers were never installed).
+    """
+    fts = _fts_table(base)
+    match = sanitize_fts_query(query)
+    try:
+        rows = (
+            await db.execute(
+                text(  # noqa: S608 — *base* is a module constant, never user input
+                    f"SELECT {base}.id FROM {fts} JOIN {base} ON {base}.id = {fts}.rowid "
+                    f"WHERE {fts} MATCH :q AND {base}.is_deleted = 0 "
+                    f"ORDER BY bm25({fts}) LIMIT :lim OFFSET :off"
+                ),
+                {"q": match, "lim": limit, "off": offset},
+            )
+        ).fetchall()
+        ids = [r[0] for r in rows]
+        total = (
+            await db.execute(
+                text(  # noqa: S608 — see above
+                    f"SELECT COUNT(*) FROM {fts} JOIN {base} ON {base}.id = {fts}.rowid "
+                    f"WHERE {fts} MATCH :q AND {base}.is_deleted = 0"
+                ),
+                {"q": match},
+            )
+        ).scalar_one()
+        return ids, total
+    except Exception:
+        logger.warning("%s FTS search failed, falling back to ILIKE", base, exc_info=True)
+        return None
 
 
 def fts_populate_sql(base: str) -> str:

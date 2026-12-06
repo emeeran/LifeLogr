@@ -52,8 +52,16 @@ _BLOCKED_SIGNATURES: dict[bytes, str] = {
     b"<!DOCTYPE": "HTML document",
 }
 
-# Allowed MIME type prefixes
-_ALLOWED_MIME_PREFIXES = {"image/", "video/", "audio/", "application/pdf", "text/"}
+# Allowed MIME type prefixes. ``text/`` is deliberately narrow: an HTML or
+# SVG attachment would execute as a same-origin document when opened, and the
+# destructive endpoints trust same-origin requests.
+_ALLOWED_MIME_PREFIXES = {"image/", "video/", "audio/", "application/pdf", "text/plain", "text/csv"}
+
+# Active document types are refused even though ``image/*``/``text/*`` would
+# otherwise admit them (defence in depth for existing installs too — every
+# served attachment also carries ``nosniff`` + a sandboxing CSP).
+_DISALLOWED_MIME_TYPES = {"image/svg+xml", "text/html", "application/xhtml+xml"}
+_DISALLOWED_EXTENSIONS = {".svg", ".svgz", ".html", ".htm", ".xhtml"}
 
 # Image types that can be converted to WebP
 _CONVERTIBLE_IMAGE_TYPES = {
@@ -246,6 +254,14 @@ async def spool_upload(
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
+# Every served attachment is untrusted bytes: never let the browser sniff a
+# different type, and sandbox any document that still renders as one.
+_MEDIA_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+}
+
+
 async def media_file_response(
     path: Path,
     storage_path: str,
@@ -269,10 +285,11 @@ async def media_file_response(
             media_type=content_type,
             filename=filename,
             content_disposition_type="inline",
+            headers=_MEDIA_SECURITY_HEADERS,
         )
 
     disposition = _inline_disposition(filename)
-    headers = {"Accept-Ranges": "bytes", **disposition}
+    headers = {"Accept-Ranges": "bytes", **_MEDIA_SECURITY_HEADERS, **disposition}
     if range_header:
         match = _RANGE_RE.match(range_header.strip())
         if match:
@@ -290,13 +307,13 @@ async def media_file_response(
                     if start >= plaintext_len or (end_s and end < start):
                         return Response(
                             status_code=416,
-                            headers={"Content-Range": f"bytes */{plaintext_len}", **disposition},
+                            headers={"Content-Range": f"bytes */{plaintext_len}", **disposition, **_MEDIA_SECURITY_HEADERS},
                         )
                     length = min(end, plaintext_len - 1) - start + 1
                 if length <= 0:
                     return Response(
                         status_code=416,
-                        headers={"Content-Range": f"bytes */{plaintext_len}", **disposition},
+                        headers={"Content-Range": f"bytes */{plaintext_len}", **disposition, **_MEDIA_SECURITY_HEADERS},
                     )
                 try:
                     data = await asyncio.to_thread(
@@ -352,7 +369,6 @@ _EXT_TO_MIME = {
     "bmp": "image/bmp",
     "tiff": "image/tiff",
     "tif": "image/tiff",
-    "svg": "image/svg+xml",
     "pdf": "application/pdf",
     "mp4": "video/mp4",
     "webm": "video/webm",
@@ -382,12 +398,17 @@ class MediaService:
         """
         ensure_within_media_cap(size)
 
-        if not any(content_type.startswith(prefix) for prefix in _ALLOWED_MIME_PREFIXES):
+        normalised_type = content_type.lower().split(";", 1)[0].strip()
+        if normalised_type in _DISALLOWED_MIME_TYPES:
+            raise MediaSizeError(f"File type '{content_type}' not allowed")
+        if not any(normalised_type.startswith(prefix) for prefix in _ALLOWED_MIME_PREFIXES):
             raise MediaSizeError(f"File type '{content_type}' not allowed")
 
         safe_name = Path(filename).name
         if safe_name != filename or ".." in filename or "/" in filename:
             raise MediaSizeError("Invalid filename")
+        if Path(safe_name).suffix.lower() in _DISALLOWED_EXTENSIONS:
+            raise MediaSizeError(f"File type '{Path(safe_name).suffix}' not allowed")
         return safe_name
 
     async def _persist_media(

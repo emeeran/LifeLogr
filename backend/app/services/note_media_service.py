@@ -25,6 +25,8 @@ from app.services.media_service import (
     unlink_media_file,
     _ALLOWED_MIME_PREFIXES,
     _CONVERTIBLE_IMAGE_TYPES,
+    _DISALLOWED_EXTENSIONS,
+    _DISALLOWED_MIME_TYPES,
     MediaService,
     check_signature,
     ensure_within_media_cap,
@@ -46,7 +48,6 @@ _EXT_TO_MIME = {
     "bmp": "image/bmp",
     "tiff": "image/tiff",
     "tif": "image/tiff",
-    "svg": "image/svg+xml",
     "csv": "text/csv",
     "pdf": "application/pdf",
     "mp4": "video/mp4",
@@ -65,7 +66,10 @@ class NoteMediaService:
 
     @staticmethod
     def _require_allowed_type(content_type: str) -> None:
-        if not any(content_type.startswith(prefix) for prefix in _ALLOWED_MIME_PREFIXES):
+        normalised = content_type.lower().split(";", 1)[0].strip()
+        if normalised in _DISALLOWED_MIME_TYPES:
+            raise MediaSizeError(f"File type '{content_type}' not allowed")
+        if not any(normalised.startswith(prefix) for prefix in _ALLOWED_MIME_PREFIXES):
             raise MediaSizeError(f"File type '{content_type}' not allowed")
 
     @staticmethod
@@ -73,6 +77,8 @@ class NoteMediaService:
         safe_name = Path(filename).name
         if safe_name != filename or ".." in filename or "/" in filename:
             raise MediaSizeError("Invalid filename")
+        if Path(safe_name).suffix.lower() in _DISALLOWED_EXTENSIONS:
+            raise MediaSizeError(f"File type '{Path(safe_name).suffix}' not allowed")
         return safe_name
 
     async def _create_media(

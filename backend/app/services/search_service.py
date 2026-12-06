@@ -123,24 +123,27 @@ class SearchService:
             total = (
                 await self.db.execute(text(f"SELECT COUNT(*) FROM ({str(fts_q)})"), params)
             ).scalar_one()
-            if total > 0:
-                paginated = text(str(fts_q) + " ORDER BY rank LIMIT :lim OFFSET :off")
-                params["lim"] = limit
-                params["off"] = offset
-                rows = (await self.db.execute(paginated, params)).fetchall()
-                return [
-                    SearchResultEntry(
-                        type="note",
-                        id=row.id,
-                        entry_date=None,
-                        folder_id=row.folder_id,
-                        updated_at=row.updated_at,
-                        title=row.title,
-                        snippet=row.snippet,
-                        rank=row.rank,
-                    )
-                    for row in rows
-                ], total
+            if total == 0:
+                # A miss is a real empty result. Falling through to ILIKE
+                # here would scan every note body on every unsuccessful query.
+                return [], 0
+            paginated = text(str(fts_q) + " ORDER BY rank LIMIT :lim OFFSET :off")
+            params["lim"] = limit
+            params["off"] = offset
+            rows = (await self.db.execute(paginated, params)).fetchall()
+            return [
+                SearchResultEntry(
+                    type="note",
+                    id=row.id,
+                    entry_date=None,
+                    folder_id=row.folder_id,
+                    updated_at=row.updated_at,
+                    title=row.title,
+                    snippet=row.snippet,
+                    rank=row.rank,
+                )
+                for row in rows
+            ], total
         except Exception:
             logger.warning("Note FTS search failed, falling back to ILIKE", exc_info=True)
 

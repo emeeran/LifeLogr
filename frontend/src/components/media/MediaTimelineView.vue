@@ -14,7 +14,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { mediaApi } from '../../api/media'
 import { usePagination } from '../../composables/usePagination'
-import { formatDDMMYYYY, formatFileSize } from '../../composables/useFormat'
+import { formatDDMMYYYY, formatFileSize, isImageType } from '../../composables/useFormat'
 import { useConfirm } from '../../composables/useConfirm'
 import { useUiStore } from '../../stores/ui'
 import {
@@ -49,7 +49,6 @@ const viewerOpen = ref(false)
 const viewerItems = ref<MediaResponse[]>([])
 const viewerIndex = ref(0)
 
-const isImage = (t: string) => t === 'image' || t.startsWith('image/')
 const isVideo = (t: string) => t === 'video' || t.startsWith('video/')
 const isAudio = (t: string) => t === 'audio' || t.startsWith('audio/')
 
@@ -58,7 +57,7 @@ const filters = computed(() => [
   {
     key: 'image',
     label: 'Images',
-    count: items.value.filter((i) => isImage(i.media_type)).length,
+    count: items.value.filter((i) => isImageType(i.media_type)).length,
   },
   {
     key: 'video',
@@ -265,7 +264,7 @@ watch(() => filter.value, load)
 
               <!-- Image -->
               <img
-                v-if="isImage(item.media_type)"
+                v-if="isImageType(item.media_type)"
                 :src="mediaApi.thumbUrl(item.id)"
                 :alt="item.filename"
                 class="w-full h-full object-cover"

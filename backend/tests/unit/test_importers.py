@@ -275,6 +275,30 @@ async def test_export_import_json_roundtrip_and_dedup(client, db_session):
     assert r3.json()["imported"] == 1
 
 
+async def test_import_long_shared_prefix_entries_are_distinct(client, db_session):
+    """Two same-day entries with equal 1000-char openings but different bodies
+    must not be merged by the text fingerprint."""
+    from app.models.entry import Entry
+
+    prefix = "x" * 1000
+    db_session.add(Entry(entry_date=date(2024, 3, 3), body=prefix + "one"))
+    await db_session.commit()
+
+    doc = {
+        "app": "lifelogr",
+        "entries": [
+            {"entry_date": "2024-03-03", "body": prefix + "a-longer-second-version"}
+        ],
+    }
+    r = await client.post(
+        "/api/v1/entries/import/file",
+        params={"skip_duplicates": "true", "mode": "merge"},
+        files={"file": ("exp.json", json.dumps(doc).encode(), "application/json")},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["imported"] == 1
+
+
 async def test_import_csv_via_endpoint(client):
     csv_text = "date,title,body,mood,tags\n2024-05-05,Csv,Body csv,good,a;b\n2024-05-06,,More,,\n"
     r = await client.post(

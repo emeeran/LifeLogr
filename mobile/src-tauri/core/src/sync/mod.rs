@@ -505,7 +505,10 @@ fn pull_all(
                     "parent entity was skipped this run",
                 )?;
                 skipped.push(entity);
-                continue;
+                // Leave this entity's paging loop (and its cursor untouched —
+                // it retries next run). `continue` would re-enter the PAGING
+                // loop with the guard still true: an infinite spin.
+                break;
             }
             let resp = match engine.call(
                 "changes",
@@ -634,13 +637,17 @@ fn bootstrap(
             set_sync_cursor(&conn, entity, "")?;
             continue;
         }
-        let mut after_id: Option<i64> = None;
+        // Cursor for the next page, in the desktop's own shape: an int for
+        // single-key entities, the junction string "k0,k1" for entry_tags /
+        // note_tags. Reading it as i64 silently ended junction bootstrap
+        // after page 1 (every link past ~200 lost until it next changes).
+        let mut after_id: Option<Value> = None;
         let mut boundary = String::new();
         let mut entity_pending: Vec<Value> = Vec::new();
         loop {
             let mut payload = json!({ "offset": 0, "limit": 200 });
-            if let Some(a) = after_id {
-                payload["after_id"] = json!(a);
+            if let Some(a) = &after_id {
+                payload["after_id"] = a.clone();
             }
             let resp = match engine.call(&format!("bootstrap/{entity}"), &payload) {
                 Ok(r) => r,
@@ -661,7 +668,14 @@ fn bootstrap(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let next = resp.get("next_after_id").and_then(Value::as_i64);
+            // Keep the desktop's next_after_id verbatim (int or "k0,k1"); a
+            // page whose cursor does not advance ends the loop so a buggy or
+            // hostile desktop cannot page forever.
+            let next: Option<Value> = resp
+                .get("next_after_id")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .filter(|v| Some(v) != after_id.as_ref());
             if items.is_empty() {
                 break;
             }
@@ -1260,6 +1274,16 @@ fn encrypt_item(store: &Store, table: &str, args: &Value, with_mood: bool) -> Cm
     let mood_token = mood
         .as_deref()
         .map(|m| crypto::encrypt_entry_token(m.as_bytes(), &key));
+    // Snapshot PRE-WRITE updated_at (decrypt_item's order): the outbox base
+    // must be what the phone last saw, or the desktop's conflict check can
+    // never fire and a stale ciphertext silently overwrites a newer edit.
+    let base: Option<String> = conn
+        .query_row(
+            &format!("SELECT updated_at FROM {table} WHERE id = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .ok();
     if with_mood {
         conn.execute(
             &format!(
@@ -1285,17 +1309,6 @@ fn encrypt_item(store: &Store, table: &str, args: &Value, with_mood: bool) -> Cm
     } else {
         ("notes", "content")
     };
-    // Sync outbox: the ciphertext body + the encryption flags travel as
-    // ordinary field groups — the desktop's push stores the same ciphertext
-    // (its rows carry identical at-rest formats; the pull side already
-    // applies is_encrypted from desktop rows).
-    let base: Option<String> = conn
-        .query_row(
-            &format!("SELECT updated_at FROM {table} WHERE id = ?1"),
-            [id],
-            |r| r.get(0),
-        )
-        .ok();
     let _ = flags_group;
     push::enqueue_outbox(
         &conn,

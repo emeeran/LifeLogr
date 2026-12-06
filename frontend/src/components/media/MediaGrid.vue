@@ -12,7 +12,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { mediaApi } from '../../api/media'
 import { FileText, Music, Trash2, Play } from 'lucide-vue-next'
 import MediaViewer from './MediaViewer.vue'
-import { formatFileSize } from '../../composables/useFormat'
+import { formatFileSize, isImageType } from '../../composables/useFormat'
 import { useConfirm } from '../../composables/useConfirm'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
@@ -29,14 +29,13 @@ const loadError = ref<string | null>(null)
 const viewerOpen = ref(false)
 const viewerIndex = ref(0)
 
-const isImage = (t: string) => t === 'image' || t.startsWith('image/')
 const isVideo = (t: string) => t === 'video' || t.startsWith('video/')
 const isAudio = (t: string) => t === 'audio' || t.startsWith('audio/')
 
 // Docs render as small icon chips (filename on hover); audio/video keep the
 // thumbnail grid. Both feed the same viewer over `items`.
 const docItems = computed(() =>
-  items.value.filter((m) => !isImage(m.media_type) && !isVideo(m.media_type) && !isAudio(m.media_type)),
+  items.value.filter((m) => !isImageType(m.media_type) && !isVideo(m.media_type) && !isAudio(m.media_type)),
 )
 const mediaItems = computed(() =>
   items.value.filter((m) => isVideo(m.media_type) || isAudio(m.media_type)),
@@ -49,7 +48,7 @@ async function load() {
     // Images are embedded inline in the entry body; the grid shows only
     // non-image attachments (audio/video/docs).
     const all = await mediaApi.listByEntry(props.entryId)
-    items.value = all.filter((m) => !isImage(m.media_type))
+    items.value = all.filter((m) => !isImageType(m.media_type))
     loadError.value = null
   } catch (e: unknown) {
     // A failed load used to be swallowed (`catch { /* ignore */ }`), which

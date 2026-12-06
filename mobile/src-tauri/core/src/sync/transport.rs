@@ -23,21 +23,24 @@ pub trait SyncTransport {
     ) -> Result<(u16, Value), String>;
 
     /// GET a binary body (media pull) with the session + media-proof
-    /// headers. Returns (status, content-type, bytes).
+    /// headers. Returns (status, content-type, response headers, bytes) —
+    /// the headers carry the desktop's `X-Sync-Media-Sha256` digest the
+    /// phone verifies.
     fn get_binary(
         &self,
         url: &str,
         headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<u8>), String>;
+    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String>;
 }
 
 /// A `SyncTransport` that never leaves the process — the tests' fake
 /// desktop lives behind it.
-pub struct MockTransport<F>
+pub struct MockTransport<F, B = fn(&str, &[(String, String)]) -> (u16, String, Vec<(String, String)>, Vec<u8>)>
 where
     F: Fn(&str, &[(String, String)], &Value) -> (u16, Value),
 {
     handler: F,
+    binary: B,
 }
 
 impl<F> MockTransport<F>
@@ -45,13 +48,28 @@ where
     F: Fn(&str, &[(String, String)], &Value) -> (u16, Value),
 {
     pub fn new(handler: F) -> Self {
-        Self { handler }
+        Self {
+            handler,
+            binary: |_, _| (404, "application/octet-stream".into(), Vec::new(), Vec::new()),
+        }
+    }
+
+    /// Attach a binary handler so tests can exercise the media-pull path.
+    pub fn with_binary<B>(self, binary: B) -> MockTransport<F, B>
+    where
+        B: Fn(&str, &[(String, String)]) -> (u16, String, Vec<(String, String)>, Vec<u8>),
+    {
+        MockTransport {
+            handler: self.handler,
+            binary,
+        }
     }
 }
 
-impl<F> SyncTransport for MockTransport<F>
+impl<F, B> SyncTransport for MockTransport<F, B>
 where
     F: Fn(&str, &[(String, String)], &Value) -> (u16, Value),
+    B: Fn(&str, &[(String, String)]) -> (u16, String, Vec<(String, String)>, Vec<u8>),
 {
     fn post_json(
         &self,
@@ -64,11 +82,9 @@ where
 
     fn get_binary(
         &self,
-        _url: &str,
-        _headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<u8>), String> {
-        // Media pulls are exercised through the real-shell integration; the
-        // fake desktop's post_json path covers the manifest bookkeeping.
-        Ok((404, "application/octet-stream".into(), Vec::new()))
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String> {
+        Ok((self.binary)(url, headers))
     }
 }

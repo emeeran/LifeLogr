@@ -15,6 +15,7 @@ import SkeletonCard from '../shared/SkeletonCard.vue'
 import SButton from '../shared/SButton.vue'
 import ConfirmDialog from '../../common/ConfirmDialog.vue'
 import { errorMessage } from '../../../utils/errorMessage'
+import { formatBytes } from '../../../composables/useFormat'
 
 const emit = defineEmits<{
   toast: [type: 'success' | 'error' | 'info', message: string]
@@ -35,14 +36,6 @@ async function load() {
   } catch {
     /* ignore */
   }
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
 }
 
 async function chooseFolder() {

@@ -295,16 +295,44 @@ export function useRecordings(
     }
   }
 
+  // Tear down capture so the mic never stays hot after the user moves on.
+  // Desktop: the backend recorder is the only capture — stop it remotely.
+  // Mobile: `recordingsApi.stop()` has no route here (it throws
+  // notAvailableOnMobile) — stop the LOCAL MediaRecorder + release its
+  // tracks, uploading the partial clip to `entryId`, the entry it was
+  // recorded on (on entry switch that is the OLD id: this runs after
+  // entryIdRef already changed). A clip with no saved entry is discarded.
+  async function teardownCapture(entryId: number | null): Promise<void> {
+    if (!isMobile) {
+      await recordingsApi.stop()
+      return
+    }
+    if (entryId != null && entryId > 0) {
+      await stopMobileRecorder(entryId)
+      return
+    }
+    const recorder = mobileRecorder
+    if (!recorder) return
+    const done = new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve()
+    })
+    recorder.stop()
+    await done
+    recorder.stream.getTracks().forEach((t) => t.stop())
+    mobileRecorder = null
+    mobileChunks = []
+  }
+
   // Entry switch (or unmount): reload the list + tear down playback/capture so
-  // the backend doesn't keep recording into a stale entry.
-  watch(entryIdRef, () => {
+  // the mic doesn't keep recording into a stale entry.
+  watch(entryIdRef, (_newId, oldId) => {
     closePlayback()
     if (recording.value) {
       recording.value = false
       clearTimer()
-      void recordingsApi.stop().catch((e: unknown) => {
+      void teardownCapture(oldId ?? null).catch((e: unknown) => {
         // Fire-and-forget by design (the entry is switching away), but never
-        // silently — the backend may be down and the clip keeps recording.
+        // silently — a failed teardown means the capture may still be live.
         console.warn('[useRecordings] stop on entry switch failed:', e)
       })
     }
@@ -319,9 +347,9 @@ export function useRecordings(
     }
     if (recording.value) {
       recording.value = false
-      void recordingsApi.stop().catch((e: unknown) => {
+      void teardownCapture(entryIdRef()).catch((e: unknown) => {
         // Fire-and-forget by design (the editor unmounted), but never
-        // silently — the backend may be down and the clip keeps recording.
+        // silently — a failed teardown means the capture may still be live.
         console.warn('[useRecordings] stop on unmount failed:', e)
       })
     }

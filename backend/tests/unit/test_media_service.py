@@ -23,6 +23,38 @@ class TestMediaClassify:
         assert MediaService._classify_media("application/pdf") == "document"
 
 
+class TestActiveDocumentRejection:
+    """SVG/HTML attachments must never be accepted: served inline from the app
+    origin, a script inside them would inherit the app's same-origin trust."""
+
+    def test_svg_mime_rejected(self):
+        import pytest
+
+        from app.core.exceptions import MediaSizeError
+        from app.services.media_service import MediaService
+
+        with pytest.raises(MediaSizeError):
+            MediaService._validate_upload_meta("pic.svg", "image/svg+xml", 10)
+
+    def test_svg_extension_rejected_even_with_image_mime(self):
+        import pytest
+
+        from app.core.exceptions import MediaSizeError
+        from app.services.media_service import MediaService
+
+        with pytest.raises(MediaSizeError):
+            MediaService._validate_upload_meta("pic.svg", "image/png", 10)
+
+    def test_html_rejected(self):
+        import pytest
+
+        from app.core.exceptions import MediaSizeError
+        from app.services.media_service import MediaService
+
+        with pytest.raises(MediaSizeError):
+            MediaService._validate_upload_meta("page.html", "text/html", 10)
+
+
 class TestContentTypeFromExt:
     """Regression guard for the audio playback bug.
 

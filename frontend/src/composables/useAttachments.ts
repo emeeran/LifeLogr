@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { mediaApi } from '../api/media'
 import type { MediaResponse } from '../types'
 import { errorMessage } from '../utils/errorMessage'
+import { isImageType } from './useFormat'
 import { useToastStore } from '../stores/toast'
 
 export function useAttachments(
@@ -10,11 +11,6 @@ export function useAttachments(
   refreshAll: () => void,
 ) {
   const attachments = ref<MediaResponse[]>([])
-
-
-  function isImage(t: string) {
-    return t === 'image' || t.startsWith('image/')
-  }
 
   async function loadAttachments() {
     if (!hasEntry()) {
@@ -25,7 +21,7 @@ export function useAttachments(
       // Images live inline in the entry body (see EntryEditor.embedImageFile);
       // the side panel/grid surfaces only non-image attachments.
       const all = await mediaApi.listByEntry(editingEntryId()!)
-      attachments.value = all.filter((m) => !isImage(m.media_type))
+      attachments.value = all.filter((m) => !isImageType(m.media_type))
     } catch (e: unknown) {
       // Best-effort load (the attachments panel is secondary to the editor),
       // but never silent — an empty panel should be traceable in the console.

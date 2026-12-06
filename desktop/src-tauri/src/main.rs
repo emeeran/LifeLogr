@@ -700,6 +700,28 @@ fn backend_busy_state(port: u16) -> Option<serde_json::Value> {
 /// The process that owns the listening socket is that process, so SIGTERM goes
 /// there first (PID-correct — never a name match); the spawned child handle is
 /// a fallback for builds where `lsof` is missing.
+/// True if `pid` still exists AND is still the sidecar (cmdline check, so a
+/// recycled pid is never mistaken for ours). Unreadable /proc entry = gone.
+#[cfg(target_os = "linux")]
+fn sidecar_pid_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/cmdline"))
+        .map(|s| s.replace('\0', " ").contains("lifelogr-backend"))
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sidecar_pid_alive(_pid: u32) -> bool {
+    true
+}
+
+/// The SIGKILL decision after the grace period: either the port is still
+/// held, or the tracked child survived — the second is the boot window, where
+/// a PyInstaller sidecar still extracting has no socket yet and its
+/// bootloader may not forward SIGTERM.
+fn needs_sigkill(port_listening: bool, child_alive: bool) -> bool {
+    port_listening || child_alive
+}
+
 fn stop_backend(app: &tauri::AppHandle, port: u16) {
     let mut child = app
         .try_state::<SidecarChild>()
@@ -716,20 +738,30 @@ fn stop_backend(app: &tauri::AppHandle, port: u16) {
 
     let deadline = Instant::now() + SIDECAR_GRACE;
     while Instant::now() < deadline {
-        if !port_is_listening(port) {
+        let child_alive = child
+            .as_ref()
+            .map(|c| sidecar_pid_alive(c.pid()))
+            .unwrap_or(false);
+        if !port_is_listening(port) && !child_alive {
             info!("Backend stopped gracefully");
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    if port_is_listening(port) {
+    let child_alive = child
+        .as_ref()
+        .map(|c| sidecar_pid_alive(c.pid()))
+        .unwrap_or(false);
+    if needs_sigkill(port_is_listening(port), child_alive) {
         warn!(
             "Backend did not exit within {:?} — sending SIGKILL",
             SIDECAR_GRACE
         );
-        if let Some(pid) = port_owner_pid(port).or(owner) {
-            signal(pid, SIGKILL);
+        if port_is_listening(port) {
+            if let Some(pid) = port_owner_pid(port).or(owner) {
+                signal(pid, SIGKILL);
+            }
         }
         if let Some(c) = child.take() {
             let _ = c.kill();
@@ -1474,6 +1506,20 @@ fn main() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // Intercept the X-click BEFORE the webview is destroyed: in wry
+            // the window is torn down and only then does ExitRequested fire,
+            // so a close during a backup vanished the window with no overlay
+            // and the process lingered invisibly. prevent_close keeps the
+            // webview alive while the guard waits; ExitRequested stays wired
+            // for the signal path.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                info!("Window close requested — starting the close guard");
+                let app = window.app_handle().clone();
+                std::thread::spawn(move || begin_shutdown(app));
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
@@ -1490,7 +1536,18 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{health_ok, reclaim_strategy, ReclaimStrategy};
+    use super::{health_ok, needs_sigkill, reclaim_strategy, ReclaimStrategy};
+
+    #[test]
+    fn boot_window_still_sigkills_the_child() {
+        // The regression: during PyInstaller extraction the port never opens,
+        // so the old port-only check declared "stopped gracefully" and the
+        // (SIGTERM-unforwarding) child survived headless.
+        assert!(needs_sigkill(false, true), "port free but child alive");
+        assert!(needs_sigkill(true, false), "port still held");
+        assert!(needs_sigkill(true, true), "both");
+        assert!(!needs_sigkill(false, false), "graceful exit kills nothing");
+    }
 
     #[test]
     fn health_contract_matches_our_response() {

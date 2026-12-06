@@ -9,6 +9,7 @@
 
 use serde_json::{json, Value};
 
+use super::crypto;
 use super::transport::SyncTransport;
 use super::Engine;
 use crate::error::WireError;
@@ -19,12 +20,27 @@ use crate::store::Store;
 /// `missing` (the desktop re-uploaded a new version). Returns the count of
 /// files now pending.
 pub(crate) fn reconcile_manifest(store: &Store, engine: &mut Engine) -> Result<u64, WireError> {
-    let resp = engine.call("media/manifest", &json!({}))?;
-    let items = resp
-        .get("items")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    // Page until the desktop stops returning next_after_id: a large library
+    // must not be held in one response, and pruning below needs the full list.
+    let mut items: Vec<Value> = Vec::new();
+    let mut after_id: Option<i64> = None;
+    loop {
+        let payload = match after_id {
+            Some(id) => json!({ "after_id": id }),
+            None => json!({}),
+        };
+        let resp = engine.call("media/manifest", &payload)?;
+        items.extend(
+            resp.get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        match resp.get("next_after_id").and_then(Value::as_i64) {
+            Some(id) => after_id = Some(id),
+            None => break,
+        }
+    }
     {
         let conn = store.conn();
         for item in &items {
@@ -207,7 +223,7 @@ fn pull_one(
         ),
         ("X-Sync-Media-Proof".to_string(), engine.media_proof(uuid)),
     ];
-    let (status, _ctype, bytes) = transport
+    let (status, _ctype, resp_headers, bytes) = transport
         .get_binary(&url, &headers)
         .map_err(|e| WireError::internal(format!("sync transport: {e}")))?;
     if !(200..300).contains(&status) {
@@ -218,6 +234,19 @@ fn pull_one(
             "media size mismatch: expected {expected_size}, got {}",
             bytes.len()
         )));
+    }
+    // Integrity: the desktop sends the blob's sha256 (protocol §media).
+    // A corrupted/injected body is refused, not stored as a good file.
+    if let Some((_, expected_digest)) = resp_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-sync-media-sha256"))
+    {
+        let actual = crypto::sha256_hex(&bytes);
+        if actual != expected_digest.to_ascii_lowercase() {
+            return Err(WireError::conflict(
+                "media digest mismatch — the transfer was corrupted; retrying",
+            ));
+        }
     }
     // The storage_path is relative (desktop layout: <type>/<file>); never
     // trust it blindly — reject anything that escapes the media dir.

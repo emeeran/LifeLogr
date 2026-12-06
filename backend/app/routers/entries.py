@@ -1031,6 +1031,17 @@ async def reset_database(payload: ResetRequest, db: AsyncSession = Depends(get_d
         )
     from sqlalchemy import text
 
+    # Snapshot attachment paths BEFORE the wipe: reset promises "all content",
+    # and a file left on disk breaks that promise. Unlink them only after the
+    # commit (same rule as EntryService.purge) so a failed wipe cannot leave
+    # live rows pointing at missing files.
+    from app.models.note_media import NoteMedia
+    from app.models.video_note import VideoNote
+
+    media_rows = list((await db.execute(select(Media))).scalars().all())
+    note_media_rows = list((await db.execute(select(NoteMedia))).scalars().all())
+    video_rows = list((await db.execute(select(VideoNote))).scalars().all())
+
     for table in _reset_table_names():
         await db.execute(text(f"DELETE FROM {table}"))
     try:
@@ -1038,6 +1049,28 @@ async def reset_database(payload: ResetRequest, db: AsyncSession = Depends(get_d
     except Exception:
         logger.debug("sqlite_sequence cleanup skipped (may not exist)")
     await db.commit()
+
+    from app.services.media_service import MediaService
+
+    files: list[Path] = []
+    for row in [*media_rows, *note_media_rows, *video_rows]:
+        if isinstance(row, (Media, NoteMedia, VideoNote)):
+            files.append(settings.MEDIA_DIR / row.storage_path)
+        if isinstance(row, (Media, NoteMedia)):
+            files.append(MediaService._thumb_path_for(row))
+            files.append(MediaService._thumb_path_for(row, encrypted=True))
+        thumbnail_path = getattr(row, "thumbnail_path", None)
+        if thumbnail_path:
+            files.append(settings.MEDIA_DIR / thumbnail_path)
+    for file_path in files:
+        try:
+            file_path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove %s during reset", file_path, exc_info=True)
+
+    from app.services.entry_service import invalidate_stats_cache
+
+    invalidate_stats_cache()
     return {"status": "ok", "message": "Database cleared."}
 
 
@@ -1637,8 +1670,8 @@ async def _run_entry_import(
     phases: insert (done/total per parsed record).
 
     In ``merge`` mode a record is matched to an existing row by the source's own
-    id (Diarium ``DiaryEntryId``) first, then by ``date + body[:1000] + mood``
-    for rows imported before identity tracking existed. Matched rows get their
+    id (Diarium ``DiaryEntryId``) first, then by ``date + body[:1000] + mood +
+    length`` for rows imported before identity tracking existed. Matched rows get their
     missing media/events/tags attached — media compared by content hash, so a
     partial loss is repaired, not just a total one — and their text is updated
     only when the local copy is provably untouched since the previous import
@@ -1658,10 +1691,12 @@ async def _run_entry_import(
     existing_tags_result = await db.execute(select(Tag))
     tag_cache: dict[str, Tag] = {t.name: t for t in existing_tags_result.scalars().all()}
 
-    # Duplicate detection: (entry_date, sha256(body[:1000] + mood)) → entry id.
-    # Only the first 1000 body characters are pulled from SQL (``substr``), so
-    # the full body of every entry is never materialised just to fingerprint it.
-    # The mood suffix keeps same-day mood-only check-ins distinct.
+    # Duplicate detection: (entry_date, sha256(body[:1000] + mood + length)) →
+    # entry id. Only the first 1000 body characters are pulled from SQL
+    # (``substr``), so the full body of every entry is never materialised just
+    # to fingerprint it. The mood and body length keep same-day rows distinct:
+    # two long entries that share a 1000-character opening are different
+    # entries, not one.
     existing_sigs: dict[tuple[str, str], int] = {}
     # Source identity → entry id. Deliberately includes soft-deleted rows: the
     # unique index still owns that id, and re-importing must not resurrect a
@@ -1674,13 +1709,16 @@ async def _run_entry_import(
                 Entry.entry_date,
                 sa_func.substr(Entry.body, 1, 1000),
                 Entry.mood,
+                sa_func.length(Entry.body),
             ).where(~Entry.is_deleted)
         )
-        for _id, _ed, _prefix, _mood in _rows.all():
+        for _id, _ed, _prefix, _mood, _len in _rows.all():
             existing_sigs[
                 (
                     str(_ed),
-                    hashlib.sha256(((_prefix or "") + "\x00" + (_mood or "")).encode()).hexdigest(),
+                    hashlib.sha256(
+                        ((_prefix or "") + "\x00" + (_mood or "") + "\x00" + str(_len or 0)).encode()
+                    ).hexdigest(),
                 )
             ] = _id
 
@@ -1748,12 +1786,14 @@ async def _run_entry_import(
             if isinstance(ed, str):
                 ed = date_type.fromisoformat(ed[:10])
 
-            # The dedup fingerprint includes the mood so two same-day
-            # mood-only check-ins with different moods don't collapse.
+            # The dedup fingerprint includes mood and body length so two
+            # same-day rows with different moods (or equal 1000-char openings
+            # but different lengths) don't collapse.
+            body = entry["body"] or ""
             sig = (
                 str(ed),
                 hashlib.sha256(
-                    ((entry["body"] or "")[:1000] + "\x00" + (entry.get("mood") or "")).encode()
+                    (body[:1000] + "\x00" + (entry.get("mood") or "") + "\x00" + str(len(body))).encode()
                 ).hexdigest(),
             )
 

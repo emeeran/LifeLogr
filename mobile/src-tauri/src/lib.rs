@@ -642,7 +642,7 @@ impl SyncTransport for HttpTransport {
         &self,
         url: &str,
         headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<u8>), String> {
+    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String> {
         let mut req = self.client.get(url);
         for (k, v) in headers {
             req = req.header(k, v);
@@ -654,6 +654,11 @@ impl SyncTransport for HttpTransport {
                 return Err(format!("media response exceeds {BINARY_CAP_BYTES} bytes"));
             }
         }
+        let resp_headers: Vec<(String, String)> = resp
+            .headers()
+            .iter()
+            .filter_map(|(k, v)| v.to_str().ok().map(|val| (k.as_str().to_string(), val.to_string())))
+            .collect();
         let ctype = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -664,7 +669,7 @@ impl SyncTransport for HttpTransport {
         if bytes.len() > BINARY_CAP_BYTES {
             return Err(format!("media response exceeds {BINARY_CAP_BYTES} bytes"));
         }
-        Ok((status, ctype, bytes.to_vec()))
+        Ok((status, ctype, resp_headers, bytes.to_vec()))
     }
 }
 

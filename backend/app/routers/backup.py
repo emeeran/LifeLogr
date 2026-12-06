@@ -470,6 +470,9 @@ async def _restore_spooled_archive(
     finally:
         upload_path.unlink(missing_ok=True)
 
+    from app.services.entry_service import invalidate_stats_cache
+
+    invalidate_stats_cache()
     return restored
 
 

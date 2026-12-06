@@ -21,7 +21,7 @@ impl SyncTransport for NoopTransport {
         &self,
         _url: &str,
         _headers: &[(String, String)],
-    ) -> Result<(u16, String, Vec<u8>), String> {
+    ) -> Result<(u16, String, Vec<(String, String)>, Vec<u8>), String> {
         Err("this command does not use the network".to_string())
     }
 }

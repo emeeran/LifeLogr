@@ -102,6 +102,15 @@ fn crypto_matches_the_desktop_python() {
     // Tamper: wrong AAD must fail (the envelope auth binds device:counter).
     assert!(crypto::open_envelope(&key, "7:2", &envelope).is_err());
 
+    // A wrong-length nonce must be a clean error, NOT a panic: the panic
+    // would happen before the GCM tag check (no key needed to trigger it),
+    // poison the sync RUN_LOCK and brick sync until restart.
+    let short_nonce = json!({ "v": 1, "nonce": b64str(b"AAAA"), "ct": b64str(&DESKTOP_ENVELOPE_CT) });
+    assert!(crypto::open_envelope(&key, "7:1", &short_nonce).is_err());
+    let long_nonce = [0u8; 16];
+    let long = json!({ "v": 1, "nonce": b64str(&long_nonce), "ct": b64str(&DESKTOP_ENVELOPE_CT) });
+    assert!(crypto::open_envelope(&key, "7:1", &long).is_err());
+
     // Entry at-rest KDFs: scrypt v2 and legacy PBKDF2, plus token decrypt.
     let k = crypto::derive_entry_key("hunter2", Some(&entry_salt_v2())).expect("scrypt derives");
     assert_eq!(k, ENTRY_KEY, "scrypt v2 key");
@@ -182,12 +191,18 @@ struct FakeDesktop {
     next_desktop_id: i64,
     /// Test hook: re-serve every row regardless of cursor (idempotency).
     force_refull: bool,
-    /// Test hook: an older desktop — events/tasks changes 400 and pushes
-    /// reject (pre-Phase-A build).
-    reject_events_entities: bool,
+    /// Test hook: an older desktop — changes 400 and pushes reject for the
+    /// listed entities (pre-Phase-A build). List a PARENT (e.g. "tags") to
+    /// exercise the dependents-skip path.
+    reject_entities: Vec<&'static str>,
     /// Entities already re-served in force_refull mode — the refull fires
     /// ONCE per entity so the pull loop's cursor still advances.
     refulled: std::collections::HashSet<String>,
+    /// Binary blobs the media-pull route serves (uuid → true bytes).
+    media_blobs: HashMap<String, Vec<u8>>,
+    /// Test hook: serve CORRUPTED bytes while still signing the TRUE
+    /// digest — the phone must refuse the transfer.
+    corrupt_media_digest: bool,
 }
 
 impl FakeDesktop {
@@ -195,13 +210,15 @@ impl FakeDesktop {
         let mut d = Self {
             pairing_device_name: String::new(),
             session: None,
-            reject_events_entities: false,
+            reject_entities: Vec::new(),
             refulled: std::collections::HashSet::new(),
             entities: HashMap::new(),
             tombstones: vec![],
             push_results_seen: vec![],
             next_desktop_id: 5000,
             force_refull: false,
+            media_blobs: HashMap::new(),
+            corrupt_media_digest: false,
         };
         d.seed();
         d
@@ -451,12 +468,48 @@ impl FakeDesktop {
         )
     }
 
-    fn bootstrap_page(&self, entity: &str, after_id: Option<i64>) -> Value {
+    /// The real desktop's bootstrap contract: single-key entities page by
+    /// int `next_after_id`; the junctions (entry_tags/note_tags — no id
+    /// column) page by the composite STRING "k0,k1". The fake used to
+    /// return ints for junctions too, which let the phone's i64-only
+    /// reader pass the suite while dropping every real junction page
+    /// after the first.
+    fn bootstrap_page(&self, entity: &str, after_id: Option<&Value>) -> Value {
         let mut rows = self.entities.get(entity).cloned().unwrap_or_default();
+        let junction = rows.first().map_or(false, |r| r.get("id").is_none());
+        if junction {
+            let key = |r: &Value| {
+                (
+                    r.get("entry_id")
+                        .or_else(|| r.get("note_id"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0),
+                    r.get("tag_id").and_then(Value::as_i64).unwrap_or(0),
+                )
+            };
+            rows.sort_by_key(|r| key(r));
+            let after: Option<(i64, i64)> = after_id.and_then(Value::as_str).map(|s| {
+                let mut it = s.split(',');
+                let k0 = it.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+                let k1 = it.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+                (k0, k1)
+            });
+            let items: Vec<Value> = rows
+                .into_iter()
+                .filter(|r| after.map_or(true, |a| key(r) > a))
+                .take(200)
+                .collect();
+            let next = items.last().map(|r| {
+                let (k0, k1) = key(r);
+                json!(format!("{k0},{k1}"))
+            });
+            return json!({ "items": items, "next_after_id": next });
+        }
         rows.sort_by_key(|r| r.get("id").and_then(Value::as_i64).unwrap_or(0));
+        let after = after_id.and_then(Value::as_i64);
         let items: Vec<Value> = rows
             .into_iter()
-            .filter(|r| match after_id {
+            .filter(|r| match after {
                 Some(a) => r.get("id").and_then(Value::as_i64).unwrap_or(0) > a,
                 None => true,
             })
@@ -518,7 +571,7 @@ impl FakeDesktop {
             let entity = change.get("entity").and_then(Value::as_str).unwrap_or("");
             let uuid = change.get("uuid").and_then(Value::as_str).unwrap_or("");
             self.push_results_seen.push(change.clone());
-            if self.reject_events_entities && (entity == "events" || entity == "tasks") {
+            if self.reject_entities.contains(&entity) {
                 results.push(json!({ "uuid": uuid, "status": "rejected" }));
                 continue;
             }
@@ -750,7 +803,7 @@ fn fake_post(
         json!({ "secret_key": "desk-secret-key-1" })
     } else if path == "changes" {
         let entity = payload.get("entity").and_then(Value::as_str).unwrap_or("");
-        if d.reject_events_entities && (entity == "events" || entity == "tasks") {
+        if d.reject_entities.contains(&entity) {
             return (
                 400,
                 json!({ "detail": format!("unknown entity: {entity}") }),
@@ -793,7 +846,13 @@ fn fake_post(
     } else if path == "bootstrap/manifest" {
         d.manifest()
     } else if let Some(entity) = path.strip_prefix("bootstrap/") {
-        let after_id = payload.get("after_id").and_then(Value::as_i64);
+        if d.reject_entities.contains(&entity) {
+            return (
+                400,
+                json!({ "detail": format!("unknown entity: {entity}") }),
+            );
+        }
+        let after_id = payload.get("after_id").filter(|v| !v.is_null());
         d.bootstrap_page(entity, after_id)
     } else {
         return (404, json!({ "detail": "unknown route" }));
@@ -822,15 +881,41 @@ fn base64_std_decode(text: &str) -> Vec<u8> {
         .expect("test vector decodes")
 }
 
+/// The fake desktop's raw media route (GET /media/pull/{uuid}): the true
+/// bytes + the TRUE digest header — or, with the corruption hook set, the
+/// corrupted bytes with the true digest (corruption in transit).
+fn fake_media_get(
+    desktop: &RefCell<FakeDesktop>,
+    url: &str,
+) -> (u16, String, Vec<(String, String)>, Vec<u8>) {
+    let uuid = url.rsplit('/').next().unwrap_or("");
+    let d = desktop.borrow();
+    match d.media_blobs.get(uuid) {
+        None => (
+            404,
+            "application/octet-stream".into(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(blob) => {
+            let mut served = blob.clone();
+            if d.corrupt_media_digest {
+                let last = served.len() - 1;
+                served[last] ^= 0xFF;
+            }
+            let headers = vec![(
+                "x-sync-media-sha256".to_string(),
+                crypto::sha256_hex(blob),
+            )];
+            (200, "image/jpeg".into(), headers, served)
+        }
+    }
+}
+
 // ── The engine round-trip ──────────────────────────────────────────────────
 
-fn sync_cmd(
-    store: &Store,
-    transport: &MockTransport<impl Fn(&str, &[(String, String)], &Value) -> (u16, Value)>,
-    command: &str,
-    args: Value,
-) -> Value {
-    sync::dispatch(store, transport as &dyn SyncTransport, None, command, &args)
+fn sync_cmd(store: &Store, transport: &dyn SyncTransport, command: &str, args: Value) -> Value {
+    sync::dispatch(store, transport, None, command, &args)
         .unwrap_or_else(|e| panic!("{command} failed: {e}"))
 }
 
@@ -1121,6 +1206,226 @@ fn local_row_id(store: &Store, table: &str, uuid: &str) -> i64 {
             |x| x.get(0),
         )
         .unwrap_or(-1)
+}
+
+/// A failed pull for a PARENT entity (tags — entry_tags/note_tags depend on
+/// it) must skip the dependents and FINISH the run. The old code `continue`d
+/// the inner PAGING loop with the skip guard still true: an infinite spin
+/// that hung sync until the app was killed.
+#[test]
+fn skipped_parent_dependents_finish_the_run() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    desktop.borrow_mut().reject_entities = vec!["tags"];
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    // With the bug this call never returns.
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let pulled = r["pulled"].as_i64().unwrap();
+    assert!(pulled >= 10, "everything but tags + dependents applied: {r}");
+
+    let tags_local: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM tags", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(tags_local, 0, "tags were skipped");
+    let junctions_local: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM entry_tags", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(junctions_local, 0, "the dependent junction skipped too");
+    let entries_local: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE uuid = 'entry-one-uuid'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(entries_local, 1, "entries are independent of tags");
+}
+
+/// The real desktop pages junction bootstrap with the composite STRING
+/// "k0,k1". The phone must follow every page (the old i64-only reader broke
+/// after page 1 and silently lost the rest).
+#[test]
+fn bootstrap_junctions_page_completely() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    {
+        let mut d = desktop.borrow_mut();
+        for i in 0..250 {
+            d.entities
+                .entry("tags".to_string())
+                .or_default()
+                .push(json!({
+                    "id": 1000 + i, "uuid": format!("tag-bulk-{i}-uuid"),
+                    "name": format!("bulk-{i}"), "parent_id": null, "is_tracker": 0,
+                    "created_at": "2026-11-01 09:00:00", "updated_at": "2026-11-01 09:00:00",
+                }));
+            d.entities
+                .entry("entry_tags".to_string())
+                .or_default()
+                .push(json!({
+                    "entry_id": 101, "tag_id": 1000 + i, "tracking_value": null,
+                    "uuid": format!("jct-bulk-{i}-uuid"),
+                    "updated_at": "2026-12-01 10:05:00",
+                }));
+        }
+    }
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert!(r["pulled"].as_i64().unwrap() > 0);
+
+    let junctions: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM entry_tags", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(
+        junctions, 251,
+        "250 bulk junctions (2 pages) + the seeded one, none dropped"
+    );
+    let tags: i64 = store
+        .conn()
+        .query_row("SELECT COUNT(*) FROM tags", [], |x| x.get(0))
+        .unwrap();
+    assert_eq!(tags, 251, "the parents landed first (APPLY_ORDER)");
+}
+
+/// The desktop signs every media pull with the blob's sha256. A corrupted
+/// transfer must be refused, not stored as a good file.
+#[test]
+fn sync_media_pull_verifies_digest() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    {
+        let mut d = desktop.borrow_mut();
+        let blob: Vec<u8> = (0..2048usize).map(|i| (i % 251) as u8).collect();
+        d.media_blobs.insert("media-one-uuid".to_string(), blob);
+    }
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let dir = std::env::temp_dir().join(format!("lifelogr-media-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("media dir");
+
+    // Good transfer: stored and marked ready.
+    let r = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&dir),
+        "sync_media_pull",
+        &json!({ "uuid": "media-one-uuid" }),
+    )
+    .expect("pull succeeds");
+    assert_eq!(r["status"], "ready");
+    assert!(dir.join("images/media-one-uuid.jpg").is_file());
+
+    // Corrupted transfer (true digest, flipped byte): refused, not stored.
+    desktop.borrow_mut().corrupt_media_digest = true;
+    let err = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&dir),
+        "sync_media_pull",
+        &json!({ "uuid": "media-one-uuid" }),
+    )
+    .expect_err("corrupted transfer refused");
+    assert!(format!("{err}").contains("digest"));
+    let still: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM media_files WHERE uuid = 'media-one-uuid' \
+             AND status = 'ready'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(still, 1, "the row keeps its last good state (missing→ready only on success)");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Encrypting on the phone must snapshot base BEFORE the write
+/// (decrypt_item's order): with the post-write snapshot the desktop's
+/// conflict check never fires and a stale ciphertext silently overwrites
+/// a newer desktop edit.
+#[test]
+fn encrypt_push_conflicts_with_newer_desktop_edit() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    // The desktop edits the entry after the phone's last pull — newer than
+    // the pulled row, older than the test machine's wall clock (the buggy
+    // post-write base would then LWW-win instead of conflicting).
+    {
+        let mut d = desktop.borrow_mut();
+        for r in d.entities.get_mut("entries").unwrap() {
+            if r["uuid"].as_str() == Some("entry-one-uuid") {
+                r["body"] = json!("desktop's newer version");
+                r["updated_at"] = json!("2026-12-03 09:00:00");
+            }
+        }
+    }
+
+    let local = local_row_id(&store, "entries", "entry-one-uuid");
+    sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        None,
+        "entries_encrypt",
+        &json!({ "id": local, "passphrase": "hunter2" }),
+    )
+    .expect("phone encrypts");
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert!(
+        !conflicts.as_array().unwrap().is_empty(),
+        "the stale ciphertext must conflict, not overwrite: {conflicts}"
+    );
+    // The desktop's newer text survives.
+    assert_eq!(
+        desktop.borrow().entities["entries"]
+            .iter()
+            .find(|r| r["uuid"].as_str() == Some("entry-one-uuid"))
+            .unwrap()["body"],
+        json!("desktop's newer version")
+    );
 }
 
 #[test]

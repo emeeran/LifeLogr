@@ -782,51 +782,26 @@ class EntryService:
         ]
 
     async def search(self, query: str, offset: int, limit: int) -> tuple[list[Entry], int]:
-        """Full-text search via FTS5 index (falls back to ILIKE on error).
+        """Full-text search via FTS5 (ILIKE only when the index is unusable).
 
-        FTS5 uses the dedicated ``entries_fts`` virtual table maintained by
-        triggers, so this is index-backed and sargable — unlike the previous
-        ``ILIKE '%..%'`` which forced a full table scan.
+        The shared :func:`fts_page_ids` helper owns the "zero rows is a real
+        empty result" rule, so a miss never scans every entry body.
         """
-        from sqlalchemy import text as sa_text
+        from app.core.fts import fts_page_ids
 
-        # Sanitise the query for FTS5 MATCH (shared helper quotes each token).
-        from app.core.fts import sanitize_fts_query
-
-        fts_query = sanitize_fts_query(query)
-
-        try:
-            fts_sql = sa_text(
-                """
-                SELECT e.id FROM entries_fts fts
-                JOIN entries e ON e.id = fts.rowid
-                WHERE entries_fts MATCH :q AND e.is_deleted = 0
-                ORDER BY bm25(entries_fts)
-                LIMIT :lim OFFSET :off
-                """
+        page = await fts_page_ids(self.db, "entries", query, offset=offset, limit=limit)
+        if page is not None:
+            entry_ids, total = page
+            if not entry_ids:
+                return [], total
+            result = await self.db.execute(
+                select(Entry).options(*_entry_list_options()).where(Entry.id.in_(entry_ids))
             )
-            rows = (
-                await self.db.execute(fts_sql, {"q": fts_query, "lim": limit, "off": offset})
-            ).fetchall()
-            entry_ids = [r[0] for r in rows]
-            if entry_ids:
-                count_sql = sa_text(
-                    "SELECT COUNT(*) FROM entries_fts fts JOIN entries e ON e.id = fts.rowid "
-                    "WHERE entries_fts MATCH :q AND e.is_deleted = 0"
-                )
-                total = (await self.db.execute(count_sql, {"q": fts_query})).scalar_one()
-                result = await self.db.execute(
-                    select(Entry).options(*_entry_list_options()).where(Entry.id.in_(entry_ids))
-                )
-                # Preserve FTS order
-                entry_map = {e.id: e for e in result.scalars().all()}
-                return [entry_map[eid] for eid in entry_ids if eid in entry_map], total
-            # FTS returned 0 rows — fall through to ILIKE fallback (handles
-            # the case where FTS triggers aren't installed, e.g. test DB).
-        except Exception:
-            logger.warning("FTS search failed, falling back to ILIKE", exc_info=True)
+            # Preserve FTS order
+            entry_map = {e.id: e for e in result.scalars().all()}
+            return [entry_map[eid] for eid in entry_ids if eid in entry_map], total
 
-        # FTS unavailable — ILIKE fallback (rare; e.g. corrupt index)
+        # FTS index unavailable (triggers missing / corrupt) — ILIKE fallback.
         pattern = f"%{query}%"
         base = (
             select(Entry)

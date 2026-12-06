@@ -75,6 +75,13 @@ pub fn open_envelope(
     let nonce = b64()
         .decode(envelope.get("nonce").and_then(|v| v.as_str()).unwrap_or(""))
         .map_err(|_| "malformed envelope".to_string())?;
+    // Length-check BEFORE the cipher: a nonce ≠ 12 bytes panics inside
+    // generic-array's conversion — before the GCM tag check, so it needs no
+    // key. The panic would poison the sync RUN_LOCK and brick sync until the
+    // app restarts; on plain-HTTP LAN responses anyone can send it.
+    if nonce.len() != 12 {
+        return Err("malformed envelope".to_string());
+    }
     let ct = b64()
         .decode(envelope.get("ct").and_then(|v| v.as_str()).unwrap_or(""))
         .map_err(|_| "malformed envelope".to_string())?;

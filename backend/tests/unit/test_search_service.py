@@ -29,6 +29,28 @@ class TestSearch:
         assert r.status_code == 200
         assert r.json()["total"] == 0
 
+    async def test_fts_miss_is_empty_not_fallback(self, db_session: AsyncSession):
+        """A zero-row FTS result must be a real empty page, not a signal to
+        scan every entry body with ILIKE (the old slow path)."""
+        from app.core.fts import fts_page_ids
+
+        assert await fts_page_ids(db_session, "entries", "xyznonexistent") == ([], 0)
+
+    async def test_fts_offset_past_end_still_reports_total(self, db_session: AsyncSession):
+        from datetime import date
+
+        from app.core.fts import fts_page_ids
+        from app.models.entry import Entry
+
+        db_session.add(Entry(entry_date=date(2026, 5, 3), body="pagination probe"))
+        await db_session.commit()
+
+        ids, total = await fts_page_ids(
+            db_session, "entries", "pagination", offset=10, limit=10
+        )
+        assert ids == []
+        assert total == 1
+
     @patch("app.services.ollama_service.OllamaService.embed", new_callable=AsyncMock)
     async def test_semantic_search_applies_filters(self, mock_embed, db_session: AsyncSession):
         # Setup mock embedding
