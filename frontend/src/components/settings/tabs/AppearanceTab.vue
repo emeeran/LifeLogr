@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../../stores/ui'
 import { useSearchStore } from '../../../stores/search'
 import { useTemplatesStore } from '../../../stores/templates'
-import { request } from '../../../api/client'
-import { ttsApi } from '../../../api/tts'
 import {
   Sun,
   Moon,
@@ -18,76 +16,12 @@ import {
   LayoutTemplate,
   Target,
   Keyboard,
-  Volume2,
-  Play,
-  X,
 } from 'lucide-vue-next'
 import SettingsSection from '../shared/SettingsSection.vue'
 import SettingRow from '../shared/SettingRow.vue'
 import ToggleSwitch from '../shared/ToggleSwitch.vue'
 import AccordionItem from '../shared/AccordionItem.vue'
 import SettingGroup from '../shared/SettingGroup.vue'
-import SButton from '../shared/SButton.vue'
-import { errorMessage } from '../../../utils/errorMessage'
-
-interface TTSVoice {
-  short_name: string
-  locale: string
-  gender: string
-}
-
-function voiceLabel(v: TTSVoice): string {
-  const name = v.short_name.replace(/Neural$/, '').replace(/V2$/, '')
-  const parts = name.split('-')
-  const voiceName =
-    parts.length > 2 ? parts.slice(2).join(' ') : parts[parts.length - 1]
-  const gender = v.gender === 'Female' ? 'F' : v.gender === 'Male' ? 'M' : ''
-  return `${voiceName} ${gender ? `(${gender})` : ''}`.trim()
-}
-
-const LOCALE_LABELS: Record<string, string> = {
-  'en-US': 'English (US)',
-  'en-GB': 'English (UK)',
-  'en-AU': 'English (AU)',
-  'en-CA': 'English (CA)',
-  'en-IN': 'English (IN)',
-  'en-IE': 'English (IE)',
-  'fr-FR': 'French',
-  'fr-CA': 'French (CA)',
-  'de-DE': 'German',
-  'de-AT': 'German (AT)',
-  'es-ES': 'Spanish',
-  'es-MX': 'Spanish (MX)',
-  'pt-BR': 'Portuguese (BR)',
-  'pt-PT': 'Portuguese (PT)',
-  'it-IT': 'Italian',
-  'nl-NL': 'Dutch',
-  'pl-PL': 'Polish',
-  'ru-RU': 'Russian',
-  'ja-JP': 'Japanese',
-  'zh-CN': 'Chinese (CN)',
-  'zh-TW': 'Chinese (TW)',
-  'ko-KR': 'Korean',
-  'ar-SA': 'Arabic',
-  'hi-IN': 'Hindi',
-  'sv-SE': 'Swedish',
-  'da-DK': 'Danish',
-  'fi-FI': 'Finnish',
-  'nb-NO': 'Norwegian',
-  'tr-TR': 'Turkish',
-}
-function localeLabel(locale: string): string {
-  return LOCALE_LABELS[locale] ?? locale
-}
-function voicesByLocale(voices: TTSVoice[]): Map<string, TTSVoice[]> {
-  const groups = new Map<string, TTSVoice[]>()
-  for (const v of voices) {
-    const list = groups.get(v.locale) ?? []
-    list.push(v)
-    groups.set(v.locale, list)
-  }
-  return groups
-}
 
 const ui = useUiStore()
 const searchStore = useSearchStore()
@@ -133,68 +67,6 @@ const autoOcrImages = useLocalStorage<boolean>(
 // overwrites a title the user typed or deliberately cleared.
 const autoTitle = useLocalStorage<boolean>('lifelogr-auto-title', true)
 
-// ── Read aloud (TTS) ──
-const ttsSpeed = useLocalStorage<number>('lifelogr-tts-speed', 1.0)
-const ttsVolume = useLocalStorage<number>('lifelogr-tts-volume', 100)
-const ttsVoice = useLocalStorage<string>(
-  'lifelogr-tts-voice',
-  'en-US-AvaNeural',
-)
-const ttsPitch = useLocalStorage<number>('lifelogr-tts-pitch', 0)
-const ttsVoices = ref<TTSVoice[]>([])
-const ttsVoicesLoading = ref(false)
-const ttsPreviewing = ref(false)
-let previewAudio: HTMLAudioElement | null = null
-
-async function loadVoices() {
-  ttsVoicesLoading.value = true
-  try {
-    // Same transport as every other call — the raw fetch bypassed the API
-    // client's origin handling and error parsing.
-    ttsVoices.value = await request<TTSVoice[]>('/tts/voices')
-  } catch {
-    /* ignore */
-  } finally {
-    ttsVoicesLoading.value = false
-  }
-}
-
-/** Speak a short sample using the currently-selected voice/speed/volume. */
-async function previewVoice() {
-  if (ttsPreviewing.value && previewAudio) {
-    previewAudio.pause()
-    ttsPreviewing.value = false
-    return
-  }
-  ttsPreviewing.value = true
-  try {
-    const { key } = await ttsApi.speakUrl(
-      'This is how your journal will sound when read aloud.',
-    )
-    if (!key) {
-      ttsPreviewing.value = false
-      return
-    }
-    previewAudio = new Audio(ttsApi.fileUrl(key))
-    previewAudio.volume = ttsVolume.value / 100
-    previewAudio.onended = () => {
-      ttsPreviewing.value = false
-    }
-    await previewAudio.play()
-  } catch (e: unknown) {
-    ttsPreviewing.value = false
-    emit('toast', 'error', `Voice preview failed: ${errorMessage(e)}`)
-  }
-}
-
-function resetTTSDefaults() {
-  ttsVoice.value = 'en-US-AvaNeural'
-  ttsSpeed.value = 1.0
-  ttsVolume.value = 100
-  ttsPitch.value = 0
-  emit('toast', 'success', 'Read-aloud settings reset to defaults')
-}
-
 const shortcuts = [
   { keys: 'Ctrl + K', desc: 'Open search palette' },
   { keys: 'Ctrl + .', desc: 'Toggle Zen mode' },
@@ -227,7 +99,6 @@ function resetEditorDefaults() {
 
 onMounted(() => {
   templatesStore.fetchAll()
-  loadVoices()
 })
 </script>
 
@@ -392,90 +263,6 @@ onMounted(() => {
         </select>
       </SettingRow>
     </SettingGroup>
-  </SettingsSection>
-
-  <SettingsSection
-    title="Read Aloud"
-    :icon="Volume2"
-    description="Text-to-speech voice settings"
-    setting-key="Voice"
-    reset-label="Reset"
-    @reset="resetTTSDefaults"
-  >
-    <SettingRow
-      :icon="Volume2"
-      label="Voice"
-      description="Voice used when reading entries aloud."
-    >
-      <select
-        v-model="ttsVoice"
-        class="settings-select max-w-44"
-        :disabled="ttsVoicesLoading"
-      >
-        <option v-if="ttsVoicesLoading" disabled value="">
-          Loading voices...
-        </option>
-        <template
-          v-for="[locale, voices] in voicesByLocale(ttsVoices)"
-          :key="locale"
-        >
-          <optgroup :label="localeLabel(locale)">
-            <option
-              v-for="v in voices"
-              :key="v.short_name"
-              :value="v.short_name"
-            >
-              {{ voiceLabel(v) }}
-            </option>
-          </optgroup>
-        </template>
-      </select>
-    </SettingRow>
-    <SettingRow indent :label="`Speed (${ttsSpeed.toFixed(1)}x)`">
-      <input
-        type="range"
-        v-model.number="ttsSpeed"
-        min="0.5"
-        max="2.0"
-        step="0.1"
-        class="w-28 accent-accent"
-      />
-    </SettingRow>
-    <SettingRow indent :label="`Volume (${ttsVolume}%)`">
-      <input
-        type="range"
-        v-model.number="ttsVolume"
-        min="0"
-        max="100"
-        step="5"
-        class="w-28 accent-accent"
-      />
-    </SettingRow>
-    <SettingRow
-      indent
-      :label="`Pitch (${ttsPitch > 0 ? '+' : ''}${ttsPitch} Hz)`"
-      description="Lower for a deeper, warmer voice; raise for brighter. Applies to journals and notes."
-    >
-      <input
-        type="range"
-        v-model.number="ttsPitch"
-        min="-40"
-        max="40"
-        step="5"
-        class="w-28 accent-accent"
-      />
-    </SettingRow>
-    <div class="pl-[31px]">
-      <SButton
-        variant="outline"
-        size="xs"
-        :icon="ttsPreviewing ? X : Play"
-        :disabled="ttsVoicesLoading"
-        @click="previewVoice"
-      >
-        {{ ttsPreviewing ? 'Stop' : 'Preview voice' }}
-      </SButton>
-    </div>
   </SettingsSection>
 
   <AccordionItem

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useEntriesStore } from '../../stores/entries'
 import { useUiStore } from '../../stores/ui'
-import { useTtsStore } from '../../stores/tts'
 import { renderMarkdown } from '../../utils/markdown'
 import { mediaApi } from '../../api/media'
 import { errorMessage } from '../../utils/errorMessage'
@@ -14,8 +13,6 @@ import {
   Play,
   Pause,
   FileAudio,
-  Volume2,
-  Loader,
   CloudSun,
   Activity,
 } from 'lucide-vue-next'
@@ -24,7 +21,6 @@ import type { VoiceRecordingResponse } from '../../types'
 
 const entries = useEntriesStore()
 const ui = useUiStore()
-const tts = useTtsStore()
 const toast = useToastStore()
 
 const entry = computed(() => entries.currentEntry)
@@ -83,40 +79,7 @@ function stopPlayback() {
     currentAudio = null
   }
   playingId.value = null
-  tts.stop()
 }
-
-// ── TTS Read Aloud (drives the shared tts store) ──
-const ttsEntryId = computed(() => entry.value?.id ?? -1)
-const ttsPlaying = computed(() => tts.isPlayingEntry(ttsEntryId.value))
-const ttsLoading = computed(() => tts.isLoadingEntry(ttsEntryId.value))
-
-async function toggleTTS() {
-  if (!entry.value) return
-  // Stop any recording playback before starting read-aloud (separate audio element).
-  if (currentAudio) {
-    currentAudio.pause()
-    currentAudio = null
-    playingId.value = null
-  }
-  try {
-    await tts.toggleEntry(entry.value.id)
-  } catch (e: unknown) {
-    // Same contract as the editor's Read Aloud button (EntryEditor.toggleTTS):
-    // a synth failure is user-visible, not just a console line.
-    toast.error(`Read Aloud failed: ${errorMessage(e)}`)
-  }
-}
-
-// Pre-warm audio when an entry opens so read-aloud is instant (skip encrypted —
-// its body is ciphertext here and can't be synthesized server-side).
-watch(
-  ttsEntryId,
-  (id) => {
-    if (id > 0 && entry.value && !entry.value.is_encrypted) tts.prewarmEntry(id)
-  },
-  { immediate: true },
-)
 </script>
 
 <template>
@@ -221,21 +184,6 @@ watch(
       >
         <Pencil :size="14" />
         Edit
-      </button>
-      <button
-        class="flex items-center gap-1.5 px-3 py-2 rounded text-sm transition-colors cursor-pointer"
-        :class="
-          ttsPlaying
-            ? 'bg-accent/20 text-accent'
-            : 'bg-surface-hover text-text-secondary hover:text-accent'
-        "
-        :disabled="ttsLoading || entry.is_encrypted"
-        @click="toggleTTS"
-        :title="ttsPlaying ? 'Stop reading' : 'Read aloud'"
-      >
-        <Loader v-if="ttsLoading" :size="14" class="animate-spin" />
-        <Pause v-else-if="ttsPlaying" :size="14" />
-        <Volume2 v-else :size="14" />
       </button>
     </div>
   </div>

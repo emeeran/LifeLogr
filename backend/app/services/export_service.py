@@ -338,9 +338,9 @@ class ExportService:
     ) -> bytes:
         """Export entries as a PDF document using fpdf2 (pure Python, no system deps).
 
-        fpdf2 (and its transitive numpy/PIL via ``image_parsing``) is imported lazily
+        fpdf2 (and its transitive PIL via ``image_parsing``) is imported lazily
         here so it doesn't inflate app startup — PDF export is a rarely-used feature.
-        Matches the lazy-import pattern in the ocr/tts/recording services.
+        Matches the lazy-import pattern in the ocr/recording services.
         """
         entries = await self._get_entries(start_date, end_date)
         # Rendering is pure CPU (fpdf2 layout + markdown parse per entry) — offload

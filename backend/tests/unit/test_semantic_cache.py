@@ -6,7 +6,6 @@ import random
 import struct
 from datetime import date
 
-import numpy as np
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -154,7 +153,7 @@ class TestFloat16Storage:
 
 
 class TestTopKParity:
-    """float16 quantisation must not reorder results vs the legacy float32 math.
+    """float16 quantisation must not reorder results vs full-precision math.
 
     The fixture is "many documents at controlled, well-separated relevance":
     each document sits at a distinct angle to the query (similarity spread over
@@ -164,7 +163,7 @@ class TestTopKParity:
     itself cannot meaningfully order).
     """
 
-    async def test_top_k_matches_float32_reference(
+    async def test_top_k_matches_full_precision_reference(
         self, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         rng = random.Random(42)
@@ -198,14 +197,13 @@ class TestTopKParity:
             vn = math.sqrt(sum(x * x for x in v))
             vecs.append([x / vn for x in v])
 
-        # Fixture self-check: every adjacent f32 similarity gap must exceed the
-        # float16 quantisation noise floor (~3e-4) by a comfortable margin.
-        m32 = np.array(vecs, dtype=np.float32)
-        m32 /= np.linalg.norm(m32, axis=1, keepdims=True)
-        q32 = np.asarray(query, dtype=np.float32)
-        q32 = q32 / np.linalg.norm(q32)
-        sims32 = np.sort(m32 @ q32)[::-1]
-        assert float(np.min(sims32[:-1] - sims32[1:])) > 1e-3
+        # Full-precision (float64) reference similarities — vecs and query are
+        # already unit vectors. Fixture self-check: every adjacent gap must
+        # exceed the float16 quantisation noise floor (~3e-4) comfortably.
+        sims = [sum(x * y for x, y in zip(v, query, strict=True)) for v in vecs]
+        order = sorted(range(len(vecs)), key=lambda i: -sims[i])
+        ranked_sims = [sims[i] for i in order]
+        assert min(a - b for a, b in zip(ranked_sims, ranked_sims[1:])) > 1e-3
 
         ids = []
         for v in vecs:
@@ -217,10 +215,9 @@ class TestTopKParity:
 
         ranked = await c.search(db_session, query, ids, threshold=-1.0)
 
-        # Full ordering identical to the legacy float32 math — not just top-k.
-        top32 = [ids[i] for i in np.argsort(-sims32)]
-        assert [eid for eid, _ in ranked] == top32
+        # Full ordering identical to the reference — not just top-k.
+        assert [eid for eid, _ in ranked] == [ids[i] for i in order]
         # Scores agree well beyond the float16 noise floor.
-        for (eid, s16), i32 in zip(ranked, np.argsort(-sims32), strict=True):
-            assert eid == ids[int(i32)]
-            assert s16 == pytest.approx(float(sims32[i32]), abs=5e-3)
+        for (eid, s16), i in zip(ranked, order, strict=True):
+            assert eid == ids[i]
+            assert s16 == pytest.approx(sims[i], abs=5e-3)

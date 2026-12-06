@@ -176,22 +176,6 @@ const index: SearchEntry[] = [
   },
   {
     tab: 'appearance',
-    label: 'Voice',
-    keywords: ['voice', 'tts', 'read aloud', 'speech', 'text to speech'],
-  },
-  {
-    tab: 'appearance',
-    label: 'Speed',
-    keywords: ['speed', 'rate', 'tts speed'],
-  },
-  { tab: 'appearance', label: 'Volume', keywords: ['volume', 'tts volume'] },
-  {
-    tab: 'appearance',
-    label: 'Preview voice',
-    keywords: ['preview', 'test voice'],
-  },
-  {
-    tab: 'appearance',
     label: 'Keyboard shortcuts',
     keywords: ['shortcut', 'keyboard', 'hotkey'],
   },

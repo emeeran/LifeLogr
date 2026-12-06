@@ -9,12 +9,10 @@
 
 pub mod drafts;
 pub mod entries;
-pub mod events;
 pub mod notes;
 pub mod search;
 pub mod system;
 pub mod tags;
-pub mod tasks;
 
 use serde_json::Value;
 
@@ -33,13 +31,6 @@ pub const COMMANDS: &[&str] = &[
     "entries_purge",
     "entries_trash",
     "entries_trash_empty",
-    "events_list",
-    "events_get",
-    "events_create",
-    "events_update",
-    "events_delete",
-    "events_restore",
-    "events_trash",
     "entries_merge",
     "entries_search",
     "entries_calendar",
@@ -68,13 +59,6 @@ pub const COMMANDS: &[&str] = &[
     "notes_pages_create",
     "notes_pages_update",
     "notes_pages_delete",
-    "tasks_list",
-    "tasks_get",
-    "tasks_create",
-    "tasks_update",
-    "tasks_delete",
-    "tasks_restore",
-    "tasks_reorder",
     "search_all",
     "system_integrity",
 ];
@@ -92,13 +76,6 @@ pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
         "entries_purge" => entries::purge(store, args),
         "entries_trash" => entries::trash(store, args),
         "entries_trash_empty" => entries::trash_empty(store),
-        "events_list" => events::list(store, args),
-        "events_get" => events::get(store, args),
-        "events_create" => events::create(store, args),
-        "events_update" => events::update(store, args),
-        "events_delete" => events::delete(store, args),
-        "events_restore" => events::restore(store, args),
-        "events_trash" => events::trash(store, args),
         "entries_merge" => entries::merge(store, args),
         "entries_search" => entries::search(store, args),
         "entries_calendar" => entries::calendar(store, args),
@@ -127,13 +104,6 @@ pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
         "notes_pages_create" => notes::pages_create(store, args),
         "notes_pages_update" => notes::pages_update(store, args),
         "notes_pages_delete" => notes::pages_delete(store, args),
-        "tasks_list" => tasks::list(store, args),
-        "tasks_get" => tasks::get(store, args),
-        "tasks_create" => tasks::create(store, args),
-        "tasks_update" => tasks::update(store, args),
-        "tasks_delete" => tasks::delete(store, args),
-        "tasks_restore" => tasks::restore(store, args),
-        "tasks_reorder" => tasks::reorder(store, args),
         "search_all" => search::search_all(store, args),
         "system_integrity" => system::integrity(store),
         other => Err(WireError::not_found(format!("unknown command: {other}"))),

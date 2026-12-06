@@ -583,9 +583,6 @@ class BackupService:
             finally:
                 shutil.rmtree(tmpdir, ignore_errors=True)
 
-            from app.services.entry_service import invalidate_stats_cache
-
-            invalidate_stats_cache()
             return {"entries_restored": restored_entries, "media_restored": restored_media}
         except Exception as e:
             if not engine_reinitialised:

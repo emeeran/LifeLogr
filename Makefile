@@ -92,7 +92,7 @@ bump:
 	@echo "✔ Version bumped to $(V). Verify with: git diff"
 
 check-version:
-	@python scripts/check_version.py
+	@python3 scripts/check_version.py
 
 # Version strings in user-facing docs must match the release version
 # (frontend/package.json is the source of truth). Checks the three places docs

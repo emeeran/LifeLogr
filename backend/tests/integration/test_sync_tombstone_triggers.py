@@ -118,29 +118,6 @@ async def test_idempotent_reinstall(db_session: AsyncSession) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_event_and_task_purge_write_tombstones(db_session: AsyncSession) -> None:
-    from datetime import datetime
-
-    from app.models.event import Event
-    from app.models.task import Task
-
-    await _install_triggers(db_session)
-    event = Event(title="e", start_at=datetime(2026, 12, 1, 9, 0, 0))
-    task = Task(title="t", status="todo", position=0.0)
-    db_session.add_all([event, task])
-    await db_session.commit()
-
-    # The hard-delete path the purge endpoints and the daily trash sweep use.
-    await db_session.execute(delete(Event).where(Event.id == event.id))
-    await db_session.execute(delete(Task).where(Task.id == task.id))
-    await db_session.commit()
-
-    _, event_uuid = await _tombstone(db_session, "events", event.id)
-    _, task_uuid = await _tombstone(db_session, "tasks", task.id)
-    assert event_uuid is not None, "purged events must tombstone by uuid"
-    assert task_uuid is not None
-
-
 async def test_entry_purge_cascades_enrichment_tombstones(db_session: AsyncSession) -> None:
     """Deleting an entry CASCADEs to its enrichment rows — each cascade delete
     fires its own trigger, so the phone learns the weather/prompt/sentiment

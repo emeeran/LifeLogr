@@ -26,9 +26,6 @@ const WhatsNewDialog = defineAsyncComponent(
 const KeyboardShortcutsDialog = defineAsyncComponent(
   () => import('../common/KeyboardShortcutsDialog.vue'),
 )
-const NowPlayingBar = defineAsyncComponent(
-  () => import('../common/NowPlayingBar.vue'),
-)
 import { useEntriesStore } from '../../stores/entries'
 import { useUpdateChecker } from '../../composables/useUpdateChecker'
 import {
@@ -344,9 +341,6 @@ async function onExtractText(id: number) {
       v-if="showShortcuts"
       @close="showShortcuts = false"
     />
-
-    <!-- Read-aloud now-playing bar (shared tts store) -->
-    <NowPlayingBar />
 
     <!-- Zen mode exit affordance -->
     <button

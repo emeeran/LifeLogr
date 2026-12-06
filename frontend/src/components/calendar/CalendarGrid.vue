@@ -227,7 +227,7 @@ async function onGoToDate(dateStr: string) {
         </div>
       </div>
 
-      <!-- Calendar grid (journal entries only — events live in Event Scheduling) -->
+      <!-- Calendar grid -->
       <div class="grid grid-cols-7 gap-px">
         <CalendarCell
           v-for="day in cal.grid.value"
@@ -236,9 +236,6 @@ async function onGoToDate(dateStr: string) {
           :date-str="day.dateStr"
           :is-current-month="day.isCurrentMonth"
           :entries="entryMap[day.dateStr] ?? []"
-          :events="[]"
-          :show-entries="true"
-          :show-events="false"
           :is-today="day.dateStr === todayStr"
           :is-selected="day.dateStr === selectedDate"
           @select-date="selectDate"

@@ -76,7 +76,7 @@ function onResult(
 }
 
 const features = [
-  { icon: ShieldCheck, label: 'Versatile', sub: 'Journal, notes, tasks & more' },
+  { icon: ShieldCheck, label: 'Versatile', sub: 'Journal, notes & more' },
   { icon: WifiOff, label: 'Offline-first', sub: 'Works without a network' },
   { icon: Sparkles, label: 'Local AI', sub: 'Ollama-powered insights' },
   { icon: Mic, label: 'Voice & OCR', sub: 'Recording + Tesseract' },

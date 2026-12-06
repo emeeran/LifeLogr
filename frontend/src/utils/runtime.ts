@@ -29,8 +29,6 @@ export const isDesktop = runtime === 'desktop'
 export interface Capabilities {
   /** AI assistant (Ollama/cloud) — N1. */
   ai: boolean
-  /** Edge TTS read-aloud — N3. */
-  tts: boolean
   /** On-device OCR — N2. */
   ocr: boolean
   /** Export/import flows (native path streaming) — FR-35. */
@@ -43,8 +41,6 @@ export interface Capabilities {
   jobsPolling: boolean
   /** E2E-encrypted sync to the paired desktop (P4). */
   sync: boolean
-  /** Local OS notifications for reminders. */
-  localNotifications: boolean
   /** App lock (passcode/biometric). */
   appLock: boolean
   /** Update check hits github.com — forbidden on mobile by FR-29. */
@@ -55,14 +51,12 @@ export interface Capabilities {
 
 const DESKTOP_CAPS: Capabilities = {
   ai: true,
-  tts: true,
   ocr: true,
   exportImport: true,
   cloudBackup: true,
   shellPaths: true,
   jobsPolling: true,
   sync: false, // desktop participates in sync via the P4 LAN listener
-  localNotifications: false,
   appLock: false,
   updateCheck: true,
   healthBanner: true,
@@ -70,14 +64,12 @@ const DESKTOP_CAPS: Capabilities = {
 
 const MOBILE_CAPS: Capabilities = {
   ai: false,
-  tts: false,
   ocr: false,
   exportImport: false,
   cloudBackup: false,
   shellPaths: false,
   jobsPolling: false,
   sync: true,
-  localNotifications: true,
   appLock: true,
   updateCheck: false,
   healthBanner: false,

@@ -144,52 +144,6 @@ const SPECS: &[EntitySpec] = &[
         ],
         &[("note_id", "notes")],
     ),
-    plain(
-        "events",
-        "events",
-        &[
-            "title",
-            "description",
-            "start_at",
-            "end_at",
-            "all_day",
-            "color",
-            "recurrence",
-            "interval",
-            "weekdays",
-            "until",
-            "notify_at",
-            "notified_at",
-            "is_deleted",
-            "deleted_at",
-            "created_at",
-            "updated_at",
-        ],
-        &[],
-    ),
-    plain(
-        "tasks",
-        "tasks",
-        &[
-            "title",
-            "notes",
-            "status",
-            "priority",
-            "start_date",
-            "due_date",
-            "completed_at",
-            "progress",
-            "parent_id",
-            "position",
-            "linked_entity_type",
-            "linked_entity_id",
-            "is_deleted",
-            "deleted_at",
-            "created_at",
-            "updated_at",
-        ],
-        &[("parent_id", "tasks")],
-    ),
     // entry_events/prompts/sentiments + media/voice/note_media depend on
     // entries/notes/media, which APPLY_ORDER guarantees arrive first.
     plain(
@@ -304,8 +258,6 @@ pub const APPLY_ORDER: &[&str] = &[
     "note_pages",
     "entry_tags",
     "note_tags",
-    "events",
-    "tasks",
     "entry_events",
     "entry_prompts",
     "entry_sentiments",
@@ -478,32 +430,6 @@ fn apply_row(
         };
         fk_values.push((col, local));
     }
-    // tasks.linked_entity_id is polymorphic — resolved against entries or
-    // notes by linked_entity_type. ALWAYS bound (a cleared or typeless link
-    // binds NULL), otherwise a stale local id would survive the desktop
-    // clearing the link.
-    if spec.name == "tasks" {
-        let link_type = row.get("linked_entity_type").and_then(Value::as_str);
-        let link_id = row.get("linked_entity_id").and_then(Value::as_i64);
-        match (link_type, link_id) {
-            (Some(t), Some(d)) => {
-                let parent = match t {
-                    "entry" => Some("entries"),
-                    "note" => Some("notes"),
-                    _ => None,
-                };
-                if let Some(parent) = parent {
-                    match resolve_fk(conn, parent, d) {
-                        Some(l) => fk_values.push(("linked_entity_id", Some(l))),
-                        None if null_missing_fk => fk_values.push(("linked_entity_id", None)),
-                        None => return Ok(RowOutcome::PendingFk),
-                    }
-                }
-            }
-            _ => fk_values.push(("linked_entity_id", None)),
-        }
-    }
-
     if spec.junction {
         return apply_junction(conn, spec, row, &fk_values, &remote_updated);
     }
@@ -569,28 +495,13 @@ fn apply_row(
     let mut cols: Vec<String> = Vec::new();
     let mut vals: Vec<rusqlite::types::Value> = Vec::new();
     for c in spec.columns {
-        let is_fk = spec.fks.iter().any(|(fk_col, _)| *fk_col == *c)
-            || (spec.name == "tasks" && *c == "linked_entity_id");
+        let is_fk = spec.fks.iter().any(|(fk_col, _)| *fk_col == *c);
         if is_fk {
             continue; // FK columns are bound from the resolved values
         }
         if let Some(v) = row.get(*c) {
             cols.push((*c).to_string());
-            // Events timestamps normalize to the desktop API's "T"-separated
-            // canonical form (the pull serializes ORM datetimes with a
-            // space) so the window prefilter's string comparisons stay
-            // meaningful across both write paths.
-            let normalized = if spec.name == "events"
-                && matches!(*c, "start_at" | "end_at" | "notify_at" | "notified_at")
-            {
-                match v {
-                    Value::String(t) => Value::String(t.replace(' ', "T")),
-                    other => other.clone(),
-                }
-            } else {
-                v.clone()
-            };
-            vals.push(sql_value(&normalized));
+            vals.push(sql_value(v));
         }
     }
     for (col, local) in &fk_values {
@@ -706,7 +617,7 @@ fn apply_junction(
 }
 
 /// Apply one tombstone: delete the local row by uuid. Soft-delete entities
-/// (entries/notes/folders/events/tasks) are hard-deleted here — the desktop
+/// (entries/notes/folders) are hard-deleted here — the desktop
 /// only tombstones them on purge — and FK cascades clean their children.
 pub fn apply_tombstones(conn: &Connection, tombstones: &[Value]) -> Result<u64, WireError> {
     let mut n = 0;
@@ -722,17 +633,6 @@ pub fn apply_tombstones(conn: &Connection, tombstones: &[Value]) -> Result<u64, 
         };
         // Side effects the desktop's own delete/purge paths run — mirrored
         // so the phone's store stays consistent after a purge.
-        if spec.name == "entries" {
-            // Polymorphic task links carry no FK; clear them BEFORE the row
-            // goes (the subquery still needs it).
-            conn.execute(
-                "UPDATE tasks SET linked_entity_type = NULL, linked_entity_id = NULL \
-                 WHERE linked_entity_type = 'entry' AND linked_entity_id IN \
-                 (SELECT id FROM entries WHERE uuid = ?1)",
-                [uuid],
-            )
-            .map_err(WireError::from)?;
-        }
         if spec.name == "media" {
             // Unlink the pulled local file + its bookkeeping row.
             let local: Option<String> = conn
@@ -769,7 +669,6 @@ const DEPENDENTS: &[(&str, &[&str])] = &[
             "entry_tags",
             "media",
             "voice_recordings",
-            "tasks",
             "entry_events",
             "entry_prompts",
             "entry_sentiments",
@@ -780,7 +679,6 @@ const DEPENDENTS: &[(&str, &[&str])] = &[
     ("note_folders", &["notes"]),
     ("templates", &["entries"]),
     ("media", &["voice_recordings"]),
-    ("tasks", &["tasks"]),
 ];
 
 /// True when `entity` FKs into any entity skipped this run.

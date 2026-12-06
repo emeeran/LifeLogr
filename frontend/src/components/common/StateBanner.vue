@@ -7,7 +7,7 @@ import { AlertCircle, Loader } from 'lucide-vue-next'
  * "Loading…" paragraphs. Styling follows the app's existing conventions: the
  * `Loader animate-spin` spinner (ShutdownOverlay / EncryptionBadge /
  * EditorContextMenu), MediaGrid's error banner (`role="alert"`, text-danger),
- * and the muted centred empties (TimelineView / StatsView).
+ * and the muted centred empties (TimelineView).
  *
  * Exactly one state renders. Precedence: error — a failure must never be
  * masked by loading or empty — then loading, then empty. Each prop carries

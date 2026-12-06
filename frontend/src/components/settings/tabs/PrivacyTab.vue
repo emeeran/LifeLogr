@@ -6,7 +6,6 @@ import {
   Cloud,
   Scissors,
   ScanText,
-  Volume2,
   CheckCircle2,
   AlertTriangle,
   CloudSun,
@@ -62,11 +61,10 @@ async function setWeatherEnabled(enabled: boolean) {
 }
 
 // Keys this tab renders with a bespoke card (icon + copy). Anything else the
-// backend adds to the report — read_aloud today, whatever next — renders through
+// backend adds to the report — weather today, whatever next — renders through
 // the generic card below instead of being invisible / mislabelled here.
 const BESPOKE_KEYS = ['cloud_ai', 'cloud_backup', 'web_clip', 'ocr', 'embeddings']
 const EXTRA_LABELS: Record<string, string> = {
-  read_aloud: 'Read aloud (text-to-speech)',
   weather: 'Weather auto-fill (geotagged entries)',
   map_tiles: 'Map basemap tiles (OpenStreetMap)',
 }
@@ -260,39 +258,6 @@ onMounted(async () => {
         </div>
         <p class="text-[11px] leading-snug text-text-muted">
           {{ report.ocr.note }}
-        </p>
-      </div>
-
-      <!-- Read aloud (rendered when the backend report includes it) -->
-      <div
-        v-if="report.read_aloud"
-        class="rounded-md border p-2.5"
-        :class="
-          report.read_aloud.leaves_device
-            ? 'border-amber-500/40 bg-amber-500/5'
-            : 'border-border bg-surface-hover'
-        "
-      >
-        <div class="mb-1 flex items-center gap-1.5">
-          <Volume2 :size="13" class="text-text-secondary" />
-          <span class="text-[12px] font-medium text-text-primary"
-            >Read aloud (text-to-speech)</span
-          >
-          <span
-            v-if="report.read_aloud.leaves_device"
-            class="ml-auto inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
-          >
-            <AlertTriangle :size="10" /> leaves device
-          </span>
-          <span
-            v-else
-            class="ml-auto inline-flex items-center gap-1 rounded border border-green-500/40 bg-green-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-green-700 dark:text-green-300"
-          >
-            <CheckCircle2 :size="10" /> on-device
-          </span>
-        </div>
-        <p class="text-[11px] leading-snug text-text-muted">
-          {{ report.read_aloud.note }}
         </p>
       </div>
 

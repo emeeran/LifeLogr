@@ -18,8 +18,8 @@ export const useEntriesStore = defineStore('entries', () => {
   // Same guard for single-entry loads: the editor fires fetchEntry on every
   // switch (ui.editingEntryId watcher), and a slow older fetch settling after
   // a newer one would leave currentEntry on the wrong entry — a value read
-  // by the reading pane, the AI tool context, and NowPlayingBar, not just
-  // the editor's own (already-guarded) buffers.
+  // by the reading pane and the AI tool context, not just the editor's own
+  // (already-guarded) buffers.
   let entrySeq = 0
 
   async function fetchCalendarMonth(year: number, month: number) {

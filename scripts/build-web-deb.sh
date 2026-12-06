@@ -377,7 +377,7 @@ Version: ${VERSION}
 Architecture: ${ARCH}
 Maintainer: Meeran <me@lifelogr.dev>
 Depends: python3 (>= 3.11), shared-mime-info, tesseract-ocr
-Recommends: ollama
+Recommends: ollama, libportaudio2, libsndfile1
 Conflicts: life-logr
 Replaces: life-logr
 Section: web

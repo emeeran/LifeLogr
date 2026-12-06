@@ -1,12 +1,11 @@
 # 📔 LifeLogr
 
 **Versatile, local-first journaling for Linux.** A single-user app for daily
-journaling and rich notes — with on-device OCR (Tesseract), read-aloud (Edge TTS),
-hybrid search, end-to-end encryption, optional cloud backup, and AI assistance that
+journaling and rich notes — with on-device OCR (Tesseract), hybrid search, end-to-end encryption, optional cloud backup, and AI assistance that
 runs **locally by default** (Ollama) and can optionally use a cloud model of your
 choice. **Your journal lives on your machine.**
 
-`v0.22.1` · Built for **Ubuntu 24.04 LTS** (and similar modern Linux distros).
+`v0.23.0` · Built for **Ubuntu 24.04 LTS** (and similar modern Linux distros).
 [![License: MIT](https://img.shields.io/badge/License-MIT-informational.svg)](LICENSE)
 
 ![](assets/pic-1.jpg)
@@ -28,17 +27,13 @@ choice. **Your journal lives on your machine.**
   Gemini, or a custom endpoint). See [🔐 Privacy & the AI model](#-privacy--the-ai-model).
 - **Hybrid search** — full-text (SQLite FTS5) **plus** semantic vector search,
   unified across entries and notes (`Ctrl+K`).
-- **Read aloud** — Microsoft Edge TTS with voice / rate / volume / pitch controls and
-  a disk cache.
 - **Encrypt** individual entries or notes (AES-256-GCM, scrypt-derived keys,
   per-item salt) — optionally including their **media attachments**, with a
   passphrase-wrapped **recovery kit** so a lost key is never a dead end.
-- **Stay organized** — a **calendar** with events (recurring, custom colours,
-  ICS import/export) and desktop notifications (missed ones caught up after
-  offline time), a hierarchical **Tasks** tree with Kanban stages,
-  **inline `#tags`** (with autocomplete as you type),
-  templates, a daily writing prompt, a **stats dashboard**, and a restorable
-  **trash** (30-day retention — soft delete is lossless).
+- **Stay organized** — a journal **calendar** with a daily word-count goal,
+  **inline `#tags`** (with autocomplete as you type), templates, a daily
+  writing prompt, and a restorable **trash** (30-day retention — soft delete
+  is lossless).
 - **Migration in both directions** — import from **Diarium (`.diary`)**, **Day
   One**, **Daylio CSV**, or Markdown/JSON archives (re-imports are idempotent and
   backfill missing media); export to Markdown, HTML, PDF, the native
@@ -47,17 +42,6 @@ choice. **Your journal lives on your machine.**
   (OAuth) and **WebDAV / Synology NAS**. Cloud credentials are stored encrypted.
 - **Two ways to run** — a native **desktop app** (Tauri) or a lightweight **web app**
   (browser).
-
----
-
-## 📸 Screenshots
-
-| | |
-|---|---|
-| ![LifeLogr screenshot 1](media/screenshots/pic-1.jpg) | ![LifeLogr screenshot 2](media/screenshots/pic-2.jpg) |
-| ![LifeLogr screenshot 3](media/screenshots/pic-3.jpg) | ![LifeLogr screenshot 4](media/screenshots/pic-4.jpg) |
-| ![LifeLogr screenshot 5](media/screenshots/pic-5.jpg) | ![LifeLogr screenshot 6](media/screenshots/pic-6.jpg) |
-| ![LifeLogr screenshot 7](media/screenshots/pic-7.jpg) | ![LifeLogr screenshot 8](media/screenshots/pic-8.jpg) |
 
 ---
 
@@ -116,7 +100,7 @@ A native window; bundles everything (no install-time network needed). This is th
 **only** build that supports screen-snippet capture.
 
 ```bash
-sudo dpkg -i LifeLogr_0.22.1_amd64.deb
+sudo dpkg -i LifeLogr_0.23.0_amd64.deb
 sudo apt-get install -f        # pulls tesseract-ocr, gstreamer, webkit, etc.
 ```
 
@@ -128,7 +112,7 @@ Lighter; the backend serves the SPA and you use it in a browser tab. The Python
 virtualenv is built **on your machine at install time** (needs network).
 
 ```bash
-sudo dpkg -i lifelogr-web_0.22.1_amd64.deb
+sudo dpkg -i lifelogr-web_0.23.0_amd64.deb
 sudo apt-get install -f        # pulls python3 (≥3.11), tesseract-ocr
 ```
 

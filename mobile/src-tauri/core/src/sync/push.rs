@@ -151,7 +151,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
                     }
                     _ => {
                         // "rejected" — the DESKTOP VERSION doesn't support
-                        // this entity (an older build without events/tasks
+                        // this entity (e.g. an older build without that
                         // push). The op PARKS: attempts++ and stays queued,
                         // so a desktop update picks it up instead of the
                         // phone silently dropping a queued write forever.

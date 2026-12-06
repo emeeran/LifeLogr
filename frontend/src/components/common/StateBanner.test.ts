@@ -1,6 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
 import StateBanner from './StateBanner.vue'
 
 /**
@@ -77,29 +76,5 @@ describe('StateBanner states', () => {
     expect(wrapper.find('button').text()).toBe('Retry')
     // Slot content renders under the message, in the same state block.
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-  })
-})
-
-describe('StateBanner in a view (StatsView first load)', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-  })
-
-  it('renders the banner while stats are loading', async () => {
-    // A never-resolving stats call keeps StatsView in its loading state.
-    vi.mock('../../api/entries', () => ({
-      entriesApi: { stats: vi.fn(() => new Promise(() => {})) },
-    }))
-    const { default: StatsView } = await import('../stats/StatsView.vue')
-    const wrapper = mount(StatsView, { global: { plugins: [createPinia()] } })
-    await flushPromises()
-
-    const banner = wrapper.find('[role="status"]')
-    expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('Loading…')
-    expect(wrapper.find('svg.animate-spin').exists()).toBe(true)
-    // Error path stays silent while the first load is in flight.
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    wrapper.unmount()
   })
 })

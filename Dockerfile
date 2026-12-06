@@ -14,8 +14,8 @@ COPY frontend/ ./
 RUN npm run build
 
 # ── Stage 2: Production image ──
-# Debian slim, not alpine: pysqlite3-binary (and the numpy/pillow/soundfile
-# wheels the `all` extra pulls) ship manylinux wheels only — on musl the
+# Debian slim, not alpine: pysqlite3-binary (and the pillow wheels the
+# `all` extra pulls) ship manylinux wheels only — on musl the
 # frozen uv export has no wheels to resolve against and the build fails.
 # The image is ~80 MB larger; correctness beats size for an optional
 # self-host path.

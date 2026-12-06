@@ -17,7 +17,7 @@ test.describe('Settings UI verification', () => {
   })
 
   // ── Appearance Tab (default) ──
-  test('Appearance tab: theme, writing, read aloud', async ({ page }) => {
+  test('Appearance tab: theme, writing, shortcuts', async ({ page }) => {
     // Appearance is the default tab
     await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible()
     await expect(page.getByText('Customize the look and feel')).toBeVisible()
@@ -33,11 +33,6 @@ test.describe('Settings UI verification', () => {
     // Keyboard shortcuts accordion
     await expect(page.getByText('Keyboard Shortcuts', { exact: true })).toBeVisible()
     await expect(page.locator('kbd').first()).toBeVisible()
-
-    // Read aloud (moved here from the former Features tab)
-    await expect(page.getByText('Read Aloud', { exact: true })).toBeVisible()
-    await expect(page.getByText('Text-to-speech voice settings')).toBeVisible()
-    await expect(page.getByText('Voice', { exact: true })).toBeVisible()
   })
 
   // ── AI Tab ──

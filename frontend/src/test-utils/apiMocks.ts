@@ -122,16 +122,3 @@ export function makeAiMocks(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
-
-/** The editor prewarms TTS after a successful save; without this mock the
- *  request hits the default origin and pollutes the run with ECONNREFUSED. */
-export function makeTtsApiMock(overrides: Record<string, unknown> = {}) {
-  return {
-    entryAudioUrl: vi.fn(async () => ''),
-    speakUrl: vi.fn(async () => ({ key: '' })),
-    fileUrl: vi.fn(() => ''),
-    prewarmEntry: vi.fn(async () => undefined),
-    prewarmText: vi.fn(async () => undefined),
-    ...overrides,
-  }
-}

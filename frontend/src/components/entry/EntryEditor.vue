@@ -43,11 +43,9 @@ import {
   Lock,
   Trash2,
   Tag,
-  Volume2,
   Paperclip,
   LayoutTemplate,
   Loader,
-  Pause,
   CalendarClock,
   Mic,
   Square,
@@ -84,7 +82,6 @@ import {
   parseDDMMYYYY,
   todayIsoKey,
 } from '../../composables/useFormat'
-import { useTtsStore } from '../../stores/tts'
 import { useDragDrop } from '../../composables/useDragDrop'
 import { useLocalStorage } from '@vueuse/core'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
@@ -116,7 +113,6 @@ const toast = useToastStore()
 
 const entries = useEntriesStore()
 const ui = useUiStore()
-const tts = useTtsStore()
 
 const isNew = computed(() => ui.editingEntryId === -1)
 const hasEntry = computed(
@@ -136,7 +132,7 @@ const recordingsState = useRecordings(
   ensureSavedForRecording,
 )
 provideRecordings(recordingsState)
-// Toolbar trigger: the mic sits next to the read-aloud speaker (bottom bar)
+// Toolbar trigger: the mic sits in the bottom bar
 // instead of floating over the editor. The pill stays a popover above it.
 const {
   recording: voiceRecording,
@@ -222,20 +218,6 @@ const showTagDropdown = ref(false)
 const aiAvailable = ref<boolean | null>(null)
 const suggestedTags = ref<string[]>([])
 const suggestingTags = ref(false)
-// Read-aloud drives the shared tts store; these mirror it for this screen.
-const ttsText = computed(() =>
-  [title.value, body.value].filter(Boolean).join('\n\n'),
-)
-const ttsPlaying = computed(() =>
-  hasEntry.value && !isEncrypted.value
-    ? tts.isPlayingEntry(ui.editingEntryId!)
-    : tts.isPlayingText(ttsText.value),
-)
-const ttsLoading = computed(() =>
-  hasEntry.value && !isEncrypted.value
-    ? tts.isLoadingEntry(ui.editingEntryId!)
-    : tts.isLoadingText(ttsText.value),
-)
 const isEncrypted = ref(false)
 const focusMode = ref(false)
 const typewriterMode = ref(false)
@@ -785,7 +767,6 @@ async function loadEntry() {
       } else {
         body.value = entry.body
         title.value = entry.title ?? ''
-        tts.prewarmEntry(entry.id)
       }
       tagIds.value = entry.tags.map((t) => t.id)
       mood.value = entry.mood ?? ''
@@ -1085,7 +1066,6 @@ async function save(): Promise<boolean> {
       discardDraft()
       entries.refreshAll()
       entries.currentEntry = entry
-      if (!isEncrypted.value) tts.prewarmEntry(entry.id)
       ui.detailPanelOpen = true
       // Keep editing the entry we just created (ED8) — same transition the
       // autosave uses, so the load watcher re-syncs the buffers from the API.
@@ -1105,7 +1085,6 @@ async function save(): Promise<boolean> {
         mood: mood.value || null,
       }
       await entries.updateEntry(ui.editingEntryId!, payload)
-      if (!isEncrypted.value) tts.prewarmEntry(ui.editingEntryId!)
       snapshot({
         body: payload.body ?? '',
         title: payload.title ?? null,
@@ -1353,19 +1332,6 @@ async function encryptDecryptSelection() {
 // runAiTool, aiResultReplace, aiResultInsert, aiResultRetry, aiResultCopy, clearAiResult — in composable
 
 // ── Inline AI tools (context menu + drawer) — provided by useRichTextEditor ──
-
-async function toggleTTS() {
-  try {
-    if (hasEntry.value && !isEncrypted.value) {
-      await tts.toggleEntry(ui.editingEntryId!)
-    } else {
-      if (!ttsText.value.trim()) return
-      await tts.toggleText(ttsText.value)
-    }
-  } catch (e: unknown) {
-    toast.error(`Read Aloud failed: ${errorMessage(e)}`)
-  }
-}
 
 const showDeleteConfirm = ref(false)
 
@@ -1929,22 +1895,6 @@ async function applySuggestedTag(name: string) {
           <Square v-if="voiceRecording" :size="13" />
           <Loader v-else-if="voiceUploading" :size="13" class="animate-spin" />
           <Mic v-else :size="13" />
-        </button>
-        <button
-          class="p-1 rounded cursor-pointer transition-colors disabled:opacity-50"
-          :class="
-            ttsPlaying
-              ? 'bg-accent/20 text-accent'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-          "
-          :disabled="ttsLoading || !body.trim()"
-          @click="toggleTTS"
-          :title="ttsPlaying ? 'Stop reading' : 'Read aloud'"
-          :aria-label="ttsPlaying ? 'Stop reading' : 'Read aloud'"
-        >
-          <Pause v-if="ttsPlaying" :size="13" />
-          <Loader v-else-if="ttsLoading" :size="13" class="animate-spin" />
-          <Volume2 v-else :size="13" />
         </button>
 
         <div class="flex-1" />

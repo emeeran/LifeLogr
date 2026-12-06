@@ -42,7 +42,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.entry import Entry
 from app.models.entry_event import EntryEvent
-from app.models.event import Event
 from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
@@ -51,7 +50,6 @@ from app.models.reflection_prompt import EntryPrompt
 from app.models.sentiment import EntrySentiment
 from app.models.sync import SyncDevice, SyncTombstone
 from app.models.tag import EntryTag, Tag
-from app.models.task import Task
 from app.models.template import Template
 from app.services.entry_service import _word_count
 from app.services.hashtag import extract_hashtags as _extract_hashtags_raw
@@ -446,14 +444,10 @@ def media_secret_key() -> str:
 # Pull: changes since cursor
 # ---------------------------------------------------------------------------
 
-# The synced entity set. Phase A of the Android plan (docs/plans/
-# android-build-plan.md §5 Phase A) extends it from the original journal+
-# notes core to the Calendar & Tasks entities and the desktop-computed
+# The synced entity set: the journal+notes core plus the desktop-computed
 # enrichment rows the phone displays read-only (summary/sentiment/prompt
-# pills, Diarium-imported per-entry events). Push (§push) still covers only
-# entries/notes: phone-side write paths for events/tasks land with the
-# mobile Phase F engine, and the field-group conflict contract for them is
-# designed there — pull + bootstrap + tombstones cover them fully now.
+# pills, Diarium-imported per-entry events). Push (§push) covers
+# entries/notes only.
 _SYNC_TABLES: dict[str, Any] = {
     "entries": Entry,
     "tags": Tag,
@@ -466,12 +460,17 @@ _SYNC_TABLES: dict[str, Any] = {
     "media": Media,
     "voice_recordings": VoiceRecording,
     "templates": Template,
-    "events": Event,
-    "tasks": Task,
     "entry_events": EntryEvent,
     "entry_prompts": EntryPrompt,
     "entry_sentiments": EntrySentiment,
 }
+
+
+# Entities removed from the app (Calendar events + Tasks). Phones built before
+# the removal still iterate them on pull/bootstrap; answering with an empty,
+# already-caught-up page (instead of a 400 "unknown entity") keeps their sync
+# loop healthy. Their pushes are rejected per-op as "unsupported entity".
+_RETIRED_ENTITIES = frozenset({"events", "tasks"})
 
 
 def _row_to_dict(row: Any, model: Any) -> dict[str, Any]:
@@ -544,6 +543,9 @@ async def changes(db: AsyncSession, cursor: str, entity: str,
     with a higher id whose updated_at fell between the old cursor and that
     max was never sent, permanently stranding it phone-side.
     """
+    if entity in _RETIRED_ENTITIES:
+        return {"cursor": cursor, "items": [], "tombstones": [],
+                "tombstone_cursor": tombstone_cursor}
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")
@@ -961,40 +963,10 @@ _FIELD_GROUPS = {
             "is_encrypted", "encrypted_at", "encryption_salt",
         ),
     },
-    "events": {
-        "content": ("description",),
-        "meta": (
-            "title", "start_at", "end_at", "all_day", "color",
-            "recurrence", "interval", "weekdays", "until", "notify_at",
-        ),
-        "flags": ("is_deleted", "deleted_at"),
-    },
-    "tasks": {
-        "content": ("notes",),
-        "meta": (
-            "title", "status", "priority", "start_date", "due_date", "progress",
-            "parent_uuid", "position", "linked_entity_type", "linked_entity_uuid",
-        ),
-        "flags": ("is_deleted", "deleted_at"),
-    },
 }
 
 # Column types the phone's push data needs coerced from JSON strings.
-# (Model-truth: tasks.start/due_date are DateTime, events.until is Date.)
-_DATE_COLUMNS = {"entries": {"entry_date"}, "events": {"until"}}
-_DATETIME_COLUMNS = {
-    "events": {"start_at", "end_at", "notify_at", "notified_at", "deleted_at"},
-    "tasks": {"start_date", "due_date", "completed_at", "deleted_at"},
-}
-
-# Enum validation for pushed values (the schemas' Literals) — a bad value
-# must reject the op, not poison the row for every later API read.
-_PUSH_ENUMS: dict[tuple[str, str], set[str]] = {
-    ("tasks", "status"): {"todo", "in_progress", "done"},
-    ("tasks", "priority"): {"low", "normal", "high", "highest"},
-    ("tasks", "linked_entity_type"): {"entry", "note"},
-    ("events", "recurrence"): {"daily", "weekly", "monthly", "yearly"},
-}
+_DATE_COLUMNS = {"entries": {"entry_date"}}
 
 
 async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1052,57 +1024,12 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                         continue
                     if k in _DATE_COLUMNS.get(entity, set()) and isinstance(v, str):
                         v = datetime.strptime(v, "%Y-%m-%d").date()
-                    if k in _DATETIME_COLUMNS.get(entity, set()) and isinstance(v, str):
-                        v = datetime.fromisoformat(v)
                     coerced[k] = v
-                # The uuid-FK identity keys are not model columns — resolve
-                # them AFTER construction instead of passing them through
-                # Task(**coerced) (a TypeError).
-                parent_uuid = coerced.pop("parent_uuid", None)
-                linked_uuid = coerced.pop("linked_entity_uuid", None)
-                bad_enum = any(
-                    v is not None and (entity, k) in _PUSH_ENUMS and v not in _PUSH_ENUMS[(entity, k)]
-                    for k, v in coerced.items()
-                )
-                if bad_enum:
-                    results.append(
-                        {"uuid": uuid_, "status": "rejected", "detail": "invalid enum value"}
-                    )
-                    continue
                 row = model(**coerced)
                 row.uuid = uuid_
-                if entity == "tasks":
-                    # TaskService.create parity: a created-done task gets its
-                    # completed_at immediately.
-                    if row.status == "done":
-                        row.completed_at = datetime.now(UTC)
-                    if parent_uuid is not None:
-                        parent = (
-                            await db.execute(
-                                select(Task).where(Task.uuid == str(parent_uuid))
-                            )
-                        ).scalar_one_or_none()
-                        if parent is not None and not parent.is_deleted:
-                            row.parent_id = parent.id
-                    if linked_uuid is not None and row.linked_entity_type == "entry":
-                        entry_link = (
-                            await db.execute(
-                                select(Entry).where(Entry.uuid == str(linked_uuid))
-                            )
-                        ).scalar_one_or_none()
-                        if entry_link is not None:
-                            row.linked_entity_id = entry_link.id
-                    elif linked_uuid is not None and row.linked_entity_type == "note":
-                        note_link = (
-                            await db.execute(
-                                select(Note).where(Note.uuid == str(linked_uuid))
-                            )
-                        ).scalar_one_or_none()
-                        if note_link is not None:
-                            row.linked_entity_id = note_link.id
                 # Phone-created entries go through no EntryService path —
                 # keep the denormalized word count in step with the body so
-                # the stats SUM (and calendar) stay exact for them too.
+                # the calendar's word-count goal stays exact for them too.
                 if entity == "entries":
                     body = coerced.get("body")
                     row.word_count = _word_count(body if isinstance(body, str) else None)
@@ -1132,120 +1059,13 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         group_fields = _FIELD_GROUPS[entity].get(field_group or "")
         update_allowed: set[str] = set(group_fields) if group_fields else set()
 
-        # Validation + FK resolution BEFORE any assignment: a rejected op
-        # must leave the row untouched AND report exactly one result.
-        reject: str | None = None
-
-        # Enum validation (the schemas' Literals). Unhashable/malformed
-        # values reject instead of raising.
-        for (ent, field), values in _PUSH_ENUMS.items():
-            if ent == entity and field in data and data[field] is not None:
-                v = data[field]
-                if not isinstance(v, str) or v not in values:
-                    reject = f"invalid {field}: {v!r}"
-                    break
-
-        # Tasks: resolve uuid-keyed FK identity (protocol §2) up front.
-        has_new_parent = False
-        new_parent: int | None = None
-        has_new_linked = False
-        new_linked: int | None = None
-        if reject is None and entity == "tasks":
-            if "parent_uuid" in data:
-                has_new_parent = True
-                parent_uuid = data["parent_uuid"]
-                if parent_uuid is None:
-                    new_parent = None
-                else:
-                    parent = (
-                        await db.execute(
-                            select(Task).where(Task.uuid == str(parent_uuid))
-                        )
-                    ).scalar_one_or_none()
-                    if parent is None or parent.is_deleted:
-                        # Phone-apply parity: an unresolvable parent promotes
-                        # to root — the relationship heals when the parent's
-                        # next change re-pulls (rejecting would DROP the op
-                        # and lose the task/edit entirely).
-                        new_parent = None
-                    else:
-                        # Acyclic guard (the TaskService rule): the parent
-                        # chain cannot include this row. Bounded walk — a
-                        # pre-existing corrupt cycle cannot loop forever.
-                        walk: Task | None = parent
-                        seen: set[int] = set()
-                        while walk is not None and walk.id not in seen:
-                            if walk.id == row.id:
-                                reject = "parent task would create a cycle"
-                                break
-                            seen.add(walk.id)
-                            pid = walk.parent_id
-                            walk = (
-                                None
-                                if pid is None
-                                else (
-                                    await db.execute(
-                                        select(Task).where(Task.id == pid)
-                                    )
-                                ).scalar_one_or_none()
-                            )
-                        if reject is None:
-                            new_parent = parent.id
-            # The linked pair moves together: a type change without a uuid
-            # clears the id (never a new type over a stale id), and an
-            # unresolvable uuid clears the pair.
-            linked_type = data.get("linked_entity_type", row.linked_entity_type)
-            has_new_linked = "linked_entity_uuid" in data or (
-                "linked_entity_type" in data
-                and data["linked_entity_type"] != row.linked_entity_type
-            )
-            if has_new_linked:
-                link_uuid = data.get("linked_entity_uuid")
-                if link_uuid is None or linked_type not in ("entry", "note"):
-                    new_linked = None
-                elif linked_type == "entry":
-                    entry_link = (
-                        await db.execute(
-                            select(Entry).where(Entry.uuid == str(link_uuid))
-                        )
-                    ).scalar_one_or_none()
-                    new_linked = entry_link.id if entry_link else None
-                else:
-                    note_link = (
-                        await db.execute(
-                            select(Note).where(Note.uuid == str(link_uuid))
-                        )
-                    ).scalar_one_or_none()
-                    new_linked = note_link.id if note_link else None
-
-        if reject is not None:
-            results.append({"uuid": uuid_, "status": "rejected", "detail": reject})
-            continue
-
         for k, v in data.items():
             if k in update_allowed:
                 # JSON carries dates as ISO strings — coerce for the
                 # column types (Date vs DateTime).
                 if k in _DATE_COLUMNS.get(entity, set()) and isinstance(v, str):
                     v = datetime.strptime(v, "%Y-%m-%d").date()
-                if k in _DATETIME_COLUMNS.get(entity, set()) and isinstance(v, str):
-                    v = datetime.fromisoformat(v)
                 setattr(row, k, v)
-        if entity == "tasks":
-            if has_new_parent:
-                row.parent_id = new_parent
-            if has_new_linked:
-                row.linked_entity_id = new_linked
-                if new_linked is None:
-                    row.linked_entity_type = None
-            # completed_at is service-managed on status transitions (the
-            # TaskService contract) — only for ops whose group carries
-            # status (a stray status in a content-group op must not flip it).
-            if "status" in update_allowed and data.get("status") == "done":
-                if row.completed_at is None:
-                    row.completed_at = datetime.now(UTC)
-            elif "status" in update_allowed and data.get("status") != "done":
-                row.completed_at = None
         # Same word-count invariant as EntryService.update: re-derive whenever
         # the body changed (push only carries plaintext entries — encryption
         # is desktop-side and not a push field group).
@@ -1314,6 +1134,8 @@ async def bootstrap_entity(
     v1 contract; the Phase E phone engine uses ``after_id``). The response
     carries ``next_after_id`` — the last row's id — for the next call.
     """
+    if entity in _RETIRED_ENTITIES:
+        return {"items": [], "offset": offset, "limit": limit, "next_after_id": None}
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")

@@ -24,19 +24,16 @@ Base URL: `http://localhost:8000/api/v1`
 9. [Search](#search)
 10. [AI](#ai)
 11. [AI Providers](#ai-providers)
-12. [TTS](#tts)
-13. [Prompts](#prompts)
-14. [Encryption](#encryption)
-15. [Tasks](#tasks)
-16. [Events](#events)
-17. [Export](#export)
-18. [Backup & Cloud Providers](#backup--cloud-providers)
-19. [Sync](#sync)
-20. [Context](#context)
-21. [Jobs](#jobs)
-22. [System](#system)
-23. [Settings](#settings)
-24. [Error Responses](#error-responses)
+12. [Prompts](#prompts)
+13. [Encryption](#encryption)
+14. [Export](#export)
+15. [Backup & Cloud Providers](#backup--cloud-providers)
+16. [Sync](#sync)
+17. [Context](#context)
+18. [Jobs](#jobs)
+19. [System](#system)
+20. [Settings](#settings)
+21. [Error Responses](#error-responses)
 
 ---
 
@@ -81,16 +78,15 @@ destructive requests are rejected with `403`.
 | `POST` | `/entries/deduplicate` | Find & soft-delete duplicates (by date + title) |
 | `POST` | `/entries/merge` | Merge same-day entries into one (body: `{ "entry_ids": [1, 2] }` — ≥2 ids, all sharing the same `entry_date`) |
 | `GET` | `/entries/export/markdown` | Export as Markdown ZIP |
-| `GET` | `/entries/export/archive` | Export entries + media + notes + events as the native LifeLogr archive ZIP v2 (re-importable, media links remapped) |
+| `GET` | `/entries/export/archive` | Export entries (with their weather events) + media + notes as the native LifeLogr archive ZIP v2 (re-importable, media links remapped) |
 | `GET` | `/entries/export/diarium` | Export as JSON array (tooling interchange; Diarium has no JSON import) |
 | `GET` | `/entries/export/json` | Export as JSON |
-| `GET` | `/entries/export/diarium-db` | Export as a Diarium-native `.diary` SQLite database (real 3.3.x schema, trackers + events) |
+| `GET` | `/entries/export/diarium-db` | Export as a Diarium-native `.diary` SQLite database (real 3.3.x schema, trackers + weather events) |
 | `GET` | `/entries/export/daylio-csv` | Export as Daylio-format CSV (Diarium's documented migration import) |
 | `GET` | `/entries/export/dayone-zip` | Export as a Day One JSON ZIP (`Journal.json` + `photos/<md5>.<ext>`) — Diarium's attachment-capable migration import. `?scope=new` (default) pushes only entries Diarium lacks; `scope=all` exports everything. `as_job=true` → `{job_id}` |
 | `GET` | `/entries/export/html-zip` | Export as a styled HTML ZIP |
 | `GET` | `/entries/trash` | List soft-deleted entries |
 | `DELETE` | `/entries/trash` | Empty the trash (permanent delete past retention) |
-| `GET` | `/entries/stats` | Entry statistics (counts, streaks, total words) |
 | `GET` | `/entries/on-this-day` | Entries from the same date in past years |
 | `GET` | `/entries/geotags` | Distinct geotags for mapping |
 | `POST` | `/entries/backfill-titles` | AI/generate titles for untitled entries (`as_job` supported) |
@@ -434,24 +430,6 @@ means for data leaving the device.
 
 ---
 
-## TTS
-
-Read-aloud via Microsoft Edge TTS, cached on disk.
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/tts/voices` | List available voices (server-side cached 24 h) |
-| `GET` | `/tts/entry/{entry_id}?voice=…&rate=…&volume=…&pitch=…` | Synthesize an entry → **MP3 audio blob** (Range-capable). `422` when the entry has no readable text |
-| `POST` | `/tts/speak` | Synthesize arbitrary text → `{ "key": "<cache-key>" }` (empty key for blank text) |
-| `GET` | `/tts/file/{key}` | Fetch a cached TTS audio file by key (Range-capable) |
-| `POST` | `/tts/prewarm` | Background-cache TTS for an entry |
-
-**Body (`/tts/speak`):** `{ "text": "…", "voice": "en-US-AvaNeural", "rate": "+0%", "volume": "+0%", "pitch": "+0Hz" }`
-**Response:** `{ "key": "…" }` — play it back via `GET /tts/file/{key}`.
-Text is capped at **50,000 characters** per request; longer input is rejected.
-
----
-
 ## Prompts
 
 | Method | Path | Purpose |
@@ -489,178 +467,6 @@ default `SECRET_KEY`.
 |---|---|---|
 | `POST` | `/encryption/encrypt-text` | Encrypt text with a passphrase |
 | `POST` | `/encryption/decrypt-text` | Decrypt a payload |
-
----
-
-## Tasks
-
-Hierarchical tasks — a **tree**. The API returns **flat rows**; the client
-assembles the tree from `parent_id` plus the fractional sibling `position`.
-Kanban-style status stages drive the columns; `completed_at` is maintained by
-the service on status transitions (never sent by the client).
-
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/tasks` | Create a task (optionally nested under `parent_id`) |
-| `GET` | `/tasks` | List tasks (flat; optional stage filter) |
-| `POST` | `/tasks/reorder` | Apply a drag-drop batch (new parents + fractional positions) |
-| `GET` | `/tasks/{task_id}` | Get a task (soft-deleted rows included — trash needs them) |
-| `PATCH` | `/tasks/{task_id}` | Update a task |
-| `DELETE` | `/tasks/{task_id}` | Soft-delete the task **and its subtree** |
-| `POST` | `/tasks/{task_id}/restore` | Restore a soft-deleted task subtree |
-
-### Create Task
-```
-POST /tasks
-```
-```json
-{
-  "title": "Draft the trip itinerary",
-  "notes": "Trains first, then hotels",
-  "status": "todo",
-  "priority": "high",
-  "start_date": "2026-05-20T09:00:00",
-  "due_date": "2026-06-01T17:00:00",
-  "progress": 30,
-  "parent_id": null,
-  "linked_entity_type": "entry",
-  "linked_entity_id": 42
-}
-```
-**Response:** `201` → `TaskResponse`. `status` is `todo` · `in_progress` ·
-`done` (default `todo`); `priority` is `low` · `normal` · `high` · `highest`
-(default `normal`); `progress` is an optional 0–100 integer; `title` ≤ 255
-chars, `notes` ≤ 100,000. `linked_entity_type`/`linked_entity_id` are an
-optional soft link to an **entry** or **note** and must be sent together
-(`422` if only one is present).
-
-### List Tasks
-```
-GET /tasks?status=in_progress&include_done=true&include_deleted=false
-```
-Returns `list[TaskResponse]` (flat — build the tree client-side). `include_done`
-defaults to `true`, `include_deleted` to `false`. An unknown `status` value
-returns `400`.
-
-### Update Task
-```
-PATCH /tasks/{task_id}
-```
-Partial update. `parent_id` honours absent-vs-`null` semantics: an explicit
-`null` **promotes the task to a root**, while a real id reparents it
-(cycle-guarded — self-parenting or nesting a task under one of its own
-children returns `400`). `linked_entity_type`/`linked_entity_id` follow the
-same rule (explicit `null` clears the link). Setting `status` moves the card
-between Kanban columns; the service sets/clears `completed_at`.
-
-### Delete / restore
-`DELETE /tasks/{task_id}` soft-deletes the task **and its whole subtree**
-(`204`); descendants share the delete stamp so the daily trash sweep treats
-them as one unit. `POST /tasks/{task_id}/restore` brings the subtree back
-losslessly — a restored child whose parent is still trashed surfaces as a root
-orphan rather than being silently re-parented. Tasks past the trash retention
-period are purged by the **daily sweep** (there is no per-task purge endpoint,
-unlike entries).
-
-### Reorder
-```
-POST /tasks/reorder
-```
-```json
-{ "items": [ { "id": 3, "parent_id": 1, "position": 1.5 } ] }
-```
-Applies a drag-drop batch — each row carries its new parent and fractional
-sibling position (`position` ≥ 0; `items` must be non-empty). The batch is
-all-or-nothing and cycle-checked against both the batch's own edges and the
-stored tree: `404` if any id is unknown, `400` on a cycle. **Response:**
-`{ "reordered": n }`.
-
----
-
-## Events
-
-Calendar events — one-shot or **recurring** (`daily`/`weekly`/`monthly`/
-`yearly` + `interval`, weekly `weekdays`, `until`). An event with `notify_at`
-set fires a desktop notification once. Events absorbed the removed reminders
-module: legacy reminder rows were migrated into events at boot, and an event's
-`notify_at` is the notification-bearing case.
-
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/events` | Create an event (one-shot or recurring) |
-| `GET` | `/events` | Occurrences starting within `[from, to)` (recurrence materialised) |
-| `GET` | `/events/trash` | Soft-deleted events (restorable trash, newest first) |
-| `POST` | `/events/import.ics` | Import events from ICS (iCalendar) text |
-| `GET` | `/events/export.ics` | Download every non-deleted event as an ICS file |
-| `GET` | `/events/{event_id}` | Get an event (soft-deleted rows included) |
-| `PATCH` | `/events/{event_id}` | Update an event |
-| `DELETE` | `/events/{event_id}` | Soft-delete an event (restorable) |
-| `POST` | `/events/{event_id}/restore` | Restore a soft-deleted event |
-
-### Create Event
-```
-POST /events
-```
-```json
-{
-  "title": "Dentist",
-  "description": "Checkup",
-  "start_at": "2026-06-02T10:00:00",
-  "end_at": "2026-06-02T10:45:00",
-  "all_day": false,
-  "color": "#3b82f6",
-  "recurrence": "weekly",
-  "interval": 1,
-  "weekdays": "0,4",
-  "until": "2026-08-31",
-  "notify_at": "2026-06-02T09:45:00"
-}
-```
-**Response:** `201` → `EventResponse`. Validation (`422`): `end_at` must not
-precede `start_at`; `weekdays`/`until` require `recurrence` to be set;
-`weekdays` applies **only** to weekly recurrence and is a comma-separated day
-list (`0` = Mon … `6` = Sun, ≤ 13 chars); `interval` is 1–1000; `title` ≤ 255
-chars, `description` ≤ 100,000. Leave `recurrence` `null` for a one-shot event.
-
-### List occurrences
-```
-GET /events?from=2026-06-01T00:00:00&to=2026-07-01T00:00:00
-```
-`from` and `to` are **required** datetime query params. Returns
-`list[EventOccurrence]` — every occurrence (not event) that **starts** within
-the half-open `[from, to)` window: recurring events are expanded into one row
-per repetition, a non-recurring event yields exactly one. Each occurrence
-carries `event_id`, `title`, `color`, `all_day`, `occurrence_start`,
-`occurrence_end`.
-
-### Update Event
-```
-PATCH /events/{event_id}
-```
-Partial update. Nullable fields — `description`, `end_at`, `color`, `notify_at`,
-`recurrence`, `weekdays`, `until` — accept an **explicit `null`** to *clear*
-them (a field left out is left untouched; sending `recurrence: null` is how you
-turn a recurring event into a one-shot one). Non-nullable fields (`title`,
-`start_at`, `all_day`, `interval`) apply only when sent non-null. `end_at`
-before `start_at` returns `400`; invalid `weekdays` tokens are rejected with
-`422`.
-
-### ICS import / export
-```
-POST /events/import.ics        (body: text/plain ICS content, ≤ 1,000,000 chars)
-GET  /events/export.ics        (→ text/calendar attachment "lifelogr-events.ics")
-```
-Import maps `RRULE`s onto LifeLogr's recurrence columns where they fit
-(daily/weekly/monthly/yearly + `INTERVAL` + `BYDAY` + `UNTIL`); anything else
-imports as a one-time event and is reported in `warnings`. **Response:**
-`{ "imported": n, "warnings": [...] }`.
-
-### Notifications
-Event notification jobs (`event_notify_{id}`) are APScheduler `DateTrigger`
-jobs. Every mutating endpoint above **re-arms** them immediately, so an event
-created or edited while the app is open fires without a restart. Missed
-notifications (app closed at `notify_at`) are caught up ~30 s after launch;
-anything missed by more than **24 h** is marked delivered without firing.
 
 ---
 
@@ -771,6 +577,11 @@ timestamp group is re-pulled once rather than rows being skipped.
 "tombstone_cursor" }` (the tombstone cursor advances only on the page that
 advanced the main cursor).
 
+**Retired entities:** `events` and `tasks` are no longer synced. For phones
+built before their removal, `POST /sync/changes` and `/sync/bootstrap/{entity}`
+answer those entities with an empty, already-caught-up page, and
+`POST /sync/push` rejects their ops per-op as `unsupported entity`.
+
 ---
 
 ## Context
@@ -865,7 +676,7 @@ All errors use:
 | `429` | Too Many Requests (rate limited; destructive endpoints 5/60 s in all environments) |
 | `500` | Internal Server Error |
 | `501` | Not Implemented (missing optional dependency) |
-| `502` | Upstream failure (e.g. TTS synthesis error) |
+| `502` | Upstream failure (e.g. unreachable AI provider or cloud-backup endpoint) |
 
 ### Validation errors (422)
 ```json

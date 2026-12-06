@@ -626,7 +626,6 @@ class NoteService:
         from app.core.config import settings
         from app.models.embedding import NoteEmbedding
         from app.models.note_media import NoteMedia
-        from app.models.task import Task
 
         if settings.TRASH_RETENTION_DAYS <= 0:
             return 0
@@ -655,14 +654,6 @@ class NoteService:
         await self.db.execute(delete(NotePage).where(NotePage.note_id.in_(expired_ids)))
         await self.db.execute(delete(NoteMedia).where(NoteMedia.note_id.in_(expired_ids)))
         await self.db.execute(delete(NoteEmbedding).where(NoteEmbedding.note_id.in_(expired_ids)))
-        # Tasks link to notes polymorphically with no DB FK (plan D6) — clear
-        # the soft links so no task points at a purged note. This hook didn't
-        # exist before because notes had no hard-delete path at all.
-        await self.db.execute(
-            update(Task)
-            .where(Task.linked_entity_type == "note", Task.linked_entity_id.in_(expired_ids))
-            .values(linked_entity_type=None, linked_entity_id=None)
-        )
         await self.db.execute(delete(Note).where(Note.id.in_(expired_ids)))
         await self.db.commit()
 

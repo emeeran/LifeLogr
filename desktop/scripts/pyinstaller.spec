@@ -17,18 +17,16 @@ ROOT = Path(SPECPATH).resolve().parent.parent
 # Auto-discover all app.* submodules — future-proof against additions
 _app_hiddenimports = collect_submodules('app')
 
-# Audio capture/encode — sounddevice + bundled PortAudio (libportaudio) for
-# microphone capture, and soundfile + libsndfile for Ogg/Vorbis encoding. Audio
-# notes are recorded in the backend (the webview's MediaRecorder is unreliable
-# in the packaged WebKit2GTK build). The transcription/STT stack
+# Audio capture — sounddevice (cffi binding to the system libportaudio2) for
+# microphone capture. Ogg/Vorbis encoding calls the system libsndfile1 through
+# ctypes (app/services/sndfile.py), so neither soundfile nor numpy is bundled.
+# Audio notes are recorded in the backend (the webview's MediaRecorder is
+# unreliable in the packaged WebKit2GTK build). The transcription/STT stack
 # (faster-whisper + CTranslate2/onnxruntime/tokenizers + the model bundle) was
 # removed when transcription was dropped.
 _sounddevice_submodules = collect_submodules('sounddevice')
 _sounddevice_binaries = collect_dynamic_libs('sounddevice')
 _sounddevice_datas = collect_data_files('sounddevice')
-_soundfile_submodules = collect_submodules('soundfile')
-_soundfile_binaries = collect_dynamic_libs('soundfile')
-_soundfile_datas = collect_data_files('soundfile')
 
 # Image handling + OCR — Pillow (webp compression/thumbnails + OCR image input)
 # and pytesseract. collect_submodules pulls the whole PIL package (plugins
@@ -39,12 +37,10 @@ _soundfile_datas = collect_data_files('soundfile')
 _pil_submodules = collect_submodules('PIL')
 _pil_binaries = collect_dynamic_libs('PIL')
 
-# TTS stack — Edge TTS + aiohttp + certifi (with its cacert.pem data file, so
-# HTTPS to the Microsoft TTS service works in the frozen build). Without
-# certifi's CA bundle the TLS handshake fails and Read Aloud returns 500.
+# certifi (with its cacert.pem data file) — httpx loads its CA bundle from
+# certifi, so every outbound HTTPS call (cloud backup, weather, cloud AI)
+# needs it in the frozen build or the TLS handshake fails.
 import os as _os
-_edge_tts_hiddenimports = collect_submodules('edge_tts')
-_aiohttp_submodules = collect_submodules('aiohttp')
 _certifi_submodules = collect_submodules('certifi')
 import certifi as _certifi_mod
 _certifi_data = [(_os.path.join(_os.path.dirname(_certifi_mod.__file__), 'cacert.pem'), 'certifi')]
@@ -77,16 +73,14 @@ a = Analysis(
     binaries=[
         *_pysqlite3_binaries,
         *_sounddevice_binaries,
-        *_soundfile_binaries,
         *_pil_binaries,
     ],
     datas=[
         (str(ROOT / 'backend' / 'app'), 'app'),
-        # certifi CA bundle — required for Edge TTS HTTPS in the frozen build.
+        # certifi CA bundle — required for httpx HTTPS in the frozen build.
         *_certifi_data,
-        # sounddevice's bundled PortAudio + soundfile's libsndfile libraries.
+        # sounddevice's data files (PortAudio itself comes from the OS).
         *_sounddevice_datas,
-        *_soundfile_datas,
     ],
     hiddenimports=[
         # Auto-discovered app modules
@@ -115,20 +109,11 @@ a = Analysis(
         'fpdf',
         # pysqlite3 — bundles a reliable sqlite3 with FTS5 (Linux only)
         *_pysqlite3_hiddenimports,
-        # TTS — Edge TTS for Read Aloud
-        *_edge_tts_hiddenimports,
-        *_aiohttp_submodules,
         'certifi',
         *_certifi_submodules,
-        'aiohttp',
-        'yaml',
-        # Audio capture/encode — sounddevice (mic capture) + soundfile/_soundfile
-        # (Ogg/Vorbis encode via libsndfile) + cffi (their C bindings)
+        # Audio capture — sounddevice (mic capture) + cffi (its C binding)
         'sounddevice',
         *_sounddevice_submodules,
-        'soundfile',
-        *_soundfile_submodules,
-        '_soundfile',
         'cffi',
         # Image + OCR — Pillow (webp compression + OCR image input) + pytesseract
         'PIL',
@@ -145,11 +130,47 @@ a = Analysis(
         'torch',
         'scipy',
         'matplotlib',
-        # numpy STAYS (LW-2.1 outcome): semantic_cache.py no longer uses it,
-        # but services/recording_service.py requires it (FFT high-pass, spectral
-        # gate, frames→Ogg encode) — excluding it would break voice recording
-        # in frozen builds. Revisit only with a `voice` optional-extra +
-        # feature-detect design decision.
+        # Dev tooling leaking in from the build venv (the sidecar is built
+        # with `uv run`, i.e. WITH the dev group installed). None of it runs
+        # at runtime — it is only reachable through optional import edges:
+        #   pydantic.mypy / pydantic.v1.mypy  → mypy (+ ast_serialize, librt)
+        #   anyio's pytest plugin, numpy._pytesttester (lazy) → pytest
+        #   _pytest / httpx CLI (httpx._main) → pygments
+        #   PyInstaller's setuptools runtime hook → setuptools + vendored deps
+        'mypy',
+        'mypyc',
+        'ast_serialize',
+        'librt',
+        'pydantic.mypy',
+        'pydantic.v1.mypy',
+        'pytest',
+        '_pytest',
+        'py',
+        'pluggy',
+        'iniconfig',
+        'pytest_asyncio',
+        'pytest_cov',
+        'coverage',
+        'respx',
+        'pygments',
+        'httpx._main',
+        'setuptools',
+        'pkg_resources',
+        '_distutils_hack',
+        'wheel',
+        'PyInstaller',
+        'ruff',
+        # PyYAML — nothing imports it (export_service writes front-matter by
+        # hand); uvicorn/pydantic-settings only touch it optionally.
+        'yaml',
+        '_yaml',
+        # numpy/soundfile are gone (voice notes are numpy-free; libsndfile is
+        # called via ctypes) — excluded so an optional import edge (fpdf's
+        # image_parsing, a dev-venv leftover) can never pull them back in.
+        'numpy',
+        'soundfile',
+        '_soundfile',
+        '_soundfile_data',
         # PIL plugin diet (LW-1.2) — keep ONLY the formats the backend can
         # actually receive: media_service._CONVERTIBLE_IMAGE_TYPES accepts
         # PNG/JPEG/WebP/BMP/TIFF (all converted to WebP on import), plus GIF
@@ -224,9 +245,10 @@ a = Analysis(
         'webbrowser',
         'antigravity',
         'this',
-        # NOTE: imaplib & smtplib are intentionally NOT excluded — the email
-        # stack needs them (email_protocol uses imaplib; aiosmtplib wraps
-        # smtplib). Excluding either breaks the frozen binary at import time.
+        # No email stack anymore (email_protocol/aiosmtplib are gone), so
+        # imaplib is dead weight. smtplib STAYS: logging.handlers imports it
+        # at module top level.
+        'imaplib',
         'nntplib',
         'poplib',
         'telnetlib',

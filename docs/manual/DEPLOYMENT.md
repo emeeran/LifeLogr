@@ -116,11 +116,11 @@ docker run -d \
 ```
 
 The image has a **single volume** `/app/backend/data` (`DATA_DIR` points there):
-the database, media and TTS cache all live under it.
+the database and media both live under it.
 
 **Image layout.** Stage 1 (`node:22-slim`) builds the SPA; stage 2 is a **Debian
 `python:3.11-slim`** runtime — **not Alpine**. `pysqlite3-binary` and the
-numpy/pillow/soundfile wheels ship manylinux wheels only, so a musl base has nothing
+pillow wheels ship manylinux wheels only, so a musl base has nothing
 to install. Dependencies come from the committed `uv.lock` via a pinned `uv`
 (`uv export --frozen --extra all`), the repo-root `CHANGELOG.md` is copied in because
 the About/What's New components import it with `?raw`, the server runs as a single
@@ -446,7 +446,6 @@ git push origin main --tags
 │   ├── abc123.jpg         # Uploaded media files
 │   ├── def456.png
 │   └── ...
-├── tts/                   # read-aloud audio cache
 ├── weather/               # cached weather enrichment data
 └── backups/               # scheduled local backups
 ```

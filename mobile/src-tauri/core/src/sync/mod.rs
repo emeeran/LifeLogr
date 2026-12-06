@@ -62,8 +62,6 @@ pub fn dispatch(
         "applock_is_set" => applock_is_set(store),
         "applock_set" => applock_set(store, args),
         "applock_verify" => applock_verify(store, args),
-        "events_notify_plan" => events_notify_plan(store),
-        "events_notify_stamped" => events_notify_stamped(store, args),
         "wipe_device_data" => wipe_device_data(store),
         other => Err(WireError::not_found(format!(
             "unknown sync command: {other}"
@@ -94,8 +92,6 @@ pub const COMMANDS: &[&str] = &[
     "applock_is_set",
     "applock_set",
     "applock_verify",
-    "events_notify_plan",
-    "events_notify_stamped",
     "wipe_device_data",
 ];
 
@@ -848,8 +844,6 @@ fn forget(store: &Store) -> CmdResult {
         "entries",
         "notes",
         "note_pages",
-        "events",
-        "tasks",
         "entry_events",
         "entry_prompts",
         "entry_sentiments",
@@ -1477,114 +1471,6 @@ fn applock_verify(store: &Store, args: &Value) -> CmdResult {
     }
 }
 
-// ── F4: the notification plan (the store is the source of truth) ───────────
-//
-// The shell/SPA consumes this on app start and after event mutations: fire
-// `due` immediately (then stamp), re-schedule `upcoming`. The 24h grace +
-// stale-stamp rule mirrors the desktop's schedule_event_catchup contract.
-
-/// Events with a notify_at in the next 7 days, plus the catch-up set:
-/// notify_at passed, notified_at NULL, within the 24h grace.
-fn events_notify_plan(store: &Store) -> CmdResult {
-    let conn = store.conn();
-    let now = chrono::Local::now().naive_local();
-    let horizon = (now + chrono::Duration::days(7))
-        .format("%Y-%m-%dT%H:%M:%S")
-        .to_string();
-    let now_s = now.format("%Y-%m-%dT%H:%M:%S").to_string();
-    let grace = (now - chrono::Duration::hours(24))
-        .format("%Y-%m-%dT%H:%M:%S")
-        .to_string();
-    // Events' timestamps are local-naive on both sides (the desktop stores
-    // naive local too); every read normalizes the separator so both stored
-    // forms compare consistently.
-    let read_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Value> {
-        let notify_at: String = r.get(3)?;
-        Ok(json!({
-            "id": r.get::<_, i64>(0)?,
-            "uuid": r.get::<_, Option<String>>(1)?,
-            "title": r.get::<_, String>(2)?,
-            "notify_at": notify_at.replace(' ', "T"),
-        }))
-    };
-    let mut due = Vec::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, uuid, title, notify_at FROM events \
-                 WHERE is_deleted = 0 AND notify_at IS NOT NULL AND notified_at IS NULL \
-                 AND replace(notify_at, ' ', 'T') < ?1 \
-                 AND replace(notify_at, ' ', 'T') >= ?2",
-            )
-            .map_err(WireError::from)?;
-        let rows = stmt
-            .query_map(rusqlite::params![now_s, grace], read_row)
-            .map_err(WireError::from)?;
-        due.extend(rows.filter_map(Result::ok));
-    }
-    let mut stale = Vec::new();
-    {
-        // Overdue beyond the grace window and still unnotified: never fired
-        // (the app was closed past the reminder's relevance) — the shell
-        // stamps these silently instead of alerting on ancient reminders
-        // or re-alerting on the next open forever.
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, uuid, title, notify_at FROM events \
-                 WHERE is_deleted = 0 AND notify_at IS NOT NULL AND notified_at IS NULL \
-                 AND replace(notify_at, ' ', 'T') < ?1",
-            )
-            .map_err(WireError::from)?;
-        let rows = stmt
-            .query_map(rusqlite::params![grace], read_row)
-            .map_err(WireError::from)?;
-        stale.extend(rows.filter_map(Result::ok));
-    }
-    let mut upcoming = Vec::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, uuid, title, notify_at FROM events \
-                 WHERE is_deleted = 0 AND notify_at IS NOT NULL \
-                 AND replace(notify_at, ' ', 'T') > ?1 \
-                 AND replace(notify_at, ' ', 'T') <= ?2 ORDER BY notify_at LIMIT 200",
-            )
-            .map_err(WireError::from)?;
-        let rows = stmt
-            .query_map(rusqlite::params![now_s, horizon], read_row)
-            .map_err(WireError::from)?;
-        upcoming.extend(rows.filter_map(Result::ok));
-    }
-    Ok(json!({ "due": due, "stale": stale, "upcoming": upcoming }))
-}
-
-/// Stamp notified_at so the catch-up set never re-fires.
-fn events_notify_stamped(store: &Store, args: &Value) -> CmdResult {
-    let ids: Vec<i64> = match args.get("ids") {
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_i64).collect(),
-        _ => return Err(WireError::validation("ids must be a list")),
-    };
-    if ids.is_empty() {
-        return Ok(json!({ "stamped": 0 }));
-    }
-    let conn = store.conn();
-    let list = ids
-        .iter()
-        .map(|i| i.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let n = conn
-        .execute(
-            &format!(
-                "UPDATE events SET notified_at = CURRENT_TIMESTAMP \
-                 WHERE id IN ({list}) AND notified_at IS NULL"
-            ),
-            [],
-        )
-        .map_err(WireError::from)?;
-    Ok(json!({ "stamped": n }))
-}
-
 /// G3: wipe this device's local data (the pairing state, the store rows and
 /// pulled files). The desktop keeps its copy; re-pair + bootstrap restores.
 fn wipe_device_data(store: &Store) -> CmdResult {
@@ -1602,8 +1488,6 @@ fn wipe_device_data(store: &Store) -> CmdResult {
         "entry_events",
         "entry_prompts",
         "entry_sentiments",
-        "events",
-        "tasks",
         "tags",
         "templates",
         "entries",

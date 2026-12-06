@@ -43,7 +43,6 @@ describe('mobile router — route table', () => {
     ['GET', '/recordings/entry/1'],
     ['DELETE', '/recordings/1'],
     ['GET', '/notes/9/media'],
-    ['GET', '/entries/stats?weeks=12'],
     ['GET', '/tags'],
     ['POST', '/tags'],
     ['PATCH', '/tags/7'],
@@ -73,7 +72,10 @@ describe('mobile router — route table', () => {
 
   it.each([
     ['POST', '/ai/rewrite'],
-    ['GET', '/tts/entry/1'],
+    // Removed features (events, tasks, stats) have no mobile route at all.
+    ['GET', '/events'],
+    ['GET', '/tasks'],
+    ['GET', '/entries/stats'],
     ['GET', '/backup/configs'],
     ['POST', '/entries/import/file'],
     ['GET', '/entries/geotags'],

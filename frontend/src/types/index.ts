@@ -63,22 +63,6 @@ export interface CalendarEntryResponse {
   tags: TagBrief[]
 }
 
-export interface WeeklyCount {
-  /** ISO date (YYYY-MM-DD) of the week's Monday. */
-  week_start: string
-  count: number
-}
-
-export interface JournalStats {
-  total_entries: number
-  total_words: number
-  current_streak: number
-  longest_streak: number
-  weekly: WeeklyCount[]
-  moods: { mood: string; count: number }[]
-  media: { media_type: string; count: number }[]
-}
-
 /** Lightweight entry for list/timeline views: full ``body`` replaced by a
  *  server-side snippet so list queries don't load every entry's full body. */
 export interface EntryListItem extends Omit<EntryResponse, 'body'> {
@@ -399,8 +383,7 @@ export interface EncryptionStatusResponse {
 export interface SearchResultEntry {
   id: number
   /** Discriminates entries from notes — mirrors the backend Literal
-   *  (backend/app/schemas/search.py). Reminders were absorbed into Calendar
-   *  events (and Tasks) long before this; a 'reminder' value was unreachable. */
+   *  (backend/app/schemas/search.py). */
   type: 'entry' | 'note'
   entry_date: string | null
   folder_id?: number | null
@@ -437,123 +420,4 @@ export interface TemplateCreate {
 export interface TemplateUpdate {
   name?: string | null
   body?: string | null
-}
-
-// ── Calendar events ───────────────────────────────────────────────────
-
-export type RecurrenceUnit = 'daily' | 'weekly' | 'monthly' | 'yearly'
-
-export interface EventResponse {
-  id: number
-  uuid: string | null
-  title: string
-  description: string | null
-  start_at: string
-  end_at: string | null
-  all_day: boolean
-  color: string | null
-  recurrence: RecurrenceUnit | null
-  interval: number
-  weekdays: string | null
-  until: string | null
-  notify_at: string | null
-  notified_at: string | null
-  is_deleted: boolean
-  created_at: string
-  updated_at: string
-}
-
-export interface EventCreate {
-  title: string
-  description?: string | null
-  start_at: string
-  end_at?: string | null
-  all_day?: boolean
-  color?: string | null
-  recurrence?: RecurrenceUnit | null
-  interval?: number
-  weekdays?: string | null
-  until?: string | null
-  notify_at?: string | null
-}
-
-export interface EventUpdate {
-  title?: string | null
-  description?: string | null
-  start_at?: string | null
-  end_at?: string | null
-  all_day?: boolean | null
-  color?: string | null
-  recurrence?: RecurrenceUnit | null
-  interval?: number | null
-  weekdays?: string | null
-  until?: string | null
-  notify_at?: string | null
-}
-
-export interface EventOccurrence {
-  event_id: number
-  title: string
-  color: string | null
-  all_day: boolean
-  occurrence_start: string
-  occurrence_end: string | null
-}
-
-// ── Tasks ─────────────────────────────────────────────────────────────
-
-export type TaskStatus = 'todo' | 'in_progress' | 'done'
-export type TaskPriority = 'low' | 'normal' | 'high' | 'highest'
-
-export interface TaskResponse {
-  id: number
-  uuid: string | null
-  title: string
-  notes: string | null
-  status: TaskStatus
-  priority: TaskPriority
-  start_date: string | null
-  due_date: string | null
-  completed_at: string | null
-  progress: number | null
-  parent_id: number | null
-  position: number
-  linked_entity_type: 'entry' | 'note' | null
-  linked_entity_id: number | null
-  is_deleted: boolean
-  deleted_at: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface TaskCreate {
-  title: string
-  notes?: string | null
-  status?: TaskStatus
-  priority?: TaskPriority
-  start_date?: string | null
-  due_date?: string | null
-  progress?: number | null
-  parent_id?: number | null
-  linked_entity_type?: 'entry' | 'note' | null
-  linked_entity_id?: number | null
-}
-
-export interface TaskUpdate {
-  title?: string | null
-  notes?: string | null
-  status?: TaskStatus | null
-  priority?: TaskPriority | null
-  start_date?: string | null
-  due_date?: string | null
-  progress?: number | null
-  parent_id?: number | null
-  linked_entity_type?: 'entry' | 'note' | null
-  linked_entity_id?: number | null
-}
-
-export interface TaskReorderItem {
-  id: number
-  parent_id: number | null
-  position: number
 }

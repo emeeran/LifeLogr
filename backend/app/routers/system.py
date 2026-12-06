@@ -225,15 +225,6 @@ async def egress_report(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
             "engine": "tesseract",
             "note": "Image text recognition runs locally with Tesseract.",
         },
-        # Read-aloud is a genuinely remote surface: Edge TTS is Microsoft's
-        # hosted speech service (see routers/tts.py), so the text being read
-        # — entry/note body or a text selection — is uploaded to it.
-        "read_aloud": {
-            "leaves_device": True,
-            "provider": "Microsoft Edge TTS",
-            "note": "Read-aloud sends the text it reads (entry, note, or selection) "
-            "to Microsoft's Edge text-to-speech service to generate the audio.",
-        },
         # Embeddings route through the active AI provider too, so they leave the
         # device when cloud AI is on — not just the chat tools.
         "embeddings": {

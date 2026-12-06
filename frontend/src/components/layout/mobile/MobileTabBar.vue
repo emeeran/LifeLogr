@@ -1,19 +1,17 @@
 <script setup lang="ts">
-// Mobile bottom tab bar (PRD §8): Journal · Notes · Search · Tasks ·
-// Settings. Same router/stores as the desktop Sidebar — a layout profile,
-// not a fork. Search is an action (opens the global palette overlay)
+// Mobile bottom tab bar (PRD §8): Journal · Notes · Search · Settings.
+// Same router/stores as the desktop Sidebar — a layout profile, not a fork. Search is an action (opens the global palette overlay)
 // rather than a route, matching the desktop's mod+k behavior.
 //
 // Journal IS the calendar grid — the desktop's own pairing (Sidebar:
 // view 'calendar' labelled "Journal", Calendar icon). The timeline list
 // stays a desktop view; the phone's journal surface is the month grid
-// over the on-device entries/events.
+// over the on-device entries.
 import { useUiStore, type ViewType } from '../../../stores/ui'
 import {
   Calendar,
   NotebookPen,
   Search,
-  ListChecks,
   Settings,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
@@ -31,7 +29,6 @@ const tabs: Tab[] = [
   { id: 'journal', view: 'calendar', icon: Calendar, label: 'Journal' },
   { id: 'notes', view: 'notes', icon: NotebookPen, label: 'Notes' },
   { id: 'search', view: null, icon: Search, label: 'Search' },
-  { id: 'tasks', view: 'tasks', icon: ListChecks, label: 'Tasks' },
   { id: 'settings', view: 'settings', icon: Settings, label: 'Settings' },
 ]
 

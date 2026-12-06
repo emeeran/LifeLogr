@@ -20,11 +20,6 @@ vi.mock('../../api/entries', async () => {
   return { entriesApi: makeEntriesApiMock({ create: mocks.create, update: mocks.update }) }
 })
 
-vi.mock('../../api/tts', async () => {
-  const { makeTtsApiMock } = await import('../../test-utils/apiMocks')
-  return { ttsApi: makeTtsApiMock() }
-})
-
 vi.mock('../../api/media', async () => {
   const { makeMediaApiMock } = await import('../../test-utils/apiMocks')
   return { mediaApi: makeMediaApiMock() }
