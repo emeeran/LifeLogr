@@ -9,7 +9,7 @@ offline at any time.
 
 ---
 
-## [Unreleased]
+## [0.23.0] — 2026-12-06
 
 ### Removed
 - **Event Scheduling, Tasks, the Stats dashboard and Read Aloud** were removed

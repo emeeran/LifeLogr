@@ -98,3 +98,11 @@ mobile/target/
 
 # Local screenshots / screen captures (kept out of git — was ~44 MB)
 /media/
+
+# Android release signing — NEVER commit (back these up somewhere safe)
+*.keystore
+*.jks
+*.keystore.password
+*.apk
+*.aab
+*.idsig
