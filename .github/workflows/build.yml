@@ -218,21 +218,19 @@ jobs:
           DEB="$(find packages -type f -name '*.deb' | head -n1)"
           [ -n "$DEB" ] || { echo "no .deb found in the linux-packages artifact" >&2; exit 1; }
           echo "Installing $DEB"
-          # Pre-install the deb's Depends (tauri.conf.json
-          # bundle.linux.deb.depends: libportaudio2, the gstreamer plugin set,
-          # tesseract-ocr + eng, lsof), then run the README's documented user
-          # flow: dpkg -i, `apt-get install -f` for anything still missing.
-          apt-get install -y --no-install-recommends \
-            libportaudio2 \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad gstreamer1.0-libav \
-            tesseract-ocr tesseract-ocr-eng lsof
-          dpkg -i "$DEB"
-          apt-get -f install -y
+          # The README's documented user flow: dpkg -i, then `apt-get -f
+          # install` pulls in every unmet Depends (tauri.conf.json
+          # bundle.linux.deb.depends + Tauri's webkit/gtk). On a clean box
+          # dpkg -i exits non-zero ("dependency problems - leaving
+          # unconfigured"), which under bash -e used to abort the step before
+          # apt could finish — so the fallback is explicit. No hand-kept
+          # pre-install list: it silently drifted from the real Depends.
+          dpkg -i "$DEB" || apt-get -f install -y --no-install-recommends
           # Assert the install, not just dpkg's exit code: "install ok
-          # installed" and a dependency-clean dpkg state.
-          dpkg -s lifelogr
-          dpkg -s lifelogr | grep -q '^Status: install ok installed'
+          # installed" and a dependency-clean dpkg state. The Debian package
+          # name is `life-logr` (Tauri kebab-cases productName "LifeLogr").
+          dpkg -s life-logr
+          dpkg -s life-logr | grep -q '^Status: install ok installed'
           apt-get check
           # Tauri places the shell and the externalBin sidecar side by side in
           # /usr/bin, stripping the target triple from the sidecar's name
