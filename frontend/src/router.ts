@@ -37,24 +37,9 @@ const router = createRouter({
           : import('./components/notes/NotesView.vue'),
     },
     {
-      path: '/events',
-      name: 'events',
-      component: () => import('./components/events/EventsView.vue'),
-    },
-    {
-      path: '/tasks',
-      name: 'tasks',
-      component: () => import('./components/tasks/TasksView.vue'),
-    },
-    {
       path: '/media',
       name: 'media',
       component: () => import('./components/media/MediaTimelineView.vue'),
-    },
-    {
-      path: '/stats',
-      name: 'stats',
-      component: () => import('./components/stats/StatsView.vue'),
     },
     {
       path: '/trash',
@@ -66,7 +51,6 @@ const router = createRouter({
       name: 'settings',
       component: () => import('./components/settings/SettingsView.vue'),
     },
-    { path: '/reminders', redirect: '/tasks' },
     { path: '/:pathMatch(.*)*', redirect: '/calendar' },
   ],
 })

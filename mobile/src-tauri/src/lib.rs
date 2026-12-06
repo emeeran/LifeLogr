@@ -282,56 +282,6 @@ fn notes_pages_delete(store: State<'_, Store>, note_id: i64, page_id: i64) -> R 
     )
 }
 
-// ── Tasks (Tasks tab: tree + Kanban) ────────────────────────────────────────
-
-#[tauri::command]
-fn tasks_list(
-    store: State<'_, Store>,
-    status: Option<String>,
-    include_done: Option<bool>,
-    include_deleted: Option<bool>,
-) -> R {
-    dispatch_via(
-        &store,
-        "tasks_list",
-        json!({ "status": status, "includeDone": include_done, "includeDeleted": include_deleted }),
-    )
-}
-
-#[tauri::command]
-fn tasks_get(store: State<'_, Store>, id: i64) -> R {
-    dispatch_via(&store, "tasks_get", json!({ "id": id }))
-}
-
-#[tauri::command]
-fn tasks_create(store: State<'_, Store>, payload: Value) -> R {
-    dispatch_via(&store, "tasks_create", json!({ "payload": payload }))
-}
-
-#[tauri::command]
-fn tasks_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
-    dispatch_via(
-        &store,
-        "tasks_update",
-        json!({ "id": id, "payload": payload }),
-    )
-}
-
-#[tauri::command]
-fn tasks_delete(store: State<'_, Store>, id: i64) -> R {
-    dispatch_via(&store, "tasks_delete", json!({ "id": id }))
-}
-
-#[tauri::command]
-fn tasks_restore(store: State<'_, Store>, id: i64) -> R {
-    dispatch_via(&store, "tasks_restore", json!({ "id": id }))
-}
-
-#[tauri::command]
-fn tasks_reorder(store: State<'_, Store>, items: Value) -> R {
-    dispatch_via(&store, "tasks_reorder", json!({ "items": items }))
-}
-
 // ── Global search (Search tab palette) ──────────────────────────────────────
 
 #[tauri::command]
@@ -374,7 +324,6 @@ fn system_integrity(store: State<'_, Store>) -> R {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // The store lives in the app's private data directory (the
             // plan's §6 storage rule: app sandbox only). Android maps this
@@ -395,13 +344,6 @@ pub fn run() {
             entries_purge,
             entries_trash,
             entries_trash_empty,
-            events_list,
-            events_get,
-            events_create,
-            events_update,
-            events_delete,
-            events_restore,
-            events_trash,
             entries_merge,
             entries_search,
             entries_calendar,
@@ -430,13 +372,6 @@ pub fn run() {
             notes_pages_create,
             notes_pages_update,
             notes_pages_delete,
-            tasks_list,
-            tasks_get,
-            tasks_create,
-            tasks_update,
-            tasks_delete,
-            tasks_restore,
-            tasks_reorder,
             search_all,
             system_integrity,
             sync_pair,
@@ -460,15 +395,13 @@ pub fn run() {
             applock_is_set,
             applock_set,
             applock_verify,
-            events_notify_plan,
-            events_notify_stamped,
             wipe_device_data,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LifeLogr mobile");
 }
 
-// ── Encryption + applock + notify-plan + wipe (H5/G1/F4/G3): the crypto
+// ── Encryption + applock + wipe (H5/G1/G3): the crypto
 // and store logic live in the core's sync module; the shell exposes them
 // like any other command (no transport needed).
 
@@ -547,16 +480,6 @@ async fn applock_set(app: tauri::AppHandle, passcode: String) -> R {
 #[tauri::command]
 async fn applock_verify(app: tauri::AppHandle, passcode: String) -> R {
     sync_local_command(app, "applock_verify", json!({ "passcode": passcode })).await
-}
-
-#[tauri::command]
-async fn events_notify_plan(app: tauri::AppHandle) -> R {
-    sync_local_command(app, "events_notify_plan", json!({})).await
-}
-
-#[tauri::command]
-async fn events_notify_stamped(app: tauri::AppHandle, ids: Vec<i64>) -> R {
-    sync_local_command(app, "events_notify_stamped", json!({ "ids": ids })).await
 }
 
 #[tauri::command]
@@ -779,43 +702,3 @@ async fn notes_decrypt(app: tauri::AppHandle, id: i64, passphrase: String) -> R 
     .await
 }
 
-// ── Events (frontend/src/api/mobile/router.ts: events handlers) ───────────
-
-#[tauri::command]
-fn events_list(store: State<'_, Store>, from: String, to: String) -> R {
-    dispatch_via(&store, "events_list", json!({ "from": from, "to": to }))
-}
-
-#[tauri::command]
-fn events_get(store: State<'_, Store>, id: i64) -> R {
-    dispatch_via(&store, "events_get", json!({ "id": id }))
-}
-
-#[tauri::command]
-fn events_create(store: State<'_, Store>, payload: Value) -> R {
-    dispatch_via(&store, "events_create", json!({ "payload": payload }))
-}
-
-#[tauri::command]
-fn events_update(store: State<'_, Store>, id: i64, payload: Value) -> R {
-    dispatch_via(
-        &store,
-        "events_update",
-        json!({ "id": id, "payload": payload }),
-    )
-}
-
-#[tauri::command]
-fn events_delete(store: State<'_, Store>, id: i64) -> R {
-    dispatch_via(&store, "events_delete", json!({ "id": id }))
-}
-
-#[tauri::command]
-fn events_restore(store: State<'_, Store>, id: i64) -> R {
-    dispatch_via(&store, "events_restore", json!({ "id": id }))
-}
-
-#[tauri::command]
-fn events_trash(store: State<'_, Store>) -> R {
-    dispatch_via(&store, "events_trash", json!({}))
-}

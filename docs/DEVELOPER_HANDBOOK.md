@@ -50,7 +50,7 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
 - **Loopback only.** The API is unauthenticated and single-user. Production binds
   must stay on `127.0.0.1`; `API_TOKEN` is the escape hatch for non-loopback
   deployments. The Docker image binds `0.0.0.0` *inside* the container only.
-- **Soft delete is lossless.** Entry/note/task/event delete is reversible; media
+- **Soft delete is lossless.** Entry/note delete is reversible; media
   files are unlinked only during permanent purge and only **after** the DB commit.
 - **Inline migrations, no Alembic.** Schema evolution lives in
   `backend/app/core/database.py` and must be idempotent on every boot.
@@ -95,7 +95,6 @@ stops both on Ctrl+C.
 | Data directory | platform default `~/.local/share/lifelogr` (Linux) |
 | Database | `{DATA_DIR}/lifelogr.db` (+ `-wal`, `-shm`) |
 | Media | `{DATA_DIR}/media` |
-| TTS cache | `{DATA_DIR}/tts` |
 | Weather cache | `{DATA_DIR}/weather` |
 | Secret key (managed runs) | `{DATA_DIR}/.secret_key` |
 | **Desktop** data directory | `~/.local/share/com.lifelogr.desktop/` |
@@ -189,7 +188,6 @@ LifeLogr/
 │   └── Makefile                # frontend → sidecar → bundle
 ├── scripts/                    # check_version.py, build-web-deb.sh, sidecar smoke
 ├── docs/                       # architecture, manuals, plans, design, schema
-├── media/screenshots/          # README imagery
 ├── assets/                     # app logo / shipped static assets
 ├── Makefile                    # dev + check + version gates
 └── Dockerfile, docker-compose.yml
@@ -228,8 +226,8 @@ SPA fallback).
 ### Routers
 
 Routers live in `backend/app/routers/` and are mounted under `/api/v1`. One
-module per resource: `entries`, `notes`, `events`, `tasks`, `tags`, `templates`,
-`media`, `recordings`, `video_notes`, `search`, `tts`, `prompts`, `ai`, `export`,
+module per resource: `entries`, `notes`, `tags`, `templates`,
+`media`, `recordings`, `video_notes`, `search`, `prompts`, `ai`, `export`,
 `backup`, the four OAuth providers (`google_drive`, `onedrive`, `dropbox`, `box`),
 `encryption`, `settings`, `system`, `jobs`, `context`, `sync`. Keep routers thin:
 parse/validate, call a service, map errors.
@@ -240,12 +238,11 @@ Business logic lives in `backend/app/services/` and is HTTP-agnostic. Key servic
 
 | Area | Services |
 |---|---|
-| Journals & notes | `entry_service`, `note_service`, `note_media_service`, `tag_service`, `hashtag`, `title_service` |
-| Calendar & tasks | `event_service`, `ics_service`, `task_service` |
+| Journals & notes | `entry_service`, `note_service`, `note_media_service`, `tag_service`, `hashtag`, `title_service`, `ics_service` (read-only `.ics` for the Context drawer) |
 | Media & recordings | `media_service`, `media_crypto`, `media_migration`, `recording_service`, `video_service`, `ocr_service` |
 | Search & AI | `search_service`, `semantic_cache`, `ollama_service`, `ai_provider_service`, `ai_tool_registry`, `enrichment_service` |
 | Data movement | `export_service`, `notes_export_service`, `importers/`, `backup_service`, `cloud_sync_service`, `recovery_kit` |
-| Platform | `scheduler_service`, `desktop_notify`, `sync_service`, `sync_listener`, `settings_service`, `storage_service`, `weather_service`, `web_clip_service` |
+| Platform | `scheduler_service`, `sync_service`, `sync_listener`, `settings_service`, `storage_service`, `weather_service`, `web_clip_service` |
 
 Service conventions worth knowing:
 
@@ -273,7 +270,7 @@ Service conventions worth knowing:
 - Full-text search uses FTS5 virtual tables (`entries_fts`, `notes_fts`) kept in
   sync by triggers; ciphertext is never indexed.
 - Background work uses the job registry (`core/jobs.py`) with progress reporting,
-  plus APScheduler for backups, maintenance, event notifications and integrity
+  plus APScheduler for backups, maintenance (vacuum, trash purge) and integrity
   checks.
 
 ### AI
@@ -294,7 +291,6 @@ tools are registry-driven — see [§10](#10-recipes-extending-the-app).
 | Journals | `Entry`, `EntryEvent`, `EntryEmbedding`, `EntrySentiment`, `EntryPrompt` |
 | Notes | `Note`, `NoteFolder`, `NotePage`, `NoteTag`, `NoteEmbedding`, `NoteMedia` |
 | Tags | `Tag`, `EntryTag` |
-| Calendar & tasks | `Event`, `Task` |
 | Media | `Media`, `VoiceRecording`, `VideoNote` |
 | Content | `Template`, `DailyPrompt` |
 | Sync | `SyncDevice`, `SyncTombstone` |
@@ -306,14 +302,12 @@ Important relationships and behaviour:
   the `#hashtags` in the note body, resolved on save.
 - **Journal entries carry explicit tags** (the chip row); `#tokens` in an entry
   body are plain text and never create tags.
-- **Tasks are a tree** via a self-FK `parent_id` with an acyclic guard and
-  fractional sibling `position`; delete/restore operate on the whole subtree.
-  `tasks.linked_entity_type/id` are polymorphic links with **no DB FK** — entry
-  purge paths must clear them.
-- **Events absorbed reminders.** Recurring events are expanded per query window;
-  desktop notifications are APScheduler `DateTrigger` jobs reconciled by
-  `SchedulerService.sync_event_jobs()` after every write and caught up at boot.
-- **`entries.word_count`** is maintained so stats don't load every body.
+- **`entries.word_count`** is maintained so the calendar's word-count goal doesn't
+  load every body.
+- **Dormant legacy tables.** Calendar events, Tasks (and the older reminders) were
+  removed; their `events`/`tasks`/`reminders` tables stay **dormant** in existing
+  databases — never dropped, still carried in backups, but no model, service or
+  route reads or writes them. Don't build on them.
 
 ### Adding a column or index
 
@@ -324,7 +318,7 @@ new column needs data. Do not introduce Alembic.
 
 ### Trash and retention
 
-Soft-deleted entries, notes, tasks and events are restorable. The daily sweep
+Soft-deleted entries and notes are restorable. The daily sweep
 purges anything past `TRASH_RETENTION_DAYS`; permanent purge unlinks media only
 after the DB commit. Any new delete path must follow the same order.
 
@@ -333,7 +327,11 @@ after the DB commit. Any new delete path must follow the same order.
 `app/services/sync_service.py` implements the desktop side of the mobile protocol
 (design: `docs/plans/sync-protocol.md`). Pulls are keyset-paginated with the
 cursor `"<updated_at>|<key[,key…]>"`; deletes travel as tombstones. Schema v7 added
-the `updated_at` columns and keyset indexes required by the cursor. The LAN
+the `updated_at` columns and keyset indexes required by the cursor. Calendar
+events and Tasks are retired sync entities: older phones that still ask for
+`events`/`tasks` get an empty, caught-up page on pull/bootstrap
+(`_RETIRED_ENTITIES`), and their pushes are rejected per-op as "unsupported
+entity". The LAN
 listener is off unless `ALLOW_DEVICE_SYNC=true`.
 
 ---
@@ -359,12 +357,9 @@ shutdown overlay and health banner.
 | `/calendar` | `components/calendar/CalendarGrid.vue` |
 | `/timeline` | `components/timeline/TimelineView.vue` |
 | `/notes` | `components/notes/NotesView.vue` |
-| `/tasks` | `components/tasks/TasksView.vue` |
 | `/media` | `components/media/MediaTimelineView.vue` |
-| `/stats` | `components/stats/StatsView.vue` |
 | `/trash` | `components/trash/TrashView.vue` |
 | `/settings` | `components/settings/SettingsView.vue` |
-| `/reminders` | redirects to `/tasks` |
 
 A global `beforeEach` guard prompts before leaving a dirty editor.
 
@@ -372,16 +367,16 @@ A global `beforeEach` guard prompts before leaving a dirty editor.
 
 `src/api/client.ts` is the single `request()` wrapper (fetch, JSON/FormData,
 errors, backend-origin discovery, readiness polling). Add domain methods to the
-matching module (`entries.ts`, `notes.ts`, `events.ts`, `tasks.ts`, `ai.ts`,
-`search.ts`, `settings.ts`, `media.ts`, `tts.ts`, `data.ts`, …). In dev, Vite
+matching module (`entries.ts`, `notes.ts`, `ai.ts`,
+`search.ts`, `settings.ts`, `media.ts`, `data.ts`, …). In dev, Vite
 proxies `/api` and `/health` to `VITE_BACKEND_PORT` (default `8000`).
 
 ### Stores & composables
 
-- Pinia stores: `entries`, `notes`, `ui`, `tts`, `search`, `tags`, `backup`,
-  `systemHealth`, `events`, `tasks`, `templates`, `toast`.
+- Pinia stores: `entries`, `notes`, `ui`, `search`, `tags`, `backup`,
+  `systemHealth`, `templates`, `toast`.
 - Composables: editor (`useRichTextEditor`, `useEditorHistory`, `useAutoSave`,
-  `useFindReplace`, `useDraftRecovery`), attachments/recordings, calendar/tasks,
+  `useFindReplace`, `useDraftRecovery`), attachments/recordings, calendar,
   markdown preview, plus `useConfirm` (modal confirmation — never
   `window.confirm`), `useModalFocus` (focus trap), `useHotkey`,
   `useJobProgress`, `useUpdateChecker`.
@@ -392,7 +387,7 @@ proxies `/api` and `/health` to `VITE_BACKEND_PORT` (default `8000`).
 
 Grouped by feature under `src/components/`: `calendar/`, `common/`, `editor/`,
 `entry/`, `layout/`, `media/`, `notes/`, `recordings/`, `scribble/`, `search/`,
-`settings/`, `stats/`, `tasks/`, `templates/`, `timeline/`, `trash/`. There is no
+`settings/`, `templates/`, `timeline/`, `trash/`. There is no
 `views/` directory — routed components live in their feature folder.
 
 Rendering markdown/HTML goes through the shared sanitizing path (DOMPurify);
@@ -525,7 +520,7 @@ Run a subset:
 
 ```bash
 cd backend && uv run pytest tests/unit/test_cron.py -q
-cd backend && uv run pytest tests/integration/test_events_api.py -q
+cd backend && uv run pytest tests/integration/test_notes.py -q
 ```
 
 The suite enforces `fail_under = 78` coverage. Tests must exercise the real path
@@ -592,11 +587,8 @@ shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
    builder to `backend/app/services/ai_tool_registry.py`.
 3. The AI drawer, context menu and `useAiTools` pick it up from the registry.
 
-### Add a scheduled job or event notification
+### Add a scheduled job
 
-- Route all event writes through `EventService`, which re-arms jobs via
-  `SchedulerService.sync_event_jobs()`. Never schedule an `event_notify_*` job by
-  hand.
 - New recurring maintenance jobs are registered in `SchedulerService`.
 - Give catch-up semantics where relevant (see `core/cron.py` for backup math).
 
@@ -768,8 +760,6 @@ same PR.
 |---|---|
 | **Entry** | A date-bound journal entry (mood, tags, media, optional encryption). |
 | **Note** | A rich document inside a folder tree, with tabbed pages and `#tags` in text. |
-| **Event** | A calendar item (optionally recurring) with an optional notification time. |
-| **Task** | A tree node with a Kanban stage (`todo`/`in_progress`/`done`). |
 | **Soft delete / trash** | Reversible delete; purged after the retention window. |
 | **Purge** | Permanent deletion (explicit or by the retention sweep). |
 | **Enrichment** | Background AI analysis after save (summary, sentiment, prompts, tags). |

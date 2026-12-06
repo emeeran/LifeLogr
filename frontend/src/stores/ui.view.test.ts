@@ -44,7 +44,7 @@ describe('view ↔ route sync', () => {
   it('a URL navigation (Back/Forward/deep link) syncs the view flag', async () => {
     const ui = useUiStore()
     // Register the same hook main.ts installs, then navigate by URL.
-    const names = ['calendar', 'timeline', 'notes', 'tasks', 'media', 'settings']
+    const names = ['calendar', 'timeline', 'notes', 'media', 'settings']
     router.afterEach((to) => {
       const name = to.name
       if (typeof name === 'string' && names.includes(name)) {

@@ -212,11 +212,11 @@ async def relocate_storage(
 
     # 4. Commit point: persist intent, then mutate singleton + swap engine.
     write_storage_override(target)
-    # Cache dirs default to subdirs of DATA_DIR ("tts", "weather"); repoint
+    # Cache dirs default to subdirs of DATA_DIR ("weather"); repoint
     # any that still resolve under the old location so nothing keeps writing
     # into a directory the user believes is vacated (and may delete).
     cache_moves: list[tuple[str, Path]] = []
-    for attr in ("TTS_CACHE_DIR", "WEATHER_CACHE_DIR"):
+    for attr in ("WEATHER_CACHE_DIR",):
         cur = Path(getattr(settings, attr))
         if cur.is_relative_to(old_dir):
             new_dir = target / cur.relative_to(old_dir)

@@ -1,11 +1,9 @@
-"""Trash retention sweep covers tasks and notes (T21 regression).
+"""Trash retention sweep covers notes (T21 regression).
 
-``scheduler_service._run_trash_purge`` swept only entries and events:
-``TaskService.purge_expired_trash`` had zero callers and notes had no purge
-path at all, so task and note trash lived forever. The sweep now runs both,
-and notes get the same purge contract as entries — soft-deleted rows past
-``TRASH_RETENTION_DAYS`` are hard-deleted, with attachment files unlinked only
-after the DB commit.
+Notes used to have no purge path at all, so note trash lived forever. The
+daily sweep now runs them with the same purge contract as entries —
+soft-deleted rows past ``TRASH_RETENTION_DAYS`` are hard-deleted, with
+attachment files unlinked only after the DB commit.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -16,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.note import Note
 from app.models.note_media import NoteMedia
-from app.models.task import Task
 from app.services.scheduler_service import _run_trash_purge
 
 # Comfortably past the default 30-day retention for the "expired" rows.
@@ -38,36 +35,26 @@ async def _refresh_view(db_session: AsyncSession) -> None:
     db_session.expire_all()
 
 
-class TestSweepCoversTasksAndNotes:
-    async def test_expired_task_and_note_purged_recent_survive(
-        self, db_session: AsyncSession
-    ) -> None:
-        old_task = Task(title="old task", is_deleted=True, deleted_at=_old_stamp())
+class TestSweepCoversNotes:
+    async def test_expired_note_purged_recent_survive(self, db_session: AsyncSession) -> None:
         old_note = Note(title="old note", body="gone", is_deleted=True, deleted_at=_old_stamp())
-        recent_task = Task(
-            title="recent task", is_deleted=True, deleted_at=datetime.now(timezone.utc)
-        )
         recent_note = Note(
             title="recent note",
             body="kept",
             is_deleted=True,
             deleted_at=datetime.now(timezone.utc),
         )
-        live_task = Task(title="live task")
         live_note = Note(title="live note", body="kept too")
-        db_session.add_all([old_task, old_note, recent_task, recent_note, live_task, live_note])
+        db_session.add_all([old_note, recent_note, live_note])
         await db_session.commit()
         # Snapshot ids as plain ints before the sweep: expire_all() below
         # expires the ORM objects, and touching an expired attribute from the
         # (now greenlet-free) test task would raise MissingGreenlet.
-        recent_task_id, live_task_id = recent_task.id, live_task.id
         recent_note_id, live_note_id = recent_note.id, live_note.id
 
         await _run_trash_purge()
         await _refresh_view(db_session)
 
-        task_ids = set((await db_session.execute(select(Task.id))).scalars().all())
-        assert task_ids == {recent_task_id, live_task_id}, "only expired task trash is purged"
         note_ids = set((await db_session.execute(select(Note.id))).scalars().all())
         assert note_ids == {recent_note_id, live_note_id}, "only expired note trash is purged"
 
@@ -103,24 +90,6 @@ class TestSweepCoversTasksAndNotes:
         )
         assert rows == []
 
-    async def test_task_link_to_purged_note_is_cleared(self, db_session: AsyncSession) -> None:
-        """Tasks link to notes polymorphically (no DB FK) — purge must clear them."""
-        note = Note(title="linked", body="b", is_deleted=True, deleted_at=_old_stamp())
-        db_session.add(note)
-        await db_session.commit()
-        note_id = note.id
-        task = Task(title="check note", linked_entity_type="note", linked_entity_id=note_id)
-        db_session.add(task)
-        await db_session.commit()
-        task_id = task.id
-
-        await _run_trash_purge()
-        await _refresh_view(db_session)
-
-        survived = (await db_session.execute(select(Task).where(Task.id == task_id))).scalar_one()
-        assert survived.linked_entity_type is None
-        assert survived.linked_entity_id is None
-
     async def test_purge_leaves_no_fts_residue(self, db_session: AsyncSession) -> None:
         """The hard delete fires ``fts_note_ad`` — no orphan rows in notes_fts."""
         live = Note(title="live", body="live body")
@@ -147,14 +116,12 @@ class TestSweepCoversTasksAndNotes:
     async def test_zero_retention_disables_sweep(
         self, db_session: AsyncSession, monkeypatch
     ) -> None:
-        old_task = Task(title="kept task", is_deleted=True, deleted_at=_old_stamp())
         old_note = Note(title="kept note", body="b", is_deleted=True, deleted_at=_old_stamp())
-        db_session.add_all([old_task, old_note])
+        db_session.add(old_note)
         await db_session.commit()
 
         monkeypatch.setattr(settings, "TRASH_RETENTION_DAYS", 0)
         await _run_trash_purge()
         await _refresh_view(db_session)
 
-        assert (await db_session.execute(select(Task.id))).scalars().all()
         assert (await db_session.execute(select(Note.id))).scalars().all()

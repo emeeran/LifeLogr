@@ -146,18 +146,17 @@ Conventions:
 - The KDFs are deliberately slow; `[profile.dev.package."*"]` optimizes
   dependencies so the test suite stays fast without giving up debug builds.
 
-## Events + tasks push (Phase F)
+## Calendar events + Tasks (removed)
 
-The events commands live in `core/src/commands/events.rs` — the recurrence
-expansion is a line-for-line port of the desktop's
-`EventService.expand_occurrences` (branch-for-branch, including the
-direct window jumps and the missing-day skip rules), pinned by the same
-test cases in `tests/events_recurrence.rs`. Event timestamps normalize to
-the desktop API's `YYYY-MM-DDTHH:MM:SS` form on every write path,
-including the sync apply.
+Calendar events and Tasks were removed from LifeLogr. The phone no longer
+exposes their commands, pulls or pushes them, or schedules notifications
+(the notification plugin is gone). Store migration v5 clears their leftover
+sync bookkeeping (outbox ops, merge markers, tombstones, cursors). Stores
+created by older builds keep their orphaned `events`/`tasks` tables, because
+migrations only ever add; nothing reads those tables now.
 
-Tasks/events mutations enqueue `sync_outbox` ops with **uuid-encoded FK
-identity**: `parent_uuid` and the polymorphic `linked_entity_uuid` cross
-the wire, and the desktop's push resolves them to its own ids (integer ids
-are never identity — protocol §2). Task status pushes manage
-`completed_at` service-side, matching `TaskService`.
+Desktop side: `events`/`tasks` are gone from `_SYNC_TABLES`/`_FIELD_GROUPS`
+and from `docs/schema/mobile-store.sql`. Phones built before the removal
+still ask for them; the desktop answers their pull/bootstrap with an empty,
+already-caught-up page (`_RETIRED_ENTITIES`) and rejects their pushes per-op
+as "unsupported entity", so an un-upgraded phone keeps syncing everything else.

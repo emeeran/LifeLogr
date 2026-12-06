@@ -174,7 +174,7 @@ function formDataRequest<T>(path: string, formData: FormData): Promise<T> {
   })
 }
 
-/** GET a binary payload (e.g. read-aloud audio) with the same error contract
+/** GET a binary payload (e.g. job results, note exports) with the same error contract
  *  as `request()` — throws `ApiError` carrying the backend's `detail` instead
  *  of handing the caller a non-ok response to interpret. */
 export async function blobRequest(path: string): Promise<Blob> {

@@ -227,7 +227,7 @@ impl FakeDesktop {
     fn seed(&mut self) {
         // The paired desktop's journal: one entry + tag + junction, one
         // encrypted entry (Python-vector ciphertext), a note in a folder
-        // with a page, a task tree with a linked entry, an event, media.
+        // with a page, media.
         let put = |m: &mut HashMap<String, Vec<Value>>, k: &str, v: Value| {
             m.entry(k.to_string()).or_default().push(v);
         };
@@ -305,43 +305,6 @@ impl FakeDesktop {
                 "id": 401, "uuid": "page-one-uuid", "note_id": 201, "title": "Tab 2",
                 "body": "page body", "sort_order": 0,
                 "created_at": "2026-11-21 09:05:00", "updated_at": "2026-11-21 09:05:00",
-            }),
-        );
-        put(
-            &mut self.entities,
-            "tasks",
-            json!({
-                "id": 501, "uuid": "task-root-uuid", "title": "Ship sync", "notes": null,
-                "status": "todo", "priority": "high", "start_date": null, "due_date": null,
-                "completed_at": null, "progress": null, "parent_id": null, "position": 0.0,
-                "linked_entity_type": null, "linked_entity_id": null,
-                "is_deleted": 0,
-                "created_at": "2026-11-22 09:00:00", "updated_at": "2026-11-22 09:00:00",
-            }),
-        );
-        put(
-            &mut self.entities,
-            "tasks",
-            json!({
-                "id": 502, "uuid": "task-child-uuid", "title": "Write engine", "notes": null,
-                "status": "in_progress", "priority": "normal", "start_date": null,
-                "due_date": null, "completed_at": null, "progress": 40,
-                "parent_id": 501, "position": 0.0,
-                "linked_entity_type": "entry", "linked_entity_id": 101,
-                "is_deleted": 0,
-                "created_at": "2026-11-22 09:30:00", "updated_at": "2026-11-22 09:30:00",
-            }),
-        );
-        put(
-            &mut self.entities,
-            "events",
-            json!({
-                "id": 601, "uuid": "event-one-uuid", "title": "Dentist",
-                "description": null, "start_at": "2026-12-10T09:00:00",
-                "end_at": "2026-12-10T10:00:00", "all_day": 0, "color": null,
-                "recurrence": null, "interval": 1, "weekdays": null, "until": null,
-                "notify_at": null, "notified_at": null, "is_deleted": 0,
-                "created_at": "2026-12-03 09:00:00", "updated_at": "2026-12-03 09:00:00",
             }),
         );
         put(
@@ -575,7 +538,7 @@ impl FakeDesktop {
                 results.push(json!({ "uuid": uuid, "status": "rejected" }));
                 continue;
             }
-            if entity != "entries" && entity != "notes" && entity != "events" && entity != "tasks" {
+            if entity != "entries" && entity != "notes" {
                 results.push(json!({ "uuid": uuid, "status": "rejected" }));
                 continue;
             }
@@ -599,26 +562,6 @@ impl FakeDesktop {
                                 row[k.as_str()] = v.clone();
                             }
                         }
-                        // Tasks: resolve the uuid-encoded FKs to desktop ids
-                        // (the fixed desktop's create path does the same).
-                        if entity == "tasks" {
-                            let parent_uuid =
-                                row.get("parent_uuid").cloned().unwrap_or(Value::Null);
-                            if let Some(pu) = parent_uuid.as_str() {
-                                let parent = rows.iter().position(|r| {
-                                    r.get("uuid").and_then(Value::as_str) == Some(pu)
-                                });
-                                row["parent_id"] = match parent {
-                                    Some(p) => json!(rows[p]["id"]),
-                                    None => json!(null),
-                                };
-                            }
-                            row.as_object_mut().unwrap().remove("parent_uuid");
-                            row.as_object_mut().unwrap().remove("linked_entity_uuid");
-                            if row.get("status") == Some(&json!("done")) {
-                                row["completed_at"] = json!("2026-12-04 12:00:00");
-                            }
-                        }
                         rows.push(row);
                         results.push(
                             json!({ "uuid": uuid, "status": "applied", "id_map": { "id": id } }),
@@ -638,31 +581,6 @@ impl FakeDesktop {
                                 .unwrap_or("")
                                 .to_string()
                         });
-                    // Tasks: resolve the uuid-encoded FKs to desktop ids
-                    // (the fixed desktop's rule) + manage completed_at.
-                    if entity == "tasks" {
-                        if let Some(obj) = data.as_object() {
-                            if let Some(Value::String(pu)) = obj.get("parent_uuid") {
-                                let parent = rows.iter().position(|r| {
-                                    r.get("uuid").and_then(Value::as_str) == Some(pu.as_str())
-                                });
-                                rows[idx]["parent_id"] = match parent {
-                                    Some(p) => json!(rows[p]["id"]),
-                                    None => json!(null),
-                                };
-                            }
-                            if obj.get("parent_uuid") == Some(&Value::Null) {
-                                rows[idx]["parent_id"] = json!(null);
-                            }
-                            match obj.get("status").and_then(Value::as_str) {
-                                Some("done") => {
-                                    rows[idx]["completed_at"] = json!("2026-12-04 12:00:00")
-                                }
-                                Some(_) => rows[idx]["completed_at"] = json!(null),
-                                None => {}
-                            }
-                        }
-                    }
                     let base = change
                         .get("base_updated_at")
                         .and_then(Value::as_str)
@@ -927,7 +845,7 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
 
     // The command surface is registered.
-    assert_eq!(COMMANDS.len(), 24);
+    assert_eq!(COMMANDS.len(), 22);
 
     // ── Phone-local writes BEFORE pairing (the outbox guarantees them) ──
     let created = lifelogr_mobile_core::commands::dispatch(
@@ -978,10 +896,10 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
     // ── First run: bootstrap + drain + media manifest. ──
     let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
     let pulled = r["pulled"].as_i64().unwrap();
-    // 16 desktop rows: 2 entries, 1 tag, 1 template, 1 junction, 1 folder,
-    // 1 note, 1 page, 2 tasks, 1 event, 1 media (the tombstone deletes
+    // 9 desktop rows: 2 entries, 1 tag, 1 template, 1 junction, 1 folder,
+    // 1 note, 1 page, 1 media (the tombstone deletes
     // nothing yet — the purged uuid was never on the phone).
-    assert!(pulled >= 12, "bootstrap applies the desktop rows: {r}");
+    assert!(pulled >= 9, "bootstrap applies the desktop rows: {r}");
     assert_eq!(r["pushed"], 2, "the two offline phone writes drained");
     assert_eq!(r["tombstones"], 0);
     let media_status = sync_cmd(&store, &transport, "sync_media_status", json!({}));
@@ -1017,27 +935,6 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         "the junction applied with FK resolution"
     );
 
-    // The task tree resolved: the child's parent + linked entry are local ids.
-    let (child_parent, link_type, link_id): (Option<i64>, Option<String>, Option<i64>) = store
-        .conn()
-        .query_row(
-            "SELECT parent_id, linked_entity_type, linked_entity_id FROM tasks \
-             WHERE uuid = 'task-child-uuid'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(
-        child_parent,
-        Some(local_row_id(&store, "tasks", "task-root-uuid"))
-    );
-    assert_eq!(link_type.as_deref(), Some("entry"));
-    assert_eq!(
-        link_id,
-        Some(local_entry_id),
-        "the polymorphic link resolved"
-    );
-
     // The note kept its folder + page.
     let note = lifelogr_mobile_core::commands::dispatch(
         &store,
@@ -1063,8 +960,7 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         .iter()
         .any(|r| r["uuid"].as_str() == Some(phone_entry_uuid.as_str())));
 
-    // The event + templates arrived.
-    assert!(local_row_id(&store, "events", "event-one-uuid") > 0);
+    // The templates arrived.
     assert!(local_row_id(&store, "templates", "tpl-daily-uuid") > 0);
 
     // ── Second run: nothing new — the cursors did their job. ──
@@ -1229,7 +1125,7 @@ fn skipped_parent_dependents_finish_the_run() {
     // With the bug this call never returns.
     let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
     let pulled = r["pulled"].as_i64().unwrap();
-    assert!(pulled >= 10, "everything but tags + dependents applied: {r}");
+    assert!(pulled >= 7, "everything but tags + dependents applied: {r}");
 
     let tags_local: i64 = store
         .conn()
@@ -1710,127 +1606,7 @@ fn sync_engine_review_round_fixes() {
 }
 
 #[test]
-fn sync_engine_pushes_tasks_and_events_with_uuid_fks() {
-    let store = Store::open_in_memory().expect("store opens");
-    let desktop = RefCell::new(FakeDesktop::new());
-    let transport =
-        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
-
-    sync_cmd(
-        &store,
-        &transport,
-        "sync_pair",
-        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
-    );
-    sync_cmd(&store, &transport, "sync_run_now", json!({}));
-
-    // A phone-created task tree with a linked entry: the outbox ops carry
-    // parent_uuid + linked_entity_uuid (integer ids never cross the wire).
-    let root = lifelogr_mobile_core::commands::dispatch(
-        &store,
-        "tasks_create",
-        &json!({ "payload": { "title": "Phone root", "priority": "high" } }),
-    )
-    .expect("root");
-    let root_id = root["id"].as_i64().unwrap();
-    let entry = local_row_id(&store, "entries", "entry-one-uuid");
-    let child = lifelogr_mobile_core::commands::dispatch(
-        &store,
-        "tasks_create",
-        &json!({ "payload": { "title": "Phone child", "parent_id": root_id,
-                              "linked_entity_type": "entry", "linked_entity_id": entry } }),
-    )
-    .expect("child");
-    let child_id = child["id"].as_i64().unwrap();
-
-    // A phone event too.
-    let event = lifelogr_mobile_core::commands::dispatch(
-        &store,
-        "events_create",
-        &json!({ "payload": { "title": "Phone standup", "start_at": "2026-12-10T09:00:00",
-                              "recurrence": "weekly", "weekdays": "0,3" } }),
-    )
-    .expect("event");
-    let event_id = event["id"].as_i64().unwrap();
-
-    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
-    assert!(
-        r["pushed"].as_i64().unwrap() >= 3,
-        "tasks + event drained: {r}"
-    );
-
-    // The fake desktop holds the tree with RESOLVED parent id, and the
-    // phone's rows adopted the desktop ids.
-    let desk_root = desktop.borrow().entities["tasks"]
-        .iter()
-        .find(|t| t["title"] == json!("Phone root"))
-        .cloned()
-        .unwrap();
-    let desk_child = desktop.borrow().entities["tasks"]
-        .iter()
-        .find(|t| t["title"] == json!("Phone child"))
-        .cloned()
-        .unwrap();
-    assert_eq!(
-        desk_child["parent_id"], desk_root["id"],
-        "parent_uuid resolved to the desktop's parent id"
-    );
-    let remote_root: Option<i64> = store
-        .conn()
-        .query_row(
-            "SELECT remote_id FROM tasks WHERE id = ?1",
-            [root_id],
-            |x| x.get(0),
-        )
-        .unwrap();
-    assert!(remote_root.is_some(), "task id_map adopted");
-    let desk_child_id = desk_child["id"].as_i64().unwrap();
-    let remote_child: Option<i64> = store
-        .conn()
-        .query_row(
-            "SELECT remote_id FROM tasks WHERE id = ?1",
-            [child_id],
-            |x| x.get(0),
-        )
-        .unwrap();
-    assert_eq!(remote_child, Some(desk_child_id));
-    let desk_event = desktop.borrow().entities["events"]
-        .iter()
-        .find(|e| e["title"] == json!("Phone standup"))
-        .cloned()
-        .unwrap();
-    assert_eq!(desk_event["recurrence"], json!("weekly"));
-    let remote_event: Option<i64> = store
-        .conn()
-        .query_row(
-            "SELECT remote_id FROM events WHERE id = ?1",
-            [event_id],
-            |x| x.get(0),
-        )
-        .unwrap();
-    assert!(remote_event.is_some(), "event id_map adopted");
-
-    // A status push to done manages completed_at on the desktop side.
-    lifelogr_mobile_core::commands::dispatch(
-        &store,
-        "tasks_update",
-        &json!({ "id": child_id, "payload": { "status": "done" } }),
-    )
-    .expect("done");
-    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
-    let desk_child = desktop.borrow().entities["tasks"]
-        .iter()
-        .find(|t| t["title"] == json!("Phone child"))
-        .cloned()
-        .unwrap();
-    assert!(
-        desk_child["completed_at"].as_str().is_some(),
-        "completed_at is service-managed on the push"
-    );
-}
-
-#[test]
-fn applock_encryption_notify_and_wipe() {
+fn applock_encryption_and_wipe() {
     let store = Store::open_in_memory().expect("store opens");
     let desktop = RefCell::new(FakeDesktop::new());
     let transport =
@@ -1957,69 +1733,6 @@ fn applock_encryption_notify_and_wipe() {
     );
     assert_eq!(dec["decrypted"], "secret selection");
 
-    // ── The notification plan (F4): catch-up + upcoming windows. ──
-    // Dates are computed from today — fixed ones would expire.
-    let today = chrono::Local::now().naive_local();
-    let future = (today + chrono::Duration::days(3))
-        .format("%Y-%m-%dT%H:%M:%S")
-        .to_string();
-    let recent = (today - chrono::Duration::hours(2))
-        .format("%Y-%m-%dT%H:%M:%S")
-        .to_string();
-    let ancient = (today - chrono::Duration::days(3))
-        .format("%Y-%m-%dT%H:%M:%S")
-        .to_string();
-    let created = lifelogr_mobile_core::commands::dispatch(
-        &store,
-        "events_create",
-        &json!({ "payload": {
-            "title": "Dentist", "start_at": future.clone(),
-            "notify_at": future.clone()
-        } }),
-    )
-    .expect("event");
-    let ev_id = created["id"].as_i64().unwrap();
-    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
-    assert_eq!(
-        plan["upcoming"].as_array().unwrap().len(),
-        1,
-        "the future reminder is scheduled"
-    );
-    assert_eq!(plan["due"].as_array().unwrap().len(), 0);
-    // A passed unnotified reminder (inside the 24h grace) is due.
-    store
-        .conn()
-        .execute(
-            "UPDATE events SET notify_at = ?1 WHERE id = ?2",
-            rusqlite::params![recent, ev_id],
-        )
-        .unwrap();
-    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
-    assert_eq!(plan["due"].as_array().unwrap().len(), 1);
-    sync_cmd(
-        &store,
-        &transport,
-        "events_notify_stamped",
-        json!({ "ids": [ev_id] }),
-    );
-    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
-    assert_eq!(
-        plan["due"].as_array().unwrap().len(),
-        0,
-        "stamped reminders never re-fire"
-    );
-    // Stale: overdue beyond the grace window, unnotified → reported for
-    // silent stamping (never re-alerting).
-    store
-        .conn()
-        .execute(
-            "UPDATE events SET notify_at = ?1, notified_at = NULL WHERE id = ?2",
-            rusqlite::params![ancient, ev_id],
-        )
-        .unwrap();
-    let plan = sync_cmd(&store, &transport, "events_notify_plan", json!({}));
-    assert_eq!(plan["stale"].as_array().unwrap().len(), 1);
-
     // ── Wipe: everything local goes, the app lock stays. ──
     sync_cmd(&store, &transport, "wipe_device_data", json!({}));
     let entries: i64 = store
@@ -2028,8 +1741,6 @@ fn applock_encryption_notify_and_wipe() {
         .unwrap();
     assert_eq!(entries, 0);
     for table in [
-        "tasks",
-        "events",
         "notes",
         "tags",
         "sync_outbox",
@@ -2108,8 +1819,8 @@ fn sync_degrades_when_the_desktop_cannot_bootstrap_an_entity() {
     let store = Store::open_in_memory().expect("store opens");
     let desktop = RefCell::new(FakeDesktop::new());
     // An OLDER desktop: bootstrap/entry_tags 500s (the junction pagination
-    // fix is desktop-side and not deployed there) and `events` changes 400s
-    // (pre-Phase-A pull coverage). The run must still complete.
+    // fix is desktop-side and not deployed there). The run must still
+    // complete.
     let transport = MockTransport::new(|url, headers, body| {
         let path = url.split("/api/v1/sync/").nth(1).unwrap_or("");
         if path == "bootstrap/entry_tags" {

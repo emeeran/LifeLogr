@@ -33,8 +33,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --group dev
 
-      - name: Install tesseract (OCR tests skip without it)
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      # Voice-note encoding calls the system libsndfile via ctypes.
+      - name: Install tesseract (OCR tests skip without it) + libsndfile
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr libsndfile1
 
       - name: Ruff
         run: uv run ruff check .

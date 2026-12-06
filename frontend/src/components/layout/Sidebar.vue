@@ -4,17 +4,14 @@ import { useLocalStorage } from '@vueuse/core'
 import { useUiStore, type ViewType } from '../../stores/ui'
 import {
   Calendar,
-  CalendarClock,
   Clock,
   Search,
   Settings,
-  ListChecks,
   ImageIcon,
   ChevronsLeft,
   ChevronsRight,
   StickyNote,
   NotebookPen,
-  BarChart3,
   Trash2,
   GripVertical,
 } from 'lucide-vue-next'
@@ -26,10 +23,7 @@ const navItems: { view: ViewType; icon: Component; label: string }[] = [
   { view: 'calendar', icon: Calendar, label: 'Journal' },
   { view: 'timeline', icon: Clock, label: 'Timeline' },
   { view: 'notes', icon: NotebookPen, label: 'Notes' },
-  { view: 'events', icon: CalendarClock, label: 'Event Scheduling' },
-  { view: 'tasks', icon: ListChecks, label: 'Tasks' },
   { view: 'media', icon: ImageIcon, label: 'Media' },
-  { view: 'stats', icon: BarChart3, label: 'Stats' },
   { view: 'trash', icon: Trash2, label: 'Trash' },
 ]
 
@@ -42,8 +36,7 @@ const orderedNav = computed(() => {
     .map((v) => byView.get(v as ViewType))
     .filter((i): i is (typeof navItems)[number] => Boolean(i))
   // Views added since the order was saved slot in at their default position
-  // (right after the nearest preceding default item) instead of the bottom —
-  // e.g. a new "Event Scheduling" module lands above Tasks, as designed.
+  // (right after the nearest preceding default item) instead of the bottom.
   for (const item of navItems) {
     if (savedOrder.value.includes(item.view)) continue
     const defaultIdx = navItems.indexOf(item)

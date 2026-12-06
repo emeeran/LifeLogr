@@ -66,10 +66,6 @@ export interface EgressReport {
   web_clip: EgressSurface
   ocr: EgressSurface & { engine: string }
   embeddings: EgressSurface
-  /** Read-aloud synthesis surface (added to the backend report later than the
-   *  ones above — the Privacy tab renders whatever the API returns, so it must
-   *  stay optional here). */
-  read_aloud?: EgressSurface
   /** Opt-in weather auto-fill for geotagged entries (Open-Meteo). */
   weather?: EgressSurface & { provider?: string }
   /** Opt-in online basemap tiles (OpenStreetMap) for the map view. */

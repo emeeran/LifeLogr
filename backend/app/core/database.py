@@ -4,10 +4,9 @@ import asyncio
 import logging
 import shutil
 import sqlite3
-import uuid
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -637,9 +636,6 @@ _COLUMN_MIGRATIONS = [
         "parent_note_id",
         "ALTER TABLE notes ADD COLUMN parent_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL",
     ),
-    # One-shot event reminders (event_date) were removed with the reminders
-    # module — active rows migrate into `events` via
-    # _migrate_reminders_to_events below, which then drops the table.
     # Mobile-sync incremental pull (sync-protocol §changes): the tables that
     # only had created_at gain updated_at so the keyset cursor can advance
     # past the first page (previously every pull re-sent the first 50 rows by
@@ -669,24 +665,18 @@ _COLUMN_MIGRATIONS = [
         "updated_at",
         "ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'",
     ),
-    # Denormalized word count for the stats aggregates and the calendar
-    # projection (get_stats SUMs it instead of loading every body). NULL on
+    # Denormalized word count for the calendar projection (selected instead
+    # of loading every body). NULL on
     # rows that predate the column — the backfill in _migrate_schema computes
     # them; NULL afterwards also marks out-of-band SQL writes until the next
     # boot heals them.
     ("entries", "word_count", "ALTER TABLE entries ADD COLUMN word_count INTEGER"),
-    # Mobile-sync pull coverage for Calendar & Tasks + the desktop-computed
+    # Mobile-sync pull coverage for the desktop-computed
     # enrichment rows (Android plan Phase A, docs/plans/
     # 2026-12-04-android-plan.md §5): every synced entity needs (uuid,
-    # updated_at) for the keyset pull. events/tasks declared both at birth
-    # (plan D4), so these are skipped on every modern DB — they exist to
-    # converge a database that created the tables before the columns.
+    # updated_at) for the keyset pull.
     # entry_events/entry_prompts/entry_sentiments predate sync entirely.
     # NULL rows are backfilled by the uuid/updated_at passes in _migrate_schema.
-    ("events", "uuid", "ALTER TABLE events ADD COLUMN uuid VARCHAR(36)"),
-    ("events", "updated_at", "ALTER TABLE events ADD COLUMN updated_at DATETIME"),
-    ("tasks", "uuid", "ALTER TABLE tasks ADD COLUMN uuid VARCHAR(36)"),
-    ("tasks", "updated_at", "ALTER TABLE tasks ADD COLUMN updated_at DATETIME"),
     ("entry_events", "uuid", "ALTER TABLE entry_events ADD COLUMN uuid VARCHAR(36)"),
     (
         "entry_events",
@@ -724,42 +714,14 @@ _TOMBSTONE_TABLES: dict[str, str] = {
     "entries": "id",
     "notes": "id",
     "note_folders": "id",
-    # Phase A (Android plan): events/tasks are soft-delete tables, but the
-    # purge endpoints (explicit purge + the daily trash sweep) hard-delete
-    # them — same reason entries/notes/note_folders are listed. The three
-    # enrichment tables only ever hard-delete (CASCADE on entry purge).
-    "events": "id",
-    "tasks": "id",
+    # The three enrichment tables only ever hard-delete (CASCADE on entry
+    # purge).
     "entry_events": "id",
     "entry_prompts": "id",
     "entry_sentiments": "id",
 }
 
 _INDEX_MIGRATIONS = [
-    (
-        "ix_events_window",
-        "CREATE INDEX IF NOT EXISTS ix_events_window ON events (start_at, until)",
-    ),
-    (
-        "ix_events_deleted",
-        "CREATE INDEX IF NOT EXISTS ix_events_deleted ON events (is_deleted)",
-    ),
-    (
-        "ix_tasks_parent",
-        "CREATE INDEX IF NOT EXISTS ix_tasks_parent ON tasks (parent_id)",
-    ),
-    (
-        "ix_tasks_status",
-        "CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks (status)",
-    ),
-    (
-        "ix_tasks_deleted",
-        "CREATE INDEX IF NOT EXISTS ix_tasks_deleted ON tasks (is_deleted)",
-    ),
-    (
-        "ix_tasks_due",
-        "CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks (due_date)",
-    ),
     (
         "ix_entries_uuid",
         "CREATE INDEX IF NOT EXISTS ix_entries_uuid ON entries (uuid)",
@@ -870,11 +832,8 @@ _INDEX_MIGRATIONS = [
         "ix_note_media_updated",
         "CREATE INDEX IF NOT EXISTS ix_note_media_updated ON note_media (updated_at, id)",
     ),
-    # Phase A (Android plan): keyset-pull ordering for the Calendar & Tasks
-    # entities + enrichment mirrors (same names the models declare, so a
+    # Phase A (Android plan): keyset-pull ordering for the enrichment mirrors (same names the models declare, so a
     # fresh DB and a migrated legacy DB converge on one shape).
-    ("ix_events_updated", "CREATE INDEX IF NOT EXISTS ix_events_updated ON events (updated_at, id)"),
-    ("ix_tasks_updated", "CREATE INDEX IF NOT EXISTS ix_tasks_updated ON tasks (updated_at, id)"),
     (
         "ix_entry_events_updated",
         "CREATE INDEX IF NOT EXISTS ix_entry_events_updated ON entry_events (updated_at, id)",
@@ -889,8 +848,6 @@ _INDEX_MIGRATIONS = [
     ),
     # Non-unique uuid lookups (entries pattern — the ALTER-added column on a
     # legacy DB carries no UNIQUE constraint).
-    ("ix_events_uuid", "CREATE INDEX IF NOT EXISTS ix_events_uuid ON events (uuid)"),
-    ("ix_tasks_uuid", "CREATE INDEX IF NOT EXISTS ix_tasks_uuid ON tasks (uuid)"),
 ]
 
 
@@ -910,16 +867,12 @@ async def _drop_removed_feature_tables(conn: Any) -> None:
         "contact_group_members",
         "contact_groups",
         "contacts",
-        # NOTE: the modern task tree (models/task.py) owns "tasks" — it must
-        # NOT appear here. Only its pre-2026 legacy helper table is dropped.
+        # NOTE: "tasks"/"events" (removed Calendar & Tasks) are deliberately
+        # NOT here — they stay dormant so user data survives the removal.
         "task_lists",
         "schedule_events",
         "google_sync_account",
         # Older legacy tables — no ORM model, no active code path (verified unused)
-        # "reminders": normally dropped by _migrate_reminders_to_events (which
-        # migrates its data first); this is the safety net for a table whose
-        # migration already ran on another data dir, or a partially-created one.
-        "reminders",
         "alembic_version",
         "digests",
         "entry_revisions",
@@ -931,97 +884,6 @@ async def _drop_removed_feature_tables(conn: Any) -> None:
         # teardown list above, never from user input. Don't copy this pattern
         # for anything interpolated from data.
         await conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
-
-
-async def _migrate_reminders_to_events(conn: Any) -> None:
-    """Convert active reminder rows into calendar events, then drop the table.
-
-    Calendar & Tasks plan (docs/Calendar_Tasks_add_plan.md, D7):
-    - one-shot reminders (``event_date`` set) → one-time events whose
-      ``notify_at`` re-arms the desktop notification;
-    - weekly recurring reminders → recurring events (``recurrence='weekly'``
-      + ``weekdays``), anchored at the next upcoming listed weekday;
-    - deactivated reminders are dropped (they were already invisible).
-    Idempotent: skipped whenever the ``reminders`` table is absent.
-    """
-    tables = {
-        row[0]
-        for row in (await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))).fetchall()
-    }
-    if "reminders" not in tables:
-        return
-
-    rows = (
-        await conn.execute(
-            text(
-                "SELECT title, message, reminder_time, days_of_week, event_date, is_active "
-                "FROM reminders"
-            )
-        )
-    ).fetchall()
-
-    def _parse_time(value: Any) -> time:
-        # Raw-text queries bypass SQLAlchemy's Time type: SQLite hands back
-        # "HH:MM:SS" / "HH:MM:SS.SSSSSS" strings (or a time on fresh binds).
-        if isinstance(value, time):
-            return value
-        parts = str(value).split(":")
-        return time(int(parts[0]), int(parts[1]))
-
-    migrated = 0
-    for row in rows:
-        if not row.is_active:
-            continue  # deactivated reminders are dropped, not migrated (plan D7)
-        t = _parse_time(row.reminder_time)
-        if row.event_date is not None:
-            start = datetime.combine(
-                date.fromisoformat(str(row.event_date)[:10]), t
-            )
-            recurrence = None
-            weekdays = None
-            notify_at = start
-        else:
-            # Anchor the weekly series at its next upcoming listed weekday so
-            # the calendar opens on a sensible first occurrence.
-            days = {int(d) for d in str(row.days_of_week).split(",") if d.strip().isdigit()}
-            days = {d for d in days if 0 <= d <= 6} or set(range(7))
-            today = date.today()
-            anchor = next(
-                today + timedelta(days=off)
-                for off in range(8)
-                if (today + timedelta(days=off)).weekday() in days
-            )
-            start = datetime.combine(anchor, t)
-            recurrence = "weekly"
-            weekdays = ",".join(str(d) for d in sorted(days))
-            notify_at = None  # v1: one-shot notifications only
-        await conn.execute(
-            text(
-                "INSERT INTO events (uuid, title, description, start_at, end_at, all_day,"
-                " color, recurrence, interval, weekdays, until, notify_at, is_deleted,"
-                " created_at, updated_at)"
-                " VALUES (:uuid, :title, :description, :start_at, NULL, 0, NULL,"
-                " :recurrence, 1, :weekdays, NULL, :notify_at, 0, :now, :now)"
-            ),
-            {
-                "uuid": uuid.uuid4().hex,
-                "title": row.title,
-                "description": row.message,
-                "start_at": start.strftime("%Y-%m-%d %H:%M:%S.%f"),
-                "recurrence": recurrence,
-                "weekdays": weekdays,
-                "notify_at": (
-                    notify_at.strftime("%Y-%m-%d %H:%M:%S.%f") if notify_at else None
-                ),
-                "now": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"),
-            },
-        )
-        migrated += 1
-
-    await conn.execute(text("DROP TABLE reminders"))
-    logger.info(
-        "Migrated %d active reminder(s) into events; reminders table dropped", migrated
-    )
 
 
 async def _create_sync_tombstone_triggers(conn: Any) -> None:
@@ -1133,12 +995,6 @@ async def _migrate_schema(conn: Any) -> None:
         await conn.execute(text("ALTER TABLE entries ADD COLUMN template_id INTEGER NULL"))
         await _backfill_entry_templates(conn)
 
-    # Reminders module removal (Calendar & Tasks plan T1.5): active reminder
-    # rows become `events` (one-shot → one-time events, weekly recurring →
-    # recurring events), then the table drops. No-op on fresh DBs that never
-    # had the reminders table.
-    await _migrate_reminders_to_events(conn)
-
     # Sync identity (mobile sync, docs/plans/sync-protocol.md §2): uuid on
     # every synced table + timestamps on tags (the pull cursor needs them;
     # tags never had either). The column may already exist via create_all
@@ -1157,12 +1013,10 @@ async def _migrate_schema(conn: Any) -> None:
         "media",
         "voice_recordings",
         "templates",
-        # Phase A (Android plan): Calendar & Tasks + enrichment mirrors. The
+        # Phase A (Android plan): enrichment mirrors. The
         # columns normally arrive via _COLUMN_MIGRATIONS above (or the models
         # at create_all) — this loop is the every-boot NULL backfill that
         # keeps rows written by out-of-band SQL visible to the pull.
-        "events",
-        "tasks",
         "entry_events",
         "entry_prompts",
         "entry_sentiments",
@@ -1211,8 +1065,6 @@ async def _migrate_schema(conn: Any) -> None:
         ("note_tags", "'1970-01-01 00:00:00'"),
         # Phase A (Android plan): created_at where the table has one; the
         # created_at-less entry_events gets the epoch (junction pattern).
-        ("events", "created_at"),
-        ("tasks", "created_at"),
         ("entry_events", "'1970-01-01 00:00:00'"),
         ("entry_prompts", "created_at"),
         ("entry_sentiments", "created_at"),

@@ -40,7 +40,7 @@ install_system_deps() {
                 libgbm-dev \
                 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
                 gstreamer1.0-plugins-bad \
-                libportaudio2 \
+                libportaudio2 libsndfile1 \
                 tesseract-ocr tesseract-ocr-eng
             ;;
         fedora|rhel|centos)

@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "notification",
-  "description": "F4: event reminder notifications — pending + schedule (AlarmManager-backed on Android). The notify plan comes from the store (the desktop's source-of-truth contract).",
-  "windows": ["main"],
-  "permissions": ["notification:default"]
-}

@@ -59,12 +59,12 @@ fn bundled_sqlite_has_fts5_and_the_schema_applies() {
 
     // user_version stamped by the migration policy (v2 = the Phase E
     // media_files bookkeeping table; v3/v4 = the FTS encrypt/decrypt
-    // trigger fixes).
+    // trigger fixes; v5 = events/tasks sync bookkeeping cleared).
     let version: i64 = store
         .conn()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("user_version readable");
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let media_files: i64 = store
         .conn()
         .query_row(
@@ -77,6 +77,41 @@ fn bundled_sqlite_has_fts5_and_the_schema_applies() {
 }
 
 /// B3: create → get through the router contract, response shape included.
+/// v5: an upgraded store (user_version 4) sheds the removed events/tasks
+/// sync bookkeeping — queued pushes would otherwise park forever and their
+/// conflict markers could never be resolved.
+#[test]
+fn v5_migration_clears_events_tasks_sync_bookkeeping() {
+    let path = std::env::temp_dir().join(format!("lifelogr-v5-test-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let store = Store::open(&path).expect("store opens");
+        let conn = store.conn();
+        conn.execute_batch(
+            "INSERT INTO sync_outbox (entity, op, local_id, payload) VALUES \
+                 ('events', 'create', 1, '{}'), ('tasks', 'update', 2, '{}'), \
+                 ('entries', 'create', 3, '{}'); \
+             INSERT INTO merge_markers (entity, local_id, field_group, winner, loser) \
+                 VALUES ('tasks', 2, 'content', '{}', '{}'); \
+             INSERT INTO sync_state (entity, cursor) VALUES ('events', 'x'), ('entries', 'y'); \
+             PRAGMA user_version = 4;",
+        )
+        .expect("seed v4 bookkeeping");
+    }
+    let store = Store::open(&path).expect("store re-opens + migrates");
+    let conn = store.conn();
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("PRAGMA user_version"), 5);
+    assert_eq!(count("SELECT COUNT(*) FROM sync_outbox"), 1, "only the entries op stays");
+    assert_eq!(count("SELECT COUNT(*) FROM merge_markers"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM sync_state"), 1);
+    drop(conn);
+    drop(store);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
 #[test]
 fn create_get_roundtrip_matches_the_desktop_contract() {
     let store = store();
@@ -642,62 +677,6 @@ fn encrypted_entries_report_zero_words_in_calendar() {
 }
 
 #[test]
-fn purge_clears_task_links_to_the_entry() {
-    let store = store();
-    let e = create(&store, "2026-12-04", Some("t"), "body");
-    let id = e["id"].as_i64().unwrap();
-    {
-        let conn = store.conn();
-        conn.execute(
-            "INSERT INTO tasks (title, status, priority, position, linked_entity_type, linked_entity_id, uuid) \
-             VALUES ('linked task', 'todo', 'normal', 0.0, 'entry', ?1, lower(hex(randomblob(16))))",
-            [id],
-        )
-        .expect("linked task");
-    }
-
-    cmd(&store, "entries_delete", json!({ "id": id })).expect("delete");
-    cmd(&store, "entries_purge", json!({ "id": id })).expect("purge");
-    let link: (Option<String>, Option<i64>) = store
-        .conn()
-        .query_row(
-            "SELECT linked_entity_type, linked_entity_id FROM tasks",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("task row");
-    assert_eq!(link, (None, None), "the polymorphic link must not dangle");
-}
-
-#[test]
-fn trash_empty_clears_task_links_too() {
-    let store = store();
-    let e = create(&store, "2026-12-04", Some("t"), "body");
-    let id = e["id"].as_i64().unwrap();
-    {
-        let conn = store.conn();
-        conn.execute(
-            "INSERT INTO tasks (title, status, priority, position, linked_entity_type, linked_entity_id, uuid) \
-             VALUES ('linked task', 'todo', 'normal', 0.0, 'entry', ?1, lower(hex(randomblob(16))))",
-            [id],
-        )
-        .expect("linked task");
-    }
-    cmd(&store, "entries_delete", json!({ "id": id })).expect("delete");
-    let emptied = cmd(&store, "entries_trash_empty", json!({})).expect("empty");
-    assert_eq!(emptied["purged"], 1);
-    let link: (Option<String>, Option<i64>) = store
-        .conn()
-        .query_row(
-            "SELECT linked_entity_type, linked_entity_id FROM tasks",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .expect("task row");
-    assert_eq!(link, (None, None));
-}
-
-#[test]
 fn unpadded_dates_are_stored_canonically() {
     let store = store();
     let e = create(&store, "2026-12-4", None, "body");
@@ -963,8 +942,8 @@ fn builtin_templates_seed_and_create() {
 }
 
 // ---------------------------------------------------------------------------
-// Notes / tasks / global search (the Phase C command surface — the Notes,
-// Tasks and Search tabs)
+// Notes / global search (the Phase C command surface — the Notes and
+// Search tabs)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1103,189 +1082,6 @@ fn notes_lifecycle_folders_pages_hashtags() {
     .expect("page delete");
     let got = cmd(&store, "notes_get", json!({ "id": note_id })).expect("get");
     assert_eq!(got["pages"].as_array().unwrap().len(), 0);
-}
-
-#[test]
-fn tasks_tree_kanban_reorder_and_subtree_trash() {
-    let store = store();
-
-    let root = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "Ship sync", "priority": "high" } }),
-    )
-    .expect("root");
-    let root_id = root["id"].as_i64().unwrap();
-    assert_eq!(root["status"], "todo");
-    assert_eq!(root["position"], 0.0);
-
-    let child = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "Write engine", "parent_id": root_id } }),
-    )
-    .expect("child");
-    let child_id = child["id"].as_i64().unwrap();
-    let grandchild = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "PBKDF2 pairing", "parent_id": child_id } }),
-    )
-    .expect("grandchild");
-    let gc_id = grandchild["id"].as_i64().unwrap();
-
-    // Status transitions manage completed_at.
-    let done = cmd(
-        &store,
-        "tasks_update",
-        json!({ "id": child_id, "payload": { "status": "done" } }),
-    )
-    .expect("done");
-    assert!(done["completed_at"].as_str().is_some());
-    let undone = cmd(
-        &store,
-        "tasks_update",
-        json!({ "id": child_id, "payload": { "status": "in_progress" } }),
-    )
-    .expect("undone");
-    assert_eq!(undone["completed_at"], Value::Null);
-
-    // Reparent into own subtree → 409.
-    let err = cmd(
-        &store,
-        "tasks_update",
-        json!({ "id": root_id, "payload": { "parent_id": gc_id } }),
-    )
-    .unwrap_err();
-    assert_eq!(err.status, 409);
-
-    // Reorder: batch with cycle → all-or-nothing rejection.
-    let err = cmd(
-        &store,
-        "tasks_reorder",
-        json!({ "items": [ { "id": root_id, "parent_id": gc_id, "position": 0.0 } ] }),
-    )
-    .unwrap_err();
-    assert_eq!(err.status, 409);
-    // A cycle formed INSIDE the batch (A→B plus B→A) is also caught, even
-    // though every edge is individually valid against the stored tree.
-    let err = cmd(
-        &store,
-        "tasks_reorder",
-        json!({
-            "items": [
-                { "id": child_id, "parent_id": gc_id, "position": 0.0 },
-                { "id": gc_id, "parent_id": child_id, "position": 0.0 },
-            ]
-        }),
-    )
-    .unwrap_err();
-    assert_eq!(err.status, 409);
-    // The rejected batch mutated nothing.
-    let after = cmd(&store, "tasks_get", json!({ "id": child_id })).expect("child");
-    assert_eq!(
-        after["parent_id"],
-        json!(root_id),
-        "rejected batch does not mutate"
-    );
-    // Valid batch applies.
-    let applied = cmd(
-        &store,
-        "tasks_reorder",
-        json!({ "items": [ { "id": root_id, "parent_id": null, "position": 2.5 } ] }),
-    )
-    .expect("reorder");
-    assert_eq!(applied["reordered"], 1);
-
-    // List filters.
-    let all = cmd(
-        &store,
-        "tasks_list",
-        json!({ "status": null, "includeDone": null, "includeDeleted": null }),
-    )
-    .expect("list");
-    assert_eq!(all.as_array().unwrap().len(), 3);
-    let todo_only = cmd(
-        &store,
-        "tasks_list",
-        json!({ "status": "todo", "includeDone": null, "includeDeleted": null }),
-    )
-    .expect("todo");
-    assert_eq!(todo_only.as_array().unwrap().len(), 2);
-
-    // Soft delete takes the whole subtree; restore does not resurrect
-    // branches deleted separately.
-    cmd(&store, "tasks_delete", json!({ "id": root_id })).expect("delete root");
-    // The grandchild went with the subtree: the LIST (live-only) hides it,
-    // and GET (desktop contract: "including soft-deleted rows") still
-    // returns it flagged — that's what trash views need.
-    let live = cmd(
-        &store,
-        "tasks_list",
-        json!({ "status": null, "includeDone": null, "includeDeleted": null }),
-    )
-    .expect("live list");
-    assert_eq!(
-        live.as_array().unwrap().len(),
-        0,
-        "the subtree is gone from the live list"
-    );
-    let trashed =
-        cmd(&store, "tasks_get", json!({ "id": gc_id })).expect("soft-deleted row readable");
-    assert_eq!(
-        trashed["is_deleted"], true,
-        "GET keeps soft-deleted rows (trash needs them)"
-    );
-    // The trash list (includeDeleted) surfaces soft-deleted rows.
-    let trash = cmd(
-        &store,
-        "tasks_list",
-        json!({ "status": null, "includeDone": true, "includeDeleted": true }),
-    )
-    .expect("trash list");
-    assert_eq!(trash.as_array().unwrap().len(), 3, "trash rows are visible");
-    assert!(trash[0]["is_deleted"] == true, "rows are flagged deleted");
-
-    // Restore the child alone: its own subtree (the grandchild) AND the
-    // ancestor chain (the root) come back with it — delete removed the
-    // subtree, restore is lossless for it; ancestors return so the branch
-    // is reachable.
-    let restored = cmd(&store, "tasks_restore", json!({ "id": child_id })).expect("restore");
-    assert_eq!(restored["title"], "Write engine");
-    let all = cmd(
-        &store,
-        "tasks_list",
-        json!({ "status": null, "includeDone": true, "includeDeleted": false }),
-    )
-    .expect("live after restore");
-    assert_eq!(
-        all.as_array().unwrap().len(),
-        3,
-        "restored task brings its subtree and ancestors back live"
-    );
-
-    // Sibling branches deleted separately are NOT resurrected.
-    let root2 = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "Sibling A", "parent_id": root_id } }),
-    )
-    .expect("sibling A");
-    let root2_id = root2["id"].as_i64().unwrap();
-    let sibling_b = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "Sibling B", "parent_id": root_id } }),
-    )
-    .expect("sibling B");
-    let sb_id = sibling_b["id"].as_i64().unwrap();
-    cmd(&store, "tasks_delete", json!({ "id": root2_id })).expect("delete A");
-    cmd(&store, "tasks_delete", json!({ "id": sb_id })).expect("delete B");
-    cmd(&store, "tasks_restore", json!({ "id": root2_id })).expect("restore A");
-    let a = cmd(&store, "tasks_get", json!({ "id": root2_id })).expect("A live");
-    assert_eq!(a["is_deleted"], false);
-    let b = cmd(&store, "tasks_get", json!({ "id": sb_id })).expect("B stays trashed");
-    assert_eq!(b["is_deleted"], true, "sibling branches stay deleted");
 }
 
 #[test]
@@ -1498,65 +1294,6 @@ fn hashtags_match_the_desktop_regex() {
         tag_names,
         vec!["alpha", "beta", "gamma-stop"],
         "punctuation ends a tag, hyphens stay part of it, no bare-# or mid-word matches"
-    );
-}
-
-#[test]
-fn task_updates_move_links_and_caps() {
-    let store = store();
-    let task = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "T" } }),
-    )
-    .expect("task");
-    let tid = task["id"].as_i64().unwrap();
-
-    // The linked-entity pair moves together: one half alone is a 422.
-    let err = cmd(
-        &store,
-        "tasks_update",
-        json!({ "id": tid, "payload": { "linked_entity_type": "entry" } }),
-    )
-    .unwrap_err();
-    assert_eq!(err.status, 422);
-    let both = cmd(
-        &store,
-        "tasks_update",
-        json!({
-            "id": tid,
-            "payload": { "linked_entity_type": "entry", "linked_entity_id": 7 }
-        }),
-    )
-    .expect("pair set");
-    assert_eq!(both["linked_entity_type"], "entry");
-    assert_eq!(both["linked_entity_id"], json!(7));
-
-    // A moved task lands at the END of its new sibling group (the position
-    // is service-managed on reparent, never a stale sibling slot).
-    let other_root = cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "R" } }),
-    )
-    .expect("other root");
-    let orid = other_root["id"].as_i64().unwrap();
-    cmd(
-        &store,
-        "tasks_create",
-        json!({ "payload": { "title": "R1", "parent_id": orid } }),
-    )
-    .expect("first child");
-    let moved = cmd(
-        &store,
-        "tasks_update",
-        json!({ "id": tid, "payload": { "parent_id": orid } }),
-    )
-    .expect("move under R");
-    assert_eq!(moved["parent_id"], json!(orid));
-    assert!(
-        moved["position"].as_f64().unwrap() >= 1.0,
-        "reparented task gets an end-of-group position"
     );
 }
 

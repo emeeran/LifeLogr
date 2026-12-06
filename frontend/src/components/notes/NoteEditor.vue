@@ -7,7 +7,6 @@ import {
   Pin,
   Trash2,
   Loader,
-  Volume2,
   Plus,
   X,
   Check,
@@ -42,7 +41,6 @@ import {
   revokeTrackedObjectUrl,
 } from '../../utils/blobUrl'
 import { blobRequest, isTauri } from '../../api/client'
-import { useTtsStore } from '../../stores/tts'
 import TagAutocomplete from '../editor/TagAutocomplete.vue'
 import MediaViewer from '../media/MediaViewer.vue'
 import { useInlineTags } from '../../composables/useInlineTags'
@@ -73,7 +71,6 @@ const props = defineProps<{
 const emit = defineEmits<{ deleted: []; 'tag-created': []; 'new-note': [] }>()
 
 const store = useNotesStore()
-const tts = useTtsStore()
 const toast = useToastStore()
 const ui = useUiStore()
 const { isDragging, handlers: dragHandlers } = useDragDrop()
@@ -242,11 +239,6 @@ watch(
     // are swapped — the debounced write may not have fired yet.
     drafts.flush()
     syncFromActive()
-    // Pre-warm read-aloud for the opened source (skip encrypted main — body is
-    // ciphertext). Fresh stripMarkdown here: the debounced ttsText still holds
-    // the previous note/page at this instant.
-    if (!(isMain.value && props.note.is_encrypted))
-      tts.prewarmText(stripMarkdown(body.value))
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
@@ -327,8 +319,6 @@ async function doSave() {
       loadedTitle.value = title.value
       loadedBody.value = body.value
       drafts.clear() // persisted — nothing left to recover
-      if (!props.note.is_encrypted)
-        tts.prewarmText(stripMarkdown(body.value)) // once per save, not per keystroke
     } catch {
       // The notes store already toasted the failure; nothing else to do here.
     } finally {
@@ -484,58 +474,6 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onPageColorDocKey, true)
 })
 
-// ── Read aloud (drives the shared tts store; voice set in Settings → Features) ──
-function stripMarkdown(s: string): string {
-  return s
-    .replace(/<audio[\s\S]*?<\/audio>/gi, ' ')
-    .replace(/<video[\s\S]*?<\/video>/gi, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[#>*_~`>-]/g, ' ')
-    .replace(/\|/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-// stripMarkdown is ~8 regex passes over the whole body — computing it per
-// keystroke (via the old computed) taxed every keypress. It is only needed to
-// hash/compare against the TTS stream, so a short idle debounce is enough:
-// typing stays free, and the value settles 500ms after the last keystroke.
-const ttsText = ref('')
-let ttsTextTimer: ReturnType<typeof setTimeout> | null = null
-watch(
-  body,
-  (next) => {
-    if (ttsTextTimer) clearTimeout(ttsTextTimer)
-    ttsTextTimer = setTimeout(() => {
-      ttsTextTimer = null
-      ttsText.value = stripMarkdown(next)
-    }, 500)
-  },
-  { immediate: true },
-)
-// Read-aloud is a single global stream, so "is a text playing" is the honest
-// Stop signal while ttsText lags the buffer by the debounce window.
-const speaking = computed(
-  () =>
-    (tts.isPlaying && tts.current?.kind === 'text') ||
-    tts.isPlayingText(ttsText.value),
-)
-const ttsLoading = computed(() => tts.isLoadingText(ttsText.value))
-async function toggleSpeak() {
-  try {
-    if (tts.isPlaying && tts.current?.kind === 'text') {
-      tts.stop() // the hash may not match mid-type — still just "stop"
-      return
-    }
-    // Fall back to computing now if the debounce hasn't settled yet.
-    const text = ttsText.value || stripMarkdown(body.value)
-    if (!text) return
-    await tts.toggleText(text)
-  } catch (e: unknown) {
-    toast.error(`Read aloud failed: ${errorMessage(e)}`)
-  }
-}
-
 // ── Notes toolbar state ──
 // Spec §9 ED6: collapsed by default in both editors, same expand affordance.
 const ribbonExpanded = useLocalStorage<boolean>(
@@ -624,12 +562,9 @@ onMounted(async () => {
 onUnmounted(() => {
   // Autosave disabled: closing the editor does NOT persist unsaved edits.
   ui.notesEditorIsDirty = false
-  if (ttsTextTimer) clearTimeout(ttsTextTimer)
   window.removeEventListener('beforeunload', beforeUnloadGuard)
   unlistenSnip?.()
   unlistenSnip = null
-  // Stop read-aloud only if this note is what's currently playing (single global stream).
-  if (speaking.value || ttsLoading.value) tts.stop()
 })
 
 async function onDropFiles(e: DragEvent) {
@@ -1279,24 +1214,6 @@ defineExpose({ isDirty, saveNow })
       </button>
       <button class="actbtn" title="New note" @click="emit('new-note')">
         <Plus :size="13" /><span class="hidden sm:inline">New</span>
-      </button>
-      <button
-        class="actbtn"
-        :class="{ 'text-accent': speaking }"
-        :disabled="ttsLoading"
-        :title="
-          speaking
-            ? 'Stop reading'
-            : ttsLoading
-              ? 'Generating audio…'
-              : 'Read aloud (set voice in Settings → Features → Read Aloud)'
-        "
-        @click="toggleSpeak"
-      >
-        <Loader v-if="ttsLoading" :size="13" class="animate-spin" />
-        <Volume2 v-else :size="13" /><span class="hidden md:inline">{{
-          speaking ? 'Stop' : 'Read'
-        }}</span>
       </button>
 
       <span class="act-sep" />

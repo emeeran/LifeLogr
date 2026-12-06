@@ -4,7 +4,7 @@
 // commands backed by the Rust SQLite store. The route table doubles as the
 // capability manifest: any path without a route throws `ApiError(404, …)`,
 // which is how desktop-only features fail fast and visibly on mobile
-// (PRD N1–N4: AI/TTS/OCR/export/backup stay desktop-side).
+// (PRD N1–N4: AI/OCR/export/backup stay desktop-side).
 //
 // Contract: handlers receive (params, query, body) and return the same JSON
 // shape the desktop FastAPI endpoint would — no mobile-specific response
@@ -130,8 +130,8 @@ const decryptText: Handler = async ({ body }) =>
     passphrase: ((body ?? {}) as { passphrase?: string }).passphrase ?? '',
   })
 
-// Handlers — app lock (P3). Reminders routes were removed with the reminders
-// module (Calendar & Tasks plan T1.5) — the backend now serves events/tasks.
+// ---------------------------------------------------------------------------
+// Handlers — app lock (P3)
 // ---------------------------------------------------------------------------
 
 const applockIsSet: Handler = async () => invoke('applock_is_set')
@@ -213,9 +213,6 @@ const calendarMonth: Handler = async ({ params }) =>
   invoke('entries_calendar', { year: num(params.year), month: num(params.month) })
 
 const onThisDay: Handler = async () => invoke('entries_on_this_day')
-
-const entryStats: Handler = async ({ query }) =>
-  invoke('entries_stats', { weeks: numOr(query.get('weeks'), 12) })
 
 // ---------------------------------------------------------------------------
 // Handlers — tags
@@ -329,58 +326,6 @@ const deleteNotePage: Handler = async ({ params }) =>
   invoke('notes_pages_delete', { noteId: num(params.id), pageId: num(params.pageId) })
 
 // ---------------------------------------------------------------------------
-// Handlers — events (Phase F route-table extension: the Calendar tab needs
-// the occurrences window, CRUD, trash — the desktop's CalendarGrid drove
-// these same REST paths from api/events.ts).
-const listEvents: Handler = async ({ query }) =>
-  invoke('events_list', {
-    from: query.get('from') ?? '',
-    to: query.get('to') ?? '',
-  })
-
-const getEvent: Handler = async ({ params }) => invoke('events_get', { id: num(params.id) })
-
-const createEvent: Handler = async ({ body }) => invoke('events_create', { payload: body ?? {} })
-
-const updateEvent: Handler = async ({ params, body }) =>
-  invoke('events_update', { id: num(params.id), payload: body ?? {} })
-
-const deleteEvent: Handler = async ({ params }) => invoke('events_delete', { id: num(params.id) })
-
-const restoreEvent: Handler = async ({ params }) =>
-  invoke('events_restore', { id: num(params.id) })
-
-const listDeletedEvents: Handler = () => invoke('events_trash')
-
-// Handlers — tasks (Phase C route-table extension: the Tasks tab previously
-// had no mobile routes at all and 404'd at the router level)
-// ---------------------------------------------------------------------------
-
-const listTasks: Handler = async ({ query }) =>
-  invoke('tasks_list', {
-    status: query.get('status'),
-    includeDone: query.get('include_done') === 'false' ? false : null,
-    includeDeleted: query.get('include_deleted') === 'true' ? true : null,
-  })
-
-const getTask: Handler = async ({ params }) => invoke('tasks_get', { id: num(params.id) })
-
-const createTask: Handler = async ({ body }) => invoke('tasks_create', { payload: body ?? {} })
-
-const updateTask: Handler = async ({ params, body }) =>
-  invoke('tasks_update', { id: num(params.id), payload: body ?? {} })
-
-const deleteTask: Handler = async ({ params }) => invoke('tasks_delete', { id: num(params.id) })
-
-const restoreTask: Handler = async ({ params }) =>
-  invoke('tasks_restore', { id: num(params.id) })
-
-const reorderTasks: Handler = async ({ body }) => {
-  const payload = (body ?? {}) as { items?: unknown[] }
-  return invoke('tasks_reorder', { items: payload.items ?? [] })
-}
-
-// ---------------------------------------------------------------------------
 // Route table
 // ---------------------------------------------------------------------------
 
@@ -417,13 +362,6 @@ const ROUTES: Route[] = [
   },
   { method: 'POST', pattern: /^\/encryption\/encrypt-text$/, handler: encryptText },
   { method: 'POST', pattern: /^\/encryption\/decrypt-text$/, handler: decryptText },
-  { method: 'GET', pattern: /^\/events$/, handler: listEvents },
-  { method: 'POST', pattern: /^\/events$/, handler: createEvent },
-  { method: 'GET', pattern: /^\/events\/trash$/, handler: listDeletedEvents },
-  { method: 'GET', pattern: /^\/events\/(?<id>\d+)$/, handler: getEvent },
-  { method: 'PATCH', pattern: /^\/events\/(?<id>\d+)$/, handler: updateEvent },
-  { method: 'DELETE', pattern: /^\/events\/(?<id>\d+)$/, handler: deleteEvent },
-  { method: 'POST', pattern: /^\/events\/(?<id>\d+)\/restore$/, handler: restoreEvent },
   { method: 'GET', pattern: /^\/entries$/, handler: listEntries },
   { method: 'GET', pattern: /^\/entries\/(?<id>\d+)$/, handler: getEntry },
   { method: 'POST', pattern: /^\/entries$/, handler: createEntry },
@@ -441,7 +379,6 @@ const ROUTES: Route[] = [
     handler: calendarMonth,
   },
   { method: 'GET', pattern: /^\/entries\/on-this-day$/, handler: onThisDay },
-  { method: 'GET', pattern: /^\/entries\/stats$/, handler: entryStats },
 
   { method: 'GET', pattern: /^\/tags$/, handler: listTags },
   { method: 'GET', pattern: /^\/tags\/tree$/, handler: tagTree },
@@ -492,14 +429,6 @@ const ROUTES: Route[] = [
   // without a fork (desktop backend ignores these paths).
   { method: 'GET', pattern: /^\/drafts$/, handler: getDraft },
   { method: 'PUT', pattern: /^\/drafts$/, handler: saveDraft },
-
-  { method: 'GET', pattern: /^\/tasks$/, handler: listTasks },
-  { method: 'POST', pattern: /^\/tasks$/, handler: createTask },
-  { method: 'POST', pattern: /^\/tasks\/reorder$/, handler: reorderTasks },
-  { method: 'GET', pattern: /^\/tasks\/(?<id>\d+)$/, handler: getTask },
-  { method: 'PATCH', pattern: /^\/tasks\/(?<id>\d+)$/, handler: updateTask },
-  { method: 'DELETE', pattern: /^\/tasks\/(?<id>\d+)$/, handler: deleteTask },
-  { method: 'POST', pattern: /^\/tasks\/(?<id>\d+)\/restore$/, handler: restoreTask },
 
   { method: 'GET', pattern: /^\/system\/integrity$/, handler: systemIntegrity },
   { method: 'GET', pattern: /^\/search$/, handler: globalSearch },

@@ -9,6 +9,26 @@ offline at any time.
 
 ---
 
+## [Unreleased]
+
+### Removed
+- **Event Scheduling, Tasks, the Stats dashboard and Read Aloud** were removed
+  to keep LifeLogr a focused, lightweight journal + notes app. Existing events
+  and tasks are **not deleted** — their tables stay untouched in your database
+  (and in backups); they are simply no longer shown. The old read-aloud audio
+  cache is cleared automatically on first launch to free disk space. Phones
+  running an older LifeLogr keep syncing normally.
+
+### Changed
+- **Much smaller desktop download.** The bundled backend shrank by a third
+  (66.6 MB → 44.6 MB): it no longer ships developer tooling, the
+  text-to-speech stack, or the NumPy numerics library.
+- **Voice notes are processed more simply.** Recordings still get rumble/DC
+  removal and automatic level boosting for quiet microphones, but the
+  background-hiss reduction step was removed along with NumPy. Voice notes now
+  use the system `libsndfile1` library (installed automatically with the
+  `.deb`; already present on standard Ubuntu desktops).
+
 ## [0.22.0] — 2026-12-04
 
 ### Added

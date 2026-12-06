@@ -19,4 +19,6 @@ pub const SCHEMA_SQL: &str = include_str!("../../../../docs/schema/mobile-store.
 /// v4 = H5 round 2: the encrypt triggers use the FTS 'delete' command with
 /// OLD values (delete-by-rowid on the just-changed row is the same
 /// SQLITE_CORRUPT case).
-pub const SCHEMA_VERSION: i64 = 4;
+/// v5 = Calendar events + Tasks removed: their sync bookkeeping rows
+/// (outbox/merge markers/tombstones/cursors) are cleared.
+pub const SCHEMA_VERSION: i64 = 5;

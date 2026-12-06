@@ -489,7 +489,7 @@ def _check_data_dir() -> dict[str, Any]:
         issues.append(f"{db.name} missing or empty")
     if _is_managed_run() and not (dd / ".secret_key").exists():
         issues.append(".secret_key missing (managed run)")
-    for sub in ("media", "tts"):
+    for sub in ("media",):
         if not (dd / sub).is_dir():
             issues.append(f"{sub}/ missing")
     if issues:

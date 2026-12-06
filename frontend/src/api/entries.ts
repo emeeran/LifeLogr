@@ -7,7 +7,6 @@ import type {
   EntryUpdate,
   EntryListParams,
   CalendarEntryResponse,
-  JournalStats,
   TrashListResponse,
 } from '../types'
 
@@ -157,10 +156,6 @@ export const entriesApi = {
   /** Prior years' entries sharing today's month/day, for the composer strip. */
   onThisDay(): Promise<CalendarEntryResponse[]> {
     return request('/entries/on-this-day')
-  },
-
-  stats(weeks = 12): Promise<JournalStats> {
-    return request(`/entries/stats?weeks=${weeks}`)
   },
 
   search(query: string, offset = 0, limit = 20): Promise<EntryListResponse> {

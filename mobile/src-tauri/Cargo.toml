@@ -23,10 +23,6 @@ lifelogr-mobile-core = { path = "core" }
 # privacy boundary — sync-protocol.md §0). Blocking client inside
 # spawn_blocking: the engine is synchronous by design.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
-# F4: event notifications — the official plugin (AlarmManager-backed
-# scheduling on Android; the shell re-arms from the store as source of
-# truth on every app start).
-tauri-plugin-notification = "2"
 
 # The mobile app's plugins stay deliberately minimal (PRD §12): camera,
 # microphone and notifications use Android intents / the shell, added with

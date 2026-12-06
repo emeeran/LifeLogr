@@ -1,11 +1,13 @@
 """Pull coverage for the Phase A sync entities (Android plan, docs/plans/
 2026-12-04-android-plan.md §5 Phase A).
 
-events, tasks, entry_events, entry_prompts and entry_sentiments joined
-``_SYNC_TABLES`` — these tests pin the contract the phone's Rust store will
+entry_events, entry_prompts and entry_sentiments joined ``_SYNC_TABLES`` —
+these tests pin the contract the phone's Rust store will
 build against: every row pages through the keyset cursor exactly once with
 its uuid and updated_at, bootstrap counts include the new entities, and a
 legacy database that predates the columns is healed by the boot migration.
+Calendar events and tasks were later removed: their tables stay dormant and
+older phones still asking for them get empty, caught-up pages.
 Tombstone coverage for the same tables lives in
 ``tests/integration/test_sync_tombstone_triggers.py``.
 """
@@ -20,16 +22,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.core.database import _migrate_schema
 from app.models.entry import Entry
 from app.models.entry_event import EntryEvent
-from app.models.event import Event
 from app.models.reflection_prompt import EntryPrompt
 from app.models.sentiment import EntrySentiment
 from app.models.tag import EntryTag, Tag
-from app.models.task import Task
 from app.services import sync_service
 
 _BASE = datetime(2026, 12, 1, 8, 0, 0, tzinfo=UTC).replace(tzinfo=None)
 
-_NEW_ENTITIES = ("events", "tasks", "entry_events", "entry_prompts", "entry_sentiments")
+_NEW_ENTITIES = ("entry_events", "entry_prompts", "entry_sentiments")
 
 
 async def _seed_entry(db_session: AsyncSession) -> int:
@@ -55,65 +55,23 @@ async def _pull_all(
         cursor = result["cursor"]
 
 
-async def test_events_and_tasks_pull_incrementally(
-    db_session: AsyncSession, monkeypatch
+async def test_retired_entities_answer_old_phones_with_empty_pages(
+    db_session: AsyncSession,
 ) -> None:
-    """Seeded events + tasks page through the keyset cursor with their sync
-    identity; soft-deleted rows travel too (trash is the tombstone source
-    for these tables — the phone needs the is_deleted flag, not a tombstone)."""
-    monkeypatch.setattr(sync_service, "_PAGE_SIZE", 1)
-    event_ids: list[int] = []
-    for i in range(3):
-        event = Event(
-            title=f"event {i}",
-            start_at=_BASE + timedelta(hours=i),
-            created_at=_BASE,
-            updated_at=_BASE + timedelta(minutes=i),
-        )
-        db_session.add(event)
-        await db_session.flush()
-        event_ids.append(event.id)
-    # A soft-deleted event still pulls (trash propagation, FR-21).
-    trashed = Event(
-        title="trashed",
-        start_at=_BASE + timedelta(days=1),
-        is_deleted=True,
-        deleted_at=_BASE,
-        created_at=_BASE,
-        updated_at=_BASE + timedelta(minutes=10),
-    )
-    db_session.add(trashed)
-    await db_session.flush()
-    task_ids: list[int] = []
-    for i in range(3):
-        task = Task(
-            title=f"task {i}",
-            status="todo",
-            position=float(i),
-            created_at=_BASE,
-            updated_at=_BASE + timedelta(minutes=20 + i),
-        )
-        db_session.add(task)
-        await db_session.flush()
-        task_ids.append(task.id)
-    await db_session.commit()
-
-    events, _ = await _pull_all(db_session, "events")
-    assert [e["id"] for e in events] == [event_ids[0], event_ids[1], event_ids[2], trashed.id]
-    for item in events:
-        assert item["uuid"], "every pulled row must carry its sync uuid"
-        assert item["updated_at"] is not None
-    assert events[-1]["is_deleted"] == 1
-
-    tasks, task_cursor = await _pull_all(db_session, "tasks")
-    assert [t["id"] for t in tasks] == task_ids
-    for item in tasks:
-        assert item["uuid"]
-        assert item["updated_at"] is not None
-
-    # A re-pull with the final cursor is empty — the cursor advanced.
-    final = await sync_service.changes(db_session, task_cursor, "tasks")
-    assert final["items"] == []
+    """Phones built before the Calendar/Tasks removal still pull and bootstrap
+    ``events``/``tasks``: they get an empty page with the cursor unchanged
+    (caught up) instead of a 400 that would abort their whole sync pass."""
+    for entity in ("events", "tasks"):
+        page = await sync_service.changes(db_session, "2026-01-01 00:00:00|5", entity, "t0")
+        assert page == {
+            "cursor": "2026-01-01 00:00:00|5",
+            "items": [],
+            "tombstones": [],
+            "tombstone_cursor": "t0",
+        }
+        boot = await sync_service.bootstrap_entity(db_session, entity, 0, 50)
+        assert boot["items"] == [] and boot["next_after_id"] is None
+        assert entity not in (await sync_service.bootstrap_manifest(db_session))["entities"]
 
 
 async def test_enrichment_rows_pull(db_session: AsyncSession, monkeypatch) -> None:
@@ -150,8 +108,6 @@ async def test_enrichment_rows_pull(db_session: AsyncSession, monkeypatch) -> No
 
 async def test_bootstrap_manifest_counts_new_entities(db_session: AsyncSession) -> None:
     entry_id = await _seed_entry(db_session)
-    db_session.add(Event(title="e", start_at=_BASE, created_at=_BASE, updated_at=_BASE))
-    db_session.add(Task(title="t", status="todo", position=0.0, created_at=_BASE, updated_at=_BASE))
     db_session.add(EntryEvent(entry_id=entry_id, kind="weather", content="x", updated_at=_BASE))
     db_session.add(EntryPrompt(entry_id=entry_id, prompt_text="p", created_at=_BASE, updated_at=_BASE))
     db_session.add(
@@ -181,29 +137,12 @@ async def test_legacy_db_gains_columns_and_backfills(db_engine: AsyncEngine) -> 
             {"ts": base.isoformat(sep=" ")},
         )
 
-        # Simulate the pre-sync legacy shape: rebuild the five tables without
+        # Simulate the pre-sync legacy shape: rebuild the three tables without
         # uuid/updated_at (dropping the tables drops their indexes too —
         # DROP COLUMN would fight the uuid UNIQUE constraint instead).
         # created_at stays where the legacy tables had it: present on
-        # events/tasks/prompts/sentiments, absent on entry_events.
+        # prompts/sentiments, absent on entry_events.
         legacy_ddl = {
-            "events": (
-                "CREATE TABLE events (id INTEGER PRIMARY KEY, title VARCHAR(255) NOT NULL,"
-                " description VARCHAR, start_at DATETIME NOT NULL, end_at DATETIME,"
-                " all_day BOOLEAN DEFAULT 0 NOT NULL, color VARCHAR(20),"
-                " recurrence VARCHAR(10), interval INTEGER DEFAULT 1 NOT NULL,"
-                " weekdays VARCHAR(13), until DATE, notify_at DATETIME, notified_at DATETIME,"
-                " is_deleted BOOLEAN DEFAULT 0 NOT NULL, created_at DATETIME NOT NULL)"
-            ),
-            "tasks": (
-                "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title VARCHAR(255) NOT NULL,"
-                " notes VARCHAR, status VARCHAR(20) DEFAULT 'todo' NOT NULL,"
-                " priority VARCHAR(20) DEFAULT 'normal' NOT NULL, start_date DATETIME,"
-                " due_date DATETIME, completed_at DATETIME, progress INTEGER, parent_id INTEGER,"
-                " position FLOAT DEFAULT 0.0 NOT NULL, linked_entity_type VARCHAR(10),"
-                " linked_entity_id INTEGER, is_deleted BOOLEAN DEFAULT 0 NOT NULL,"
-                " deleted_at DATETIME, created_at DATETIME NOT NULL)"
-            ),
             "entry_events": (
                 "CREATE TABLE entry_events (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL,"
                 " kind VARCHAR(50) NOT NULL, content VARCHAR(500) NOT NULL, label VARCHAR(255))"
@@ -224,20 +163,6 @@ async def test_legacy_db_gains_columns_and_backfills(db_engine: AsyncEngine) -> 
             cols = {r[1] for r in (await conn.execute(text(f"PRAGMA table_info({table})"))).fetchall()}
             assert "uuid" not in cols and "updated_at" not in cols
 
-        await conn.execute(
-            text(
-                "INSERT INTO events (title, start_at, all_day, interval, is_deleted, created_at)"
-                " VALUES ('legacy event', :ts, 0, 1, 0, :ts)"
-            ),
-            {"ts": base.isoformat(sep=" ")},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO tasks (title, status, priority, position, is_deleted, created_at)"
-                " VALUES ('legacy task', 'todo', 'normal', 0.0, 0, :ts)"
-            ),
-            {"ts": base.isoformat(sep=" ")},
-        )
         await conn.execute(
             text("INSERT INTO entry_events (entry_id, kind, content) VALUES (1, 'weather', 'x')")
         )
@@ -269,10 +194,6 @@ async def test_legacy_db_gains_columns_and_backfills(db_engine: AsyncEngine) -> 
                 f"{table} uuid backfill missing"
             )
         # …updated_at from created_at where present, epoch for entry_events.
-        ev = (await conn.execute(text("SELECT updated_at FROM events"))).scalar()
-        assert str(ev) == base.isoformat(sep=" ")
-        tk = (await conn.execute(text("SELECT updated_at FROM tasks"))).scalar()
-        assert str(tk) == base.isoformat(sep=" ")
         ee = (await conn.execute(text("SELECT updated_at FROM entry_events"))).scalar()
         assert str(ee) == "1970-01-01 00:00:00"
         ep = (await conn.execute(text("SELECT updated_at FROM entry_prompts"))).scalar()
@@ -289,7 +210,11 @@ async def test_legacy_db_gains_columns_and_backfills(db_engine: AsyncEngine) -> 
                 )
             ).scalar()
             assert trig is not None, f"tombstone trigger missing on {table}"
-        for idx in ("ix_events_updated", "ix_tasks_updated", "ix_entry_events_updated"):
+        for idx in (
+            "ix_entry_events_updated",
+            "ix_entry_prompts_updated",
+            "ix_entry_sentiments_updated",
+        ):
             row = (
                 await conn.execute(
                     text("SELECT name FROM sqlite_master WHERE type='index' AND name = :n"),
@@ -300,8 +225,8 @@ async def test_legacy_db_gains_columns_and_backfills(db_engine: AsyncEngine) -> 
 
         # Idempotent: a second run changes nothing.
         await _migrate_schema(conn)
-        ev_again = (await conn.execute(text("SELECT updated_at FROM events"))).scalar()
-        assert str(ev_again) == base.isoformat(sep=" ")
+        ep_again = (await conn.execute(text("SELECT updated_at FROM entry_prompts"))).scalar()
+        assert str(ep_again) == (base + timedelta(hours=2)).isoformat(sep=" ")
 
 
 async def test_bootstrap_after_id_is_delete_proof(db_session: AsyncSession, monkeypatch) -> None:

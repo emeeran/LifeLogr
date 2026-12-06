@@ -95,3 +95,6 @@ mobile/src-tauri/target/
 
 # Cargo workspace target dir (cargo builds at the workspace root, not per-crate)
 mobile/target/
+
+# Local screenshots / screen captures (kept out of git — was ~44 MB)
+/media/

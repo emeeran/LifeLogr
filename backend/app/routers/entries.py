@@ -56,7 +56,6 @@ from app.schemas.entry import (
     GeotagItem,
     GeotagResponse,
     ImportSkipReason,
-    JournalStatsResponse,
     ResetRequest,
     TrashItemResponse,
     TrashListResponse,
@@ -261,17 +260,6 @@ async def calendar_view(
     """
     svc = EntryService(db)
     return await svc.get_calendar_month_light(year, month)
-
-
-@router.get("/stats", response_model=JournalStatsResponse)
-async def journal_stats(
-    weeks: int = Query(12, ge=1, le=52),
-    db: AsyncSession = Depends(get_db),
-) -> Any:
-    """Aggregates for the stats dashboard (streaks, words, weekly histogram,
-    mood + media counts). Cached in memory; invalidated on entry mutations."""
-    svc = EntryService(db)
-    return await svc.get_stats(weeks=weeks)
 
 
 @router.get("/on-this-day", response_model=list[CalendarEntryResponse])
@@ -922,9 +910,6 @@ async def deduplicate_entries(db: AsyncSession = Depends(get_db)) -> Any:
     )
 
     await db.commit()
-    from app.services.entry_service import invalidate_stats_cache
-
-    invalidate_stats_cache()
     return {"groups_found": groups_found, "duplicates_removed": len(ids_to_delete)}
 
 
@@ -1068,9 +1053,6 @@ async def reset_database(payload: ResetRequest, db: AsyncSession = Depends(get_d
         except OSError:
             logger.warning("Could not remove %s during reset", file_path, exc_info=True)
 
-    from app.services.entry_service import invalidate_stats_cache
-
-    invalidate_stats_cache()
     return {"status": "ok", "message": "Database cleared."}
 
 

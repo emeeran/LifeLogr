@@ -17,7 +17,7 @@ def _reset_active_recording():
 
 
 class _FakeStream:
-    """Stand-in for a sounddevice InputStream — records start/stop/close."""
+    """Stand-in for a sounddevice RawInputStream — records start/stop/close."""
 
     def __init__(self) -> None:
         self.started = False
@@ -46,18 +46,19 @@ class TestStartStop:
 
     async def test_start_stop_creates_ogg_recording(self, client: AsyncClient):
         """Start then stop persists a valid, non-empty Ogg/Vorbis recording."""
-        import io
+        import math
+        from array import array
 
-        import numpy as np
-        import soundfile as sf
+        from app.services.sndfile import decode_mono
 
         eid = await _make_entry(client)
         fake = _FakeStream()
 
         def fake_open(rec):  # noqa: ANN001
-            # 1s of a 440 Hz tone as float32 mono — real enough for Vorbis to encode.
-            t = np.linspace(0, 1, 44100, endpoint=False)
-            rec.frames.append((0.3 * np.sin(2 * np.pi * 440 * t)).astype("float32").reshape(-1, 1))
+            # 1s of a 440 Hz tone as raw float32 mono bytes (what the
+            # RawInputStream callback buffers) — real enough for Vorbis.
+            tone = array("f", (0.3 * math.sin(2 * math.pi * 440 * i / 44100) for i in range(44100)))
+            rec.frames.append(tone.tobytes())
             return fake
 
         with patch("app.services.recording_service._open_input_stream", side_effect=fake_open):
@@ -72,11 +73,11 @@ class TestStartStop:
         assert data["entry_id"] == eid
         assert fake.stopped and fake.closed
 
-        # The stored file is a valid Ogg/Vorbis that soundfile can decode.
+        # The stored file is a valid Ogg/Vorbis that libsndfile can decode.
         media = await client.get(f"/api/v1/media/{data['media_id']}/file")
         assert media.status_code == 200
-        arr, sr = sf.read(io.BytesIO(media.content))
-        assert sr == 44100 and arr.size > 0
+        arr, sr = decode_mono(media.content)
+        assert sr == 44100 and len(arr) > 0
 
     async def test_double_start_conflicts(self, client: AsyncClient):
         """Starting while a capture is already running is a 409."""

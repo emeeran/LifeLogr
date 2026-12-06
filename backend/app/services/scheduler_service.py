@@ -293,13 +293,11 @@ class SchedulerService:
 
     @staticmethod
     async def start() -> None:
-        """Start the global scheduler and (re)sync event/backup jobs."""
+        """Start the global scheduler and (re)register its maintenance/backup jobs."""
         sched = SchedulerService.get_scheduler()
         if not sched.running:
             sched.start()
             logger.info("Backup scheduler started")
-        # (Re)register every pending event notification so they fire after a restart.
-        await SchedulerService.sync_event_jobs()
         # Re-register the persisted backup schedule (lost on restart because
         # APScheduler's job store is in-memory).
         await SchedulerService._restore_backup_schedule()
@@ -315,7 +313,7 @@ class SchedulerService:
         # the exhaustive scan lives here (corruption alerts and heals at the
         # next boot — see _run_full_integrity_check).
         await SchedulerService.register_weekly_integrity_check()
-        # Run a missed backup shortly after boot, mirroring event catch-up.
+        # Run a missed backup shortly after boot.
         if sched.running:
             from apscheduler.triggers.date import DateTrigger
 
@@ -407,15 +405,13 @@ class SchedulerService:
         }
 
     async def get_status(self) -> dict[str, bool | str | int | None]:
-        """Return current scheduler status (backup + event notifications)."""
+        """Return current scheduler status (backup job)."""
         sched = self.get_scheduler()
         job = sched.get_job("auto_backup")
-        event_jobs = [j for j in sched.get_jobs() if j.id.startswith("event_notify_")]
         return {
             "running": sched.running,
             "backup_scheduled": job is not None,
             "next_run": str(job.next_run_time) if job else None,
-            "events_scheduled": len(event_jobs),
         }
 
     async def get_active_schedule(self) -> ActiveSchedule | None:
@@ -547,138 +543,6 @@ class SchedulerService:
         except Exception:
             logger.warning("Backup catch-up failed", exc_info=True)
 
-    # ── Event notification scheduling ────────────────────────────────
-    # Each event with a future ``notify_at`` (and none delivered yet) gets its
-    # own APScheduler DateTrigger job (id="event_notify_{id}"). A single
-    # catch-up task (id="event_notify_catchup", scheduled from main.py) fires
-    # shortly after startup to deliver notifications whose time passed while
-    # the app was offline.
-
-    # Catch-up grace: notifications missed by more than this are marked
-    # delivered (notified_at) without firing — a week-old missed pop-up is
-    # noise, and stamping stops them re-checking on every boot.
-    _MISSED_EVENT_GRACE = timedelta(hours=24)
-
-    @staticmethod
-    async def sync_event_jobs() -> int:
-        """Reconcile scheduled event-notification jobs with the DB.
-
-        Adds jobs for events with a pending ``notify_at``, removes jobs whose
-        event was deleted, already notified, or had ``notify_at`` cleared.
-        Returns the number of event jobs currently scheduled. Safe to call
-        repeatedly (idempotent via ``replace_existing=True``).
-        """
-        sched = SchedulerService.get_scheduler()
-        if not sched.running:
-            return 0
-
-        from sqlalchemy import select
-
-        from app.core.database import async_session
-        from app.models.event import Event
-
-        async with async_session() as session:
-            events = (
-                await session.execute(
-                    select(Event).where(
-                        Event.is_deleted.is_(False), Event.notify_at.is_not(None)
-                    )
-                )
-            ).scalars().all()
-
-        pending_ids = {e.id for e in events if e.notified_at is None}
-        # Remove jobs for events that no longer qualify.
-        for job in list(sched.get_jobs()):
-            if job.id.startswith("event_notify_"):
-                try:
-                    eid = int(job.id.split("_", 2)[2])
-                except ValueError:
-                    continue
-                if eid not in pending_ids:
-                    sched.remove_job(job.id)
-
-        from apscheduler.triggers.date import DateTrigger
-
-        for e in events:
-            if e.notified_at is not None:
-                continue
-            sched.add_job(
-                _fire_event,
-                trigger=DateTrigger(run_date=e.notify_at),
-                id=f"event_notify_{e.id}",
-                kwargs={"event_id": e.id},
-                replace_existing=True,
-                # APScheduler's default grace is 1s: a momentarily blocked
-                # event loop at the fire instant silently drops it (catch-up
-                # runs only 30s after boot). Match the backup jobs' tolerance;
-                # coalesce collapses pileups.
-                misfire_grace_time=3600,
-                coalesce=True,
-            )
-
-        return len([j for j in sched.get_jobs() if j.id.startswith("event_notify_")])
-
-    @staticmethod
-    async def unschedule_event(event_id: int) -> None:
-        """Remove a single event's notification job (called on edit/delete)."""
-        sched = SchedulerService.get_scheduler()
-        job_id = f"event_notify_{event_id}"
-        if sched.get_job(job_id):
-            sched.remove_job(job_id)
-
-    @staticmethod
-    async def schedule_event_catchup() -> None:
-        """Deliver event notifications whose time passed while offline.
-
-        Runs once ~30s after startup (scheduled from main.py). For each
-        non-deleted event with a pending ``notify_at`` in the past: fire it if
-        within the grace window, otherwise silently stamp it delivered — a
-        week-old missed pop-up is noise, and stamping keeps the sweep idempotent.
-        """
-        from sqlalchemy import select
-
-        from app.core.database import async_session
-        from app.models.event import Event
-
-        try:
-            # ``notify_at`` is a naive *local* wall clock (the editor sends local
-            # ISO and DateTrigger arms jobs on the same clock), so the sweep
-            # must compare on that clock: an aware UTC ``now`` raised
-            # ``TypeError`` on the first pending event and killed the sweep.
-            now = datetime.now()
-            async with async_session() as session:
-                events = (
-                    await session.execute(
-                        select(Event).where(
-                            Event.is_deleted.is_(False),
-                            Event.notify_at.is_not(None),
-                            Event.notified_at.is_(None),
-                        )
-                    )
-                ).scalars().all()
-                for e in events:
-                    if e.notify_at is None:  # narrowed by the query; mypy appeasement
-                        continue
-                    # Per-row guard: one bad row (or one failed notification)
-                    # must not abort the sweep for every other event.
-                    try:
-                        missed = now - e.notify_at
-                        if missed <= SchedulerService._MISSED_EVENT_GRACE:
-                            await _fire_event(e.id)
-                        else:
-                            # Stale beyond grace — mark delivered without firing.
-                            e.notified_at = e.notify_at
-                    except Exception:
-                        logger.warning(
-                            "Event catch-up failed for event %s (notify_at=%r)",
-                            e.id,
-                            e.notify_at,
-                            exc_info=True,
-                        )
-                await session.commit()
-        except Exception:
-            logger.warning("Event notification catch-up sweep failed", exc_info=True)
-
     @staticmethod
     async def register_db_maintenance() -> int:
         """Register the daily incremental-vacuum job (keeps the SQLite file compact).
@@ -802,25 +666,20 @@ class SchedulerService:
 
 
 async def _run_trash_purge() -> None:
-    """Purge soft-deleted entries, events, tasks and notes past retention (daily).
+    """Purge soft-deleted entries and notes past retention (daily).
 
     Never raises — a maintenance task must not wedge the scheduler. Opens its
-    own session (APScheduler runs outside FastAPI DI). Tasks and notes join the
-    same sweep so trash retention is uniform across every entity with
-    restorable trash (TaskService.purge_expired_trash previously had no caller,
-    and notes had no purge path at all — their trash lived forever).
+    own session (APScheduler runs outside FastAPI DI). Notes join the same
+    sweep so trash retention is uniform across every entity with restorable
+    trash.
     """
     from app.core.database import async_session
     from app.services.entry_service import EntryService
-    from app.services.event_service import EventService
     from app.services.note_service import NoteService
-    from app.services.task_service import TaskService
 
     try:
         async with async_session() as session:
             await EntryService(session).purge_expired_trash()
-            await EventService(session).purge_expired_trash()
-            await TaskService(session).purge_expired_trash()
             await NoteService(session).purge_expired_trash()
     except Exception:
         logger.warning("Trash purge sweep failed", exc_info=True)
@@ -1114,33 +973,3 @@ def _cleanup_old_backups(backup_dir: Path, retention: int) -> None:
         for old in backups[:-retention]:
             old.unlink(missing_ok=True)
             logger.info(f"Removed old backup: {old.name}")
-
-
-async def _fire_event(event_id: int) -> None:
-    """Deliver a single event notification via desktop notification.
-
-    Opens its own DB session (APScheduler runs outside FastAPI DI).
-    Stamps ``notified_at`` so the job is not re-armed and the catch-up sweep
-    won't re-fire it. Never raises — a scheduler job must not crash the loop.
-    """
-    from sqlalchemy import select
-
-    from app.core.database import async_session
-    from app.models.event import Event
-    from app.services.desktop_notify import send_notification
-
-    try:
-        async with async_session() as session:
-            result = await session.execute(select(Event).where(Event.id == event_id))
-            event = result.scalar_one_or_none()
-            if event is None or event.is_deleted or event.notified_at is not None:
-                return  # deleted/notified since the job was queued
-            message = event.description or event.title
-            # Off the event loop: spawning the notification subprocess blocks.
-            await asyncio.to_thread(send_notification, event.title, message)
-            # Naive local, matching notify_at's convention: the column is a
-            # naive DateTime and only its None-ness gates re-arming.
-            event.notified_at = datetime.now()
-            await session.commit()
-    except Exception:
-        logger.error("Failed to fire event notification %d", event_id, exc_info=True)

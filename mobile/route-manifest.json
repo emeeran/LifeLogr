@@ -45,41 +45,6 @@
     "path": "/entries/trash"
   },
   {
-    "command": "events_list",
-    "method": "GET",
-    "path": "/events?from=&to="
-  },
-  {
-    "command": "events_get",
-    "method": "GET",
-    "path": "/events/{id}"
-  },
-  {
-    "command": "events_create",
-    "method": "POST",
-    "path": "/events"
-  },
-  {
-    "command": "events_update",
-    "method": "PATCH",
-    "path": "/events/{id}"
-  },
-  {
-    "command": "events_delete",
-    "method": "DELETE",
-    "path": "/events/{id}"
-  },
-  {
-    "command": "events_restore",
-    "method": "POST",
-    "path": "/events/{id}/restore"
-  },
-  {
-    "command": "events_trash",
-    "method": "GET",
-    "path": "/events/trash"
-  },
-  {
     "command": "entries_merge",
     "method": "POST",
     "path": "/entries/merge"
@@ -225,41 +190,6 @@
     "path": "/notes/{id}/pages/{pageId}"
   },
   {
-    "command": "tasks_list",
-    "method": "GET",
-    "path": "/tasks"
-  },
-  {
-    "command": "tasks_get",
-    "method": "GET",
-    "path": "/tasks/{id}"
-  },
-  {
-    "command": "tasks_create",
-    "method": "POST",
-    "path": "/tasks"
-  },
-  {
-    "command": "tasks_update",
-    "method": "PATCH",
-    "path": "/tasks/{id}"
-  },
-  {
-    "command": "tasks_delete",
-    "method": "DELETE",
-    "path": "/tasks/{id}"
-  },
-  {
-    "command": "tasks_restore",
-    "method": "POST",
-    "path": "/tasks/{id}/restore"
-  },
-  {
-    "command": "tasks_reorder",
-    "method": "POST",
-    "path": "/tasks/reorder"
-  },
-  {
     "command": "search_all",
     "method": "GET",
     "path": "/search"
@@ -368,16 +298,6 @@
     "command": "applock_verify",
     "method": "POST",
     "path": "/applock/verify"
-  },
-  {
-    "command": "events_notify_plan",
-    "method": "GET",
-    "path": "/events/notify/plan"
-  },
-  {
-    "command": "events_notify_stamped",
-    "method": "POST",
-    "path": "/events/notify/stamped"
   },
   {
     "command": "wipe_device_data",

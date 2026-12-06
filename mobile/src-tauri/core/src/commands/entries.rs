@@ -761,14 +761,6 @@ pub fn purge(store: &Store, args: &Value) -> CmdResult {
         if !exists {
             return Err(WireError::not_found("Entry not found in trash"));
         }
-        // AGENTS.md: task links are polymorphic with no DB FK — clear them
-        // BEFORE the delete, or tasks keep pointing at a missing entry.
-        conn.execute(
-            "UPDATE tasks SET linked_entity_type = NULL, linked_entity_id = NULL \
-             WHERE linked_entity_type = 'entry' AND linked_entity_id = ?1",
-            [id],
-        )
-        .map_err(WireError::from)?;
         // FK ON DELETE CASCADE clears media/recordings/entry_events rows;
         // files don't exist on the phone until Phase D's media store lands.
         conn.execute("DELETE FROM entries WHERE id = ?1", [id])
@@ -840,15 +832,6 @@ pub fn trash(store: &Store, args: &Value) -> CmdResult {
 
 pub fn trash_empty(store: &Store) -> CmdResult {
     store.with(|conn| {
-        // Clear polymorphic task links first (see purge) — the links carry
-        // no DB FK and would otherwise dangle past the set delete.
-        conn.execute(
-            "UPDATE tasks SET linked_entity_type = NULL, linked_entity_id = NULL \
-             WHERE linked_entity_type = 'entry' AND linked_entity_id IN \
-             (SELECT id FROM entries WHERE is_deleted = 1)",
-            [],
-        )
-        .map_err(WireError::from)?;
         let purged = conn
             .execute("DELETE FROM entries WHERE is_deleted = 1", [])
             .map_err(WireError::from)?;

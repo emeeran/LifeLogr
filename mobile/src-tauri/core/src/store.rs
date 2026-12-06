@@ -158,6 +158,23 @@ fn migrate(conn: &Connection) -> Result<(), WireError> {
         conn.pragma_update(None, "user_version", 4)
             .map_err(WireError::from)?;
     }
+    if version < 5 {
+        // v5: Calendar events + Tasks were removed from LifeLogr. Drop the
+        // sync bookkeeping that still names them — queued pushes the
+        // desktop now rejects (they would park forever), unresolvable
+        // conflict markers, stale tombstones and pull cursors. Add-only
+        // policy: the orphaned `events`/`tasks` tables themselves stay on
+        // stores created by earlier builds (nothing reads them any more).
+        conn.execute_batch(
+            "DELETE FROM sync_outbox WHERE entity IN ('events', 'tasks'); \
+             DELETE FROM merge_markers WHERE entity IN ('events', 'tasks'); \
+             DELETE FROM tombstones WHERE entity IN ('events', 'tasks'); \
+             DELETE FROM sync_state WHERE entity IN ('events', 'tasks');",
+        )
+        .map_err(WireError::from)?;
+        conn.pragma_update(None, "user_version", 5)
+            .map_err(WireError::from)?;
+    }
     let applied: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(WireError::from)?;

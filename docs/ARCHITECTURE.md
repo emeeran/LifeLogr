@@ -141,8 +141,7 @@ The app is built via a FastAPI factory with an `async` **lifespan** context mana
    ~60 s post-boot one-shot job**; it runs inline only as a fallback when the
    scheduler couldn't start. Findings surface via `GET /system/integrity` and
    **Settings → Data → Maintenance**.
-5. Start the backup scheduler; schedule the **event-notification catch-up**
-   sweep ~30 s after boot.
+5. Start the backup scheduler.
 6. Verify backup-system health (self-heals a missing `auto_backup` job).
 
 On **shutdown** it stops the scheduler, cancels pending enrichment and weather
@@ -222,8 +221,8 @@ Schema evolution is **idempotent and inline** — `_migrate_schema()` runs on ev
 - `_INDEX_MIGRATIONS` — `(index_name, CREATE INDEX IF NOT EXISTS …)` tuples.
 - Later boot hooks backfill data the new columns need: **schema v7** adds `updated_at`
   (plus `(updated_at, key)` keyset indexes) to every synced table for device sync, and
-  `entries.word_count` is computed once for rows still `NULL` so stats no longer load
-  every body.
+  `entries.word_count` is computed once for rows still `NULL` so the calendar's
+  word-count goal never has to load every body.
 
 > **To add a column or index:** append a tuple to the relevant list in
 > `database.py`. Do **not** reintroduce Alembic — it was removed to stop drift between
@@ -354,33 +353,17 @@ share one flow via `_oauth_helpers.py`:
 **WebDAV / Synology NAS** skip OAuth — credentials are entered manually and stored via
 `POST /backup/config` (`provider: "webdav"`; Synology is stored as `webdav`).
 
-### 4.8 Scheduler & event notifications (`app/services/scheduler_service.py`, `event_service.py`)
+### 4.8 Scheduler (`app/services/scheduler_service.py`)
 
 The scheduler is a global **APScheduler `AsyncIOScheduler`**, created lazily and
 started in the lifespan. It owns the backup jobs, the daily maintenance jobs
 (vacuum 03:00, trash purge 03:10, staging sweep 03:20) and the weekly full
-integrity check — plus one **`DateTrigger` job per event** with a pending
-`notify_at` (job id `event_notify_{id}`), which fires a desktop notification via
-`services/desktop_notify.py` and stamps `notified_at`.
+integrity check.
 
-- **Event CRUD goes through `EventService`** — every mutating route in
-  `routers/events.py` re-arms the jobs by calling
-  `SchedulerService.sync_event_jobs()` after the write (warn-only: a scheduler
-  hiccup must never fail a request that already succeeded). `sync_event_jobs`
-  reconciles the scheduler with the DB — adds jobs for events with a pending
-  `notify_at`, removes jobs whose event was deleted, already notified, or had
-  `notify_at` cleared. It also runs at boot. Never schedule an
-  `event_notify_*` job by hand.
-- **Catch-up on boot:** `SchedulerService.schedule_event_catchup` runs ~30 s
-  after startup (scheduled from `main.py` as the `event_notify_catchup` job).
-  For each pending past `notify_at` it fires the notification if it was missed
-  by ≤ **24 h**; anything older is silently stamped delivered (a week-old
-  missed pop-up is noise, and stamping keeps the sweep idempotent).
 - **Backup cron math** (catch-up "did the scheduled time pass while offline?")
   lives in `core/cron.py` — `last_scheduled_occurrence()` walks a 5-field cron
   expression back in time, is isolated from the scheduler, and is unit-tested
-  (`tests/unit/test_cron.py`). Events need none of it: a `DateTrigger` fires
-  once at a known instant, so catch-up is a simple timestamp comparison.
+  (`tests/unit/test_cron.py`).
 
 ### 4.9 Device sync — delta pull (`app/services/sync_service.py`, `routers/sync.py`)
 
@@ -392,7 +375,12 @@ behind the `X-Sync-Session` header.
 
 - **Entities** (`_SYNC_TABLES`): `entries`, `tags`, `entry_tags`, `note_folders`,
   `notes`, `note_pages`, `note_tags`, `note_media`, `media`, `voice_recordings`,
-  `templates`.
+  `templates`, `entry_events`, `entry_prompts`, `entry_sentiments`.
+- **Retired entities:** Calendar events and Tasks were removed from the app.
+  Phones built before the removal still ask for `events`/`tasks`; the desktop
+  answers their pull/bootstrap with an empty, already-caught-up page
+  (`_RETIRED_ENTITIES`) so the sync loop stays healthy, and rejects their
+  pushes per-op as "unsupported entity".
 - **Pull** (`POST /sync/changes`) is **keyset-paginated**: the cursor is
   `"<updated_at>|<key[,key…]>"`, ordered lexicographically by `(updated_at, id)` —
   the composite junctions use their `(parent, tag)` pair because they have no `id`.
@@ -409,13 +397,12 @@ behind the `X-Sync-Session` header.
 
 - **Soft delete + media cleanup:** entries/notes set `is_deleted`; deleting also removes
   the associated media files from disk (`entry_service.py`).
-- **Trash retention is uniform:** the daily sweep (`03:10`) purges **entries, notes,
-  events and tasks** past `TRASH_RETENTION_DAYS` (default 30). Soft delete stays lossless
+- **Trash retention is uniform:** the daily sweep (`03:10`) purges **entries and
+  notes** past `TRASH_RETENTION_DAYS` (default 30). Soft delete stays lossless
   until purge; any purge path unlinks media only **after** the DB commit succeeds.
 - **Body-size limits:** `max_length=1_000_000` on `EntryCreate.body`; 25 MiB media cap.
   Note imports are size-capped too (oversized files and zip decompression bombs are
-  rejected with `413`), read-aloud text is capped at 50,000 characters per request, and
-  ICS imports at 1 MB; large imports are spooled to disk rather than read into memory.
+  rejected with `413`); large imports are spooled to disk rather than read into memory.
 - **SSRF hardening** (`web_clip_service.py`): `_ip_is_internal()` blocks
   private/loopback/link-local; a DNS-rebinding guard resolves the host and re-checks;
   an `httpx` event hook re-validates **every redirect hop**.
@@ -440,7 +427,7 @@ behind the `X-Sync-Session` header.
   `GET/POST /system/integrity` (+ `rebuild-search-index`); export/import URL
   builders are consolidated in `api/data.ts`.
 - **Native archive** (`export_service.build_archive`, v2): `lifelogr.json`
-  carries entries (with events) + notes (folders/pages/tags, encrypted
+  carries entries (with their weather events) + notes (folders/pages/tags, encrypted
   placeholder bodies) and every media file under `media/`; the importer
   restores notes after entries and rewrites body media URLs to the new ids.
   v1 archives (no `notes` key) import unchanged.
@@ -501,7 +488,7 @@ behind the `X-Sync-Session` header.
   archives predating manifests restore with a warning. `POST /backup/verify`
   exposes the same check to the UI.
 - **Backup completeness** (`test_backup_roundtrip.py`): entries, tags,
-  tracker readings, events, entry media, notes, note pages and note
+  tracker readings, entry (weather) events, entry media, notes, note pages and note
   attachments survive the real `.tar.gz` export → wipe → restore path
   byte-identically, with FTS serving the restored text.
 
@@ -517,8 +504,7 @@ behind the `X-Sync-Session` header.
 `installExternalLinkInterceptor()`.
 
 Routes (`router.ts`): `/` → `/calendar` (mobile runtimes land on `/timeline`); plus
-`/timeline`, `/notes`, `/tasks`, `/media`, `/stats`, `/trash`, `/settings`. The old
-`/reminders` route redirects to `/tasks`. There is intentionally **no `views/` directory** — screens are
+`/timeline`, `/notes`, `/media`, `/trash`, `/settings`. There is intentionally **no `views/` directory** — screens are
 assembled from components under `components/<feature>/`.
 
 ### 5.2 API layer (`src/api/`)
@@ -531,8 +517,8 @@ propagation. **Backend origin discovery:**
   build the backend serves the SPA directly.
 
 A readiness poller retries the backend (30 × 500 ms) before the app makes real calls.
-Domain modules (`entries.ts`, `notes.ts`, `events.ts`, `tasks.ts`, `ai.ts`, `search.ts`, `settings.ts`,
-`system.ts`, `media.ts`, `tts.ts`, `tags.ts`, `backup.ts`, `data.ts`,
+Domain modules (`entries.ts`, `notes.ts`, `ai.ts`, `search.ts`, `settings.ts`,
+`system.ts`, `media.ts`, `tags.ts`, `backup.ts`, `data.ts`,
 `encryption.ts`, `context.ts`, `jobs.ts`, `recordings.ts`, `templates.ts`) each export a
 typed API object; export/import URL builders live in `data.ts`.
 
@@ -543,13 +529,10 @@ typed API object; export/import URL builders live in `data.ts`.
 | `entries` | Calendar entries, current entry, CRUD |
 | `notes` | Notes list, folders, current note, pagination |
 | `ui` | Active view, sidebar, editor state, drawer panel, **zen mode** |
-| `tts` | Shared audio player + loading/playing state |
 | `search` | Results, history, search mode |
 | `tags` | Tag tree, CRUD |
 | `backup` | Backup configs, snapshots, last result |
 | `systemHealth` | Integrity report, issue counts, banner |
-| `events` | Calendar events, occurrence window, CRUD |
-| `tasks` | Task tree, reorder, Kanban stages, CRUD |
 | `templates` | Template list, CRUD |
 | `toast` | Toast notifications |
 
@@ -561,7 +544,7 @@ discard prompt for an unclean exit; encrypted bodies are never mirrored), `useFi
 `useAttachments`, `useRecordings`, `useMarkdownPreview`, plus utilities (`useCalendar`,
 `useDragDrop`, `useFormat`, `usePagination`, `useUpdateChecker`).
 
-**Unsaved edits are guarded everywhere.** Entry, note, event and task editors warn before
+**Unsaved edits are guarded everywhere.** Entry and note editors warn before
 navigating away, and the search palette, calendar and timeline all raise the same
 "discard changes?" prompt before switching the open item. Editors also install a
 `beforeunload` guard for a browser tab/window close.
@@ -576,11 +559,11 @@ this array — adding a tool is a one-line registry entry (front) + a prompt bui
 ### 5.5 Component organization (`src/components/`)
 
 Feature-grouped folders: `layout/` (AppShell, Sidebar, PanelSplitter, SplashScreen),
-`calendar/` (CalendarGrid, EventEditor), `entry/` (EntryDetail, EntryEditor, AiDrawerPanel, AttachmentsPanel),
-`notes/` (NotesView, NoteEditor, SnipOverlay, WebClipModal), `tasks/` (TasksView, TaskEditor),
+`calendar/` (CalendarGrid), `entry/` (EntryDetail, EntryEditor, AiDrawerPanel, AttachmentsPanel),
+`notes/` (NotesView, NoteEditor, SnipOverlay, WebClipModal),
 `timeline/`, `media/`, `search/`
 (SearchPalette), `settings/` (SettingsView + `tabs/` + `panels/` + `dialogs/`),
-`editor/`, `entry/`, `recordings/`, `stats/`, `trash/`,
+`editor/`, `entry/`, `recordings/`, `trash/`,
 `templates/`, `scribble/`, `common/`.
 
 ### 5.6 Version injection & external links
@@ -624,12 +607,16 @@ declares the backend as an **external binary** `lifelogr-backend`.
 ### 6.2 The backend sidecar
 
 `desktop/scripts/pyinstaller.spec` freezes the FastAPI app + all deps (Pillow,
-pytesseract, edge-tts, sounddevice/soundfile, pysqlite3-binary) into a single
-`lifelogr-backend` binary, excluding heavy unused packages (torch, scipy,
-matplotlib). Pillow is dieted: only the image format plugins LifeLogr accepts
+pytesseract, sounddevice, pysqlite3-binary) into a single `lifelogr-backend`
+binary (~45 MB), excluding heavy unused packages (torch, scipy, matplotlib)
+and the dev tooling the build venv carries (mypy, pytest, pygments,
+setuptools). Pillow is dieted: only the image format plugins LifeLogr accepts
 survive (PNG/JPEG/WebP/BMP/TIFF/GIF/MPO), and `ImageCms`/`ImageFont` are
-dropped so freetype/littlecms leave the bundle. NumPy stays bundled — the
-recording denoise path needs it.
+dropped so freetype/littlecms leave the bundle. **No numpy/soundfile:** voice
+notes are captured with sounddevice's raw stream, conditioned in pure Python
+(one-pole high-pass + capped RMS normalisation, ~0.5 s per captured minute)
+and encoded to Ogg/Vorbis by the OS `libsndfile1` via ctypes
+(`services/sndfile.py`) — like PortAudio, it is a `.deb` dependency.
 
 Tauri's `main.rs` manages the sidecar lifecycle:
 
@@ -772,7 +759,7 @@ Ctrl+Shift+S ──▶ Tauri emits "snip-requested" ──▶ frontend hides app
 | Desktop (Tauri) | `~/.local/share/com.lifelogr.desktop/` |
 | Web / dev | `~/.local/share/lifelogr/` |
 
-Contents: `lifelogr.db`, `.secret_key` (never delete), `media/`, `tts/`, `backups/`,
+Contents: `lifelogr.db`, `.secret_key` (never delete), `media/`, `backups/`,
 `server.log` (web only). Relocate via **Settings → Data → Storage location** — it writes
 the override file and moves the directory (carrying `.secret_key`).
 
@@ -857,13 +844,13 @@ and the list of known-open audit items live in
 
 `Dockerfile` is a two-stage build — `node:22-slim` compiles the SPA, then a
 **`python:3.11-slim`** (Debian, **not** Alpine) runtime runs `uvicorn` with one worker.
-Debian is deliberate: `pysqlite3-binary` and the numpy/pillow/soundfile wheels are
+Debian is deliberate: `pysqlite3-binary` and the pillow wheels are
 manylinux-only, so a musl base has nothing to install. Dependencies come from a pinned
 `uv` + `uv export --frozen --extra all` (the same lockfile the `.deb` path uses), and
 the repo-root `CHANGELOG.md` is copied into the frontend stage because the About/What's
 New components import it with `?raw`. `docker-compose.yml` binds
 `127.0.0.1:8000:8000` (loopback-only), bind-mounts `./data` to the image's single volume
-`/app/backend/data` (DB, media and TTS cache all live under it), optionally reads
+`/app/backend/data` (DB and media both live under it), optionally reads
 `backend/.env` (`required: false`), sets `APP_ENV=production`, and uses
 `restart: unless-stopped` with a `python`-based `/health` check (the slim image ships
 neither wget nor curl). *Inside the container the server binds `0.0.0.0` so the port
@@ -916,11 +903,9 @@ math. A security review is recommended before merging any new networked endpoint
    (`components/settings/panels/BackupRestorePanel.vue`, `providerFields`).
 4. Tokens persist encrypted via `security.encrypt()` in `backup_config`.
 
-### Add or change a scheduled job / event notification
+### Add or change a scheduled job
 
-**Always** go through `EventService` (CRUD) — the event routes re-arm the
-notification jobs via `SchedulerService.sync_event_jobs()` after every write.
-Never schedule an `event_notify_*` APScheduler job by hand. For new cron-style
+Register new recurring jobs in `SchedulerService`. For new cron-style
 jobs (backup schedules, maintenance sweeps) reuse `core/cron.py`'s occurrence
 math (and unit-test it in `tests/unit/test_cron.py`).
 
@@ -938,18 +923,18 @@ math (and unit-test it in `tests/unit/test_cron.py`).
 - **No Alembic** — inline `_migrate_schema` is the only migration path. (`AGENTS.md`)
 - **Async ORM:** `refresh()` won't reload `selectin` relationships; M2M assignment raises
   `MissingGreenlet` — reload + explicit join-table writes instead.
-- **Reminders are gone** — Calendar **events** (with `notify_at`) and the
-  **Tasks** tree replaced them. Event notifications are armed only via
-  `SchedulerService.sync_event_jobs()` (EventService CRUD); never schedule
-  APScheduler jobs manually.
+- **Dormant legacy tables:** Calendar events, Tasks (and the older reminders) were
+  removed. Their `events`/`tasks`/`reminders` tables are left **dormant** in existing
+  databases — never dropped, still carried in backups, but nothing reads or writes them.
+  Don't build on them. (The old `DATA_DIR/tts` read-aloud cache is deleted at boot.)
 - **No silent `except: pass`** — always `logger.warning(...)` with context.
 - **Soft delete must clean up media files.**
 - **SSRF:** every outbound URL fetch must reuse the `web_clip_service` guards
   (internal-IP block + DNS-rebinding + per-redirect-hop re-check).
 - **Body limits:** `EntryCreate.body` ≤ 1,000,000 chars; media ≤ 25 MiB.
 - **PATCH absent-vs-`null`:** an omitted field is left untouched; an explicit `null`
-  *clears* a nullable field (entry title/mood/coordinates, task parent or entity link,
-  event recurrence). Non-nullable fields apply only when sent non-null.
+  *clears* a nullable field (e.g. entry title/mood/coordinates). Non-nullable fields
+  apply only when sent non-null.
 - **Version parity:** bump all five sources together with `make bump`, never by hand.
 - **Commits:** conventional-commit prefixes (`feat:`, `fix:`, `test:`, `docs:`, …);
   **no** AI co-author trailers; never commit on `main`.

@@ -8,8 +8,7 @@ import { useToastStore } from './toast'
  * Stale-response guard for single-entry loads. `fetchEntry` fires on every
  * editor switch (ui.editingEntryId watcher); a slow older fetch settling
  * after a newer switch used to overwrite `currentEntry` with the wrong entry
- * — a value read by the reading pane, AI tool context, and NowPlayingBar,
- * not just the editor's own buffers.
+ * — a value read by the reading pane and AI tool context, not just the editor's own buffers.
  */
 
 vi.mock('../api/entries', () => ({

@@ -27,16 +27,6 @@ vi.mock('../../api/tags', () => ({
   },
 }))
 
-vi.mock('../../api/events', () => ({
-  createEvent: vi.fn(),
-  listEventOccurrences: vi.fn(async () => []),
-  getEvent: vi.fn(),
-  updateEvent: vi.fn(),
-  deleteEvent: vi.fn(),
-  restoreEvent: vi.fn(),
-  listDeletedEvents: vi.fn(async () => []),
-}))
-
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.stubGlobal(

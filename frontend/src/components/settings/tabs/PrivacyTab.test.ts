@@ -15,7 +15,6 @@ vi.mock('../../../api/system', () => ({
     web_clip: { leaves_device: false, note: 'url only' },
     ocr: { leaves_device: false, engine: 'tesseract', note: 'local' },
     embeddings: { leaves_device: false, note: 'local' },
-    read_aloud: { leaves_device: true, provider: 'Microsoft Edge TTS', note: 'remote' },
     weather: {
       leaves_device: false,
       provider: 'Open-Meteo',

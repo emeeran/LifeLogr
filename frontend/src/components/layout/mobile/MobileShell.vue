@@ -3,7 +3,7 @@
 // compose FAB + full-screen sheet host. Desktop chrome (sidebar, tool
 // drawer, splitter) is intentionally absent — capability flags hide the
 // desktop-only features inside the shared views themselves.
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUiStore } from '../../../stores/ui'
 import { Plus } from 'lucide-vue-next'
@@ -12,19 +12,9 @@ import MobileSheetHost from './MobileSheetHost.vue'
 import SearchPalette from '../../search/SearchPalette.vue'
 import ErrorBoundary from '../../common/ErrorBoundary.vue'
 import LockGate from './LockGate.vue'
-import { syncMobileNotifications } from '../../../composables/useMobileNotifications'
 
 const ui = useUiStore()
 const route = useRoute()
-
-// FAB only on the Journal tab (G1: ≤2 taps from open to writing).
-// F4: re-arm event reminders from the store on every app start AND on
-// foreground focus (schedules die on reboot; edits made while the app
-// stays open must rebuild them; the store is the source of truth).
-onMounted(syncMobileNotifications)
-onMounted(() => {
-  window.addEventListener('focus', () => void syncMobileNotifications())
-})
 
 // FAB only on the Journal tab (G1: ≤2 taps from open to writing) — the
 // journal surface is the calendar grid.

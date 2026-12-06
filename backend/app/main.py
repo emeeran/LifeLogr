@@ -93,33 +93,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         async with async_session() as session:
             await apply_deprecated_model_fixups(session)
 
+    # Read Aloud (Edge TTS) was removed; reclaim its audio cache (up to
+    # ~250 MB) left in DATA_DIR/tts by earlier versions. Pure cache, no data.
+    async def _remove_legacy_tts_cache() -> None:
+        import shutil
+
+        tts_dir = settings.DATA_DIR / "tts"
+        if tts_dir.is_dir():
+            await asyncio.to_thread(shutil.rmtree, tts_dir)
+            logger.info("Removed legacy read-aloud cache %s", tts_dir)
+
     # Startup self-checks (warn-only; never block boot). See app.core.startup_checks.
     async def _check_data_integrity() -> None:
         from app.core.startup_checks import check_data_integrity
 
         await check_data_integrity()
 
-    # Start backup scheduler, then schedule offline catch-up for missed event
-    # notifications ~30s after boot, giving the DB and scheduler time to settle.
+    # Start the scheduler (backup, trash purge, integrity jobs).
     async def _start_scheduler() -> None:
         from app.services.scheduler_service import SchedulerService
 
         await SchedulerService.start()
-        sched = SchedulerService.get_scheduler()
-        if sched.running:
-            from datetime import datetime, timedelta
-
-            from apscheduler.triggers.date import DateTrigger
-
-            sched.add_job(
-                SchedulerService.schedule_event_catchup,
-                trigger=DateTrigger(run_date=datetime.now() + timedelta(seconds=30)),
-                id="event_notify_catchup",
-                replace_existing=True,
-                coalesce=True,
-                max_instances=1,
-                misfire_grace_time=120,
-            )
 
     # Verify the backup system is armed (self-heals a missing auto_backup job).
     async def _check_backup_health() -> None:
@@ -144,6 +138,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await _startup_step("Device-sync listener failed", _start_sync_listener)
     await init_db()
     await _startup_step("AI-provider model fixup failed", _fix_deprecated_models)
+    await _startup_step("Legacy read-aloud cache cleanup failed", _remove_legacy_tts_cache)
     await _startup_step("Startup data-integrity check failed", _check_data_integrity)
     await _startup_step("Failed to start backup scheduler", _start_scheduler)
     await _startup_step("Startup backup-health check failed", _check_backup_health)
@@ -673,24 +668,18 @@ from app.routers.notes import router as notes_router  # noqa: E402
 from app.routers.onedrive import router as onedrive_router  # noqa: E402
 from app.routers.prompts import router as prompts_router  # noqa: E402
 from app.routers.recordings import router as recordings_router  # noqa: E402
-from app.routers.events import router as events_router  # noqa: E402
 from app.routers.search import router as search_router  # noqa: E402
 from app.routers.settings import router as settings_router  # noqa: E402
 from app.routers.context import router as context_router  # noqa: E402
 from app.routers.system import router as system_router  # noqa: E402
-from app.routers.tasks import router as tasks_router  # noqa: E402
 from app.routers.tags import router as tags_router  # noqa: E402
 from app.routers.templates import router as templates_router  # noqa: E402
-from app.routers.tts import router as tts_router  # noqa: E402
 from app.routers.video_notes import router as video_router  # noqa: E402
 
 app.include_router(ai_router)
 app.include_router(entries_router)
-app.include_router(events_router)
 app.include_router(notes_router)
 app.include_router(tags_router)
-app.include_router(tasks_router)
-app.include_router(tts_router)
 app.include_router(media_router)
 app.include_router(recordings_router)
 app.include_router(backup_router)

@@ -2,7 +2,7 @@
 
 > **Local-first journaling for Linux (Ubuntu 24.04).**
 > Your data stays on your machine. AI runs locally via Ollama by default; OCR via
-> Tesseract; read-aloud via Edge TTS. Cloud AI and cloud backup are strictly opt-in.
+> Tesseract. Cloud AI and cloud backup are strictly opt-in.
 
 *Version 0.22.0*
 
@@ -21,22 +21,20 @@
 9. [Tags](#9-tags)
 10. [Markdown Reference](#10-markdown-reference)
 11. [Search](#11-search)
-12. [Calendar, Timeline & Stats Views](#12-calendar-timeline--stats-views)
+12. [Calendar & Timeline Views](#12-calendar--timeline-views)
 13. [Media & Attachments](#13-media--attachments)
-14. [Read Aloud (TTS)](#14-read-aloud-tts)
-15. [AI Writing Assistant](#15-ai-writing-assistant)
-16. [Daily Writing Prompts](#16-daily-writing-prompts)
-17. [Calendar Events & Notifications](#17-calendar-events--notifications)
-18. [Encryption](#18-encryption)
-19. [Trash & Retention](#19-trash--retention)
-20. [Data — Export & Import](#20-data--export--import)
-21. [Backup & Cloud Sync](#21-backup--cloud-sync)
-22. [Privacy & Data Egress](#22-privacy--data-egress)
-23. [Settings](#23-settings)
-24. [Scribble Pad & Zen Mode](#24-scribble-pad--zen-mode)
-25. [Keyboard Shortcuts](#25-keyboard-shortcuts)
-26. [Troubleshooting](#26-troubleshooting)
-27. [Data, Privacy & File Locations](#27-data-privacy--file-locations)
+14. [AI Writing Assistant](#14-ai-writing-assistant)
+15. [Daily Writing Prompts](#15-daily-writing-prompts)
+16. [Encryption](#16-encryption)
+17. [Trash & Retention](#17-trash--retention)
+18. [Data — Export & Import](#18-data--export--import)
+19. [Backup & Cloud Sync](#19-backup--cloud-sync)
+20. [Privacy & Data Egress](#20-privacy--data-egress)
+21. [Settings](#21-settings)
+22. [Scribble Pad & Zen Mode](#22-scribble-pad--zen-mode)
+23. [Keyboard Shortcuts](#23-keyboard-shortcuts)
+24. [Troubleshooting](#24-troubleshooting)
+25. [Data, Privacy & File Locations](#25-data-privacy--file-locations)
 
 ---
 
@@ -45,7 +43,7 @@
 ### System requirements
 - **Linux:** Ubuntu 24.04 LTS (or equivalent modern distro), Python 3.11+ (web build only), glibc.
 - **Optional, for AI/OCR:** [Ollama](https://ollama.com) (text AI), Tesseract (OCR — auto-installed by the `.deb`).
-- A working microphone (for voice clips) and speakers/headphones (for read-aloud).
+- A working microphone (for voice clips).
 
 ### Install the desktop app (Tauri)
 A native window with everything bundled. **Required if you want screen-snipping.**
@@ -69,12 +67,12 @@ a free local port. Stop it with `lifelogr --stop`.
 > may leave the old process alive). Web app: `lifelogr --stop`.
 
 ### First launch
-1. The sidebar lists the main areas: **Journal, Timeline, Notes, Tasks, Media**,
+1. The sidebar lists the main areas: **Journal, Timeline, Notes, Media, Trash**,
    plus **Search** and a **Scribble Pad** toggle.
 2. Open **Journal** to write a dated entry, or **Notes** for standalone notebooks.
 3. (Optional) Go to **Settings → AI** to enable AI features. By default LifeLogr uses
    local **Ollama** — set a CPU-friendly model like `gemma3:4b`. You can instead
-   connect a cloud provider (see [§15](#15-ai-writing-assistant)).
+   connect a cloud provider (see [§14](#14-ai-writing-assistant)).
 
 ---
 
@@ -83,7 +81,7 @@ a free local port. Stop it with `lifelogr --stop`.
 ```
 ┌──────────┬──────────────────────────────────────┐
 │ Sidebar  │   Active view (Journal / Notes /     │
-│ (nav +   │   Tasks / Media …)                   │
+│ (nav +   │   Media …)                           │
 │  search) │   plus an editor panel on the right  │
 │          │   for entries and notes              │
 └──────────┴──────────────────────────────────────┘
@@ -96,9 +94,9 @@ a free local port. Stop it with `lifelogr --stop`.
   unfiled thoughts.
 - **Editor panel** — when you open a journal entry or a note, it appears on the right
   with a title field, a markdown formatting toolbar (collapsible), the body, and a
-  bottom action bar (tags, media, AI tools, read-aloud, save).
+  bottom action bar (tags, media, AI tools, save).
 - **Zen mode** — press `Ctrl+.` to hide the chrome and focus on writing; press again
-  to restore (see [§24](#24-scribble-pad--zen-mode)).
+  to restore (see [§22](#22-scribble-pad--zen-mode)).
 
 ---
 
@@ -137,7 +135,7 @@ Journal entries are **date-bound** (one per day, by default).
 - **Date** — the entry's date.
 - **Mood** — a short mood label.
 - **Body** — markdown (see [§10](#10-markdown-reference)).
-- **Summary** — a one-line summary (can be AI-generated; see [§15](#15-ai-writing-assistant)).
+- **Summary** — a one-line summary (can be AI-generated; see [§14](#14-ai-writing-assistant)).
 - **Tags** — assign tags (see [§9](#9-tags)).
 - **Location** — optional latitude/longitude/place name.
 - **Media** — attach images/audio/video/documents (see [§13](#13-media--attachments)).
@@ -151,7 +149,7 @@ Journal entries are **date-bound** (one per day, by default).
 ### Formatting toolbar
 Bold, italic, strikethrough, inline code, code block, link, headings, bullet/numbered
 lists, checklists, blockquote, alignment, tables, emoji, find & replace — plus **AI
-tools** and (in Notes) the **clip** buttons. See [§25](#25-keyboard-shortcuts) for
+tools** and (in Notes) the **clip** buttons. See [§23](#23-keyboard-shortcuts) for
 shortcuts.
 
 ---
@@ -207,7 +205,7 @@ Notes are standalone, non-date-bound documents organized into **folders**.
   backup.
 
 ### Encrypting a note
-See [§18](#18-encryption).
+See [§16](#16-encryption).
 
 ### Searching notes
 Notes are included in the global search palette (`Ctrl+K`) and have their own FTS5
@@ -270,8 +268,7 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 
 ## 7. Voice & Video Clips
 
-- **Voice recording** — click the **microphone** in the editor's bottom bar, next to
-  the read-aloud speaker. A timer shows while recording; click **Stop** to save the
+- **Voice recording** — click the **microphone** in the editor's bottom bar. A timer shows while recording; click **Stop** to save the
   clip to the entry. Playback inline; delete unwanted clips.
 - **Video notes** — attach short video clips to an entry (upload via the media/embed
   controls). They play inline like any embedded video.
@@ -375,18 +372,15 @@ Press **`Ctrl+K`** to open the global search palette.
 
 > Semantic/hybrid modes need the embedding model. Pull it from **Settings → AI** or
 > run `ollama pull nomic-embed-text`. If you've enabled a **cloud** AI provider,
-> embeddings are generated through it (see [§22](#22-privacy--data-egress)).
+> embeddings are generated through it (see [§20](#20-privacy--data-egress)).
 
 ---
 
-## 12. Calendar, Timeline & Stats Views
+## 12. Calendar & Timeline Views
 
 - **Calendar (Journal)** — month grid; days with entries are marked. Click a day to
-  open/create that day's entry. Filter by tag. The grid also carries an **events**
-  layer — see [§17](#17-calendar-events--notifications).
+  open/create that day's entry. Filter by tag.
 - **Timeline** — reverse-chronological list of entries with previews; click to open.
-- **Stats** — the stats dashboard summarises entry counts, writing streaks and total
-  words (a maintained `word_count` keeps this cheap — it doesn't read every body).
 
 ---
 
@@ -404,18 +398,7 @@ Press **`Ctrl+K`** to open the global search palette.
 
 ---
 
-## 14. Read Aloud (TTS)
-
-- Select text (or open an entry/note) and choose **Read aloud**.
-- Audio is generated and locally cached via **Microsoft Edge TTS** (`edge-tts`) and
-  served with seek support.
-- Configure **voice, rate, volume, and pitch** in **Settings → Appearance →
-  Text-to-speech** (the setting persists; a preview button lets you test it).
-- The TTS cache lives under `<data-dir>/tts/`.
-
----
-
-## 15. AI Writing Assistant
+## 14. AI Writing Assistant
 
 AI assistance runs **locally by default via Ollama**. You can optionally connect a
 cloud model (see below). Configure everything in **Settings → AI**.
@@ -434,7 +417,7 @@ cloud model (see below). Configure everything in **Settings → AI**.
 - **Activate** a provider to route AI through it. **Ollama stays the automatic
   fallback** if the active cloud provider is unreachable.
 - When a cloud model is active, a warning banner appears in the AI tab and the
-  **Privacy** tab reports it (see [§22](#22-privacy--data-egress)).
+  **Privacy** tab reports it (see [§20](#20-privacy--data-egress)).
 
 ### On-demand tools (select text → AI / right-click menu)
 - **Grammar**
@@ -468,35 +451,14 @@ works.
 
 ---
 
-## 16. Daily Writing Prompts
+## 15. Daily Writing Prompts
 
 LifeLogr offers a **writing prompt of the day** to help you start when you're stuck.
 Use it to seed a new entry or a scribble. The prompt rotates daily.
 
 ---
 
-## 17. Calendar Events & Notifications
-
-> Reminders were removed in the Calendar & Tasks release — events with a
-> notification time replaced them (existing reminders were migrated).
-
-- The **Calendar** shows two layers: journal entries (marked days) and
-  **events** — toggle **Entries / Events / Both** in the calendar header, or
-  switch to the **Agenda** view.
-- Create an event by double-clicking a day (or clicking an event chip to edit
-  it): title, description, colour, date + start time + duration, or a
-  recurrence (daily/weekly/monthly/yearly, with an interval, weekdays and an
-  end date).
-- An event with a **notification time** shows a desktop notification when due;
-  notifications missed while the app was closed are caught up on next launch
-  (within 24 h).
-- Events can be imported from and exported back to **`.ics`** calendar files.
-- **Tasks** (sidebar) are a separate module: a tree with to-do / in-progress /
-  done stages — see the Tasks view.
-
----
-
-## 18. Encryption
+## 16. Encryption
 
 Protect sensitive items with **AES-256-GCM** encryption (passphrase-derived key via a
 memory-hard **scrypt** KDF, per-item salt).
@@ -542,25 +504,24 @@ exported.
 
 ---
 
-## 19. Trash & Retention
+## 17. Trash & Retention
 
-Deleting an entry, note, task or event moves it to the **Trash** — it is not
+Deleting an entry or note moves it to the **Trash** — it is not
 destroyed immediately. Soft delete is **lossless**: media files stay attached, so
 restoring an item brings everything back.
 
 - **Restore** — open **Trash** (sidebar) and restore an item; it returns to its
-  original place. A restored task whose parent is still trashed surfaces as a root
-  rather than being re-parented under something you can't see.
+  original place.
 - **Empty the trash** — permanently removes everything now (this cannot be undone).
 - **Retention** — the daily maintenance sweep permanently purges anything that has
   been in the trash longer than **30 days** (`TRASH_RETENTION_DAYS`). This applies
-  uniformly to entries, notes, tasks and events.
+  uniformly to entries and notes.
 - **Files are removed last** — media is unlinked only after the database commit, so
   a failed purge never leaves a restore pointing at a missing file.
 
 ---
 
-## 20. Data — Export & Import
+## 18. Data — Export & Import
 
 The **Settings → Data** tab has six panels: **Import**, **Export**,
 **Backup & Restore**, **Security**, **Maintenance** and **Storage**. Long
@@ -581,7 +542,7 @@ exports.
 | **Daylio CSV** | ✅ | – | ✅ | – | – | – | into Diarium |
 
 The **Archive ZIP** is the *portable* export — it re-imports anywhere with
-media links, note attachments and events intact. The **Local backup** (below)
+media links, note attachments and entry (weather) events intact. The **Local backup** (below)
 is the *full-instance* backup.
 
 **Day One ZIP is the push half of Diarium sync.** Diarium's *Migrate from other
@@ -615,7 +576,7 @@ counted in the archive's metadata.
 
 ---
 
-## 21. Backup & Cloud Sync
+## 19. Backup & Cloud Sync
 
 Configure in **Settings → Data → Backup & Restore**. Local, scheduled and
 cloud backups share one **Run now** button and show per-phase progress
@@ -647,7 +608,7 @@ locally): **Google Drive, OneDrive, Dropbox, Box**. Also supported via manual co
 
 ---
 
-## 22. Privacy & Data Egress
+## 20. Privacy & Data Egress
 
 Open **Settings → Privacy** for a live **egress report** — a per-surface table that
 states plainly what leaves your device:
@@ -665,13 +626,13 @@ cloud backup provider. The default is fully local.
 
 ---
 
-## 23. Settings
+## 21. Settings
 
 Open from the sidebar (gear icon). Tabs:
 
 | Tab | What you configure |
 |---|---|
-| **Appearance** | Theme (dark mode), font family/size, auto-save interval, OCR language, default title, default template, **search mode**, **read-aloud** voice/rate/volume/pitch, and a keyboard-shortcut reference. |
+| **Appearance** | Theme (dark mode), font family/size, auto-save interval, OCR language, default title, default template, **search mode**, and a keyboard-shortcut reference. |
 | **AI** | Provider management (add/activate/test cloud providers, or configure local Ollama), chat & embedding model selection, model pulling/refresh, AI feature toggles, Themes & Insights. |
 | **Data** | Storage location & stats; pills for **Import / Export / Backup & Restore / Security / Maintenance / Storage**. Maintenance holds the deduplicate, vacuum, fill-missing-titles and rebuild-index tools plus the startup integrity report (findings appear here ~60 s after boot). Backup & Restore covers local backup download/restore, scheduled backup, and cloud providers (Google Drive, OneDrive, Dropbox, Box, WebDAV, Synology NAS). |
 | **Privacy** | Live data-egress report across all surfaces. |
@@ -680,7 +641,7 @@ Open from the sidebar (gear icon). Tabs:
 
 ---
 
-## 24. Scribble Pad & Zen Mode
+## 22. Scribble Pad & Zen Mode
 
 - **Scribble Pad** — toggle a slide-in panel from the sidebar for quick, unfiled notes.
   Great for capturing a thought without leaving what you're doing.
@@ -689,7 +650,7 @@ Open from the sidebar (gear icon). Tabs:
 
 ---
 
-## 25. Keyboard Shortcuts
+## 23. Keyboard Shortcuts
 
 | Action | Shortcut |
 |---|---|
@@ -711,7 +672,7 @@ The full list is also shown in the `Ctrl+/` dialog and **Settings → Appearance
 
 ---
 
-## 26. Troubleshooting
+## 24. Troubleshooting
 
 **The app didn't change after I upgraded.**
 The old process is still running. Fully quit it (web: `lifelogr --stop`; desktop: quit
@@ -750,7 +711,7 @@ to restore from a backup, vacuum, run an integrity check, or — as a last resor
 
 ---
 
-## 27. Data, Privacy & File Locations
+## 25. Data, Privacy & File Locations
 
 Everything is stored locally under one data directory:
 
@@ -761,11 +722,10 @@ Everything is stored locally under one data directory:
 
 Contents:
 ```
-lifelogr.db       # your database (entries, notes, events, tasks, …)
+lifelogr.db       # your database (entries, notes, tags, media index, …)
 lifelogr.db.boot-bak-* # rotating boot snapshots — auto-restored if the DB corrupts
 .secret_key       # REQUIRED for encryption — never delete
 media/            # uploaded images/audio/video
-tts/              # read-aloud audio cache
 weather/          # cached weather enrichment data
 backups/          # scheduled local backups
 lifelogr-desktop.log # desktop shell log (desktop build only)

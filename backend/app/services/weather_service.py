@@ -18,9 +18,8 @@ The import pipeline deliberately never schedules weather: bulk imports stay
 network-free (``EntryService.create(commit=False)`` bypasses the post-save
 hooks entirely).
 
-Disk-cache style follows ``routers/tts.py`` (atomic ``.part`` + ``os.replace``
-writes, per-key locks to coalesce concurrent fetches) with one documented
-divergence: cache files use readable ``{lat}_{lng}_{date}.json`` names rather
+Disk cache: atomic ``.part`` + ``os.replace`` writes and per-key locks to
+coalesce concurrent fetches. Cache files use readable ``{lat}_{lng}_{date}.json`` names rather
 than sha1 keys — the cardinality is tiny, the parameters are not secret, and a
 debuggable name is worth more here than a hashed one.
 """

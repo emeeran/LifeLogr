@@ -9,17 +9,13 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { entriesApi } from '../../api/entries'
-import { useEventsStore } from '../../stores/events'
-import { useTasksStore } from '../../stores/tasks'
 import { useToastStore } from '../../stores/toast'
 import { errorMessage } from '../../utils/errorMessage'
 import type { TrashItem } from '../../types'
-import { Trash2, RotateCcw, Trash, FileText, ImageIcon, Mic, Lock, CalendarDays, ListChecks } from 'lucide-vue-next'
+import { Trash2, RotateCcw, Trash, FileText, ImageIcon, Mic, Lock } from 'lucide-vue-next'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
 
 const toast = useToastStore()
-const eventsStore = useEventsStore()
-const tasksStore = useTasksStore()
 
 const items = ref<TrashItem[]>([])
 const total = ref(0)
@@ -109,43 +105,7 @@ function titleFor(item: TrashItem): string {
   return item.body_snippet.split('\n')[0].slice(0, 80) || 'Untitled entry'
 }
 
-// Events/tasks trash: restore-only here — their purge happens through the
-// daily retention sweep (no per-item purge endpoint; plan T5.1 scope).
-const showItemTrash = ref(false)
-
-async function loadEventTaskTrash() {
-  try {
-    await Promise.all([eventsStore.fetchTrash(), tasksStore.fetchAll({ include_deleted: true })])
-  } catch (e) {
-    toast.error('Could not load event/task trash: ' + errorMessage(e))
-  }
-}
-
-const deletedTasks = computed(() => tasksStore.tasks.filter((t) => t.is_deleted))
-
-async function restoreEvent(id: number) {
-  try {
-    await eventsStore.restore(id)
-    toast.success('Event restored')
-  } catch (e) {
-    toast.error('Could not restore event: ' + errorMessage(e))
-  }
-}
-
-async function restoreTask(id: number) {
-  try {
-    await tasksStore.restore(id)
-    await tasksStore.fetchAll({ include_deleted: true })
-    toast.success('Task restored')
-  } catch (e) {
-    toast.error('Could not restore task: ' + errorMessage(e))
-  }
-}
-
-onMounted(() => {
-  void load()
-  void loadEventTaskTrash()
-})
+onMounted(load)
 </script>
 
 <template>
@@ -241,62 +201,6 @@ onMounted(() => {
         Load more ({{ total - items.length }} remaining)
       </button>
     </div>
-
-    <!-- Events & Tasks trash (restore-only; the daily sweep purges) -->
-    <div v-if="showItemTrash" class="space-y-2">
-      <h2 class="flex items-center gap-2 text-xs font-semibold text-text-secondary uppercase tracking-wide">
-        <CalendarDays :size="13" /> Events
-        <span class="text-text-muted font-normal normal-case">({{ eventsStore.trash.length }})</span>
-      </h2>
-      <p v-if="eventsStore.trash.length === 0" class="text-[11px] text-text-muted pl-5">No deleted events.</p>
-      <div
-        v-for="ev in eventsStore.trash"
-        :key="ev.id"
-        class="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2"
-      >
-        <CalendarDays :size="14" class="text-accent shrink-0" />
-        <div class="flex-1 min-w-0">
-          <p class="text-xs text-text-primary truncate">{{ ev.title }}</p>
-          <p class="text-[10px] text-text-muted">{{ ev.start_at.slice(0, 10) }}</p>
-        </div>
-        <button
-          class="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-border text-text-secondary hover:text-accent hover:border-accent/50 transition-colors cursor-pointer"
-          @click="restoreEvent(ev.id)"
-        >
-          <RotateCcw :size="12" /> Restore
-        </button>
-      </div>
-
-      <h2 class="flex items-center gap-2 text-xs font-semibold text-text-secondary uppercase tracking-wide pt-2">
-        <ListChecks :size="13" /> Tasks
-        <span class="text-text-muted font-normal normal-case">({{ deletedTasks.length }})</span>
-      </h2>
-      <p v-if="deletedTasks.length === 0" class="text-[11px] text-text-muted pl-5">No deleted tasks.</p>
-      <div
-        v-for="t in deletedTasks"
-        :key="t.id"
-        class="flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2"
-      >
-        <ListChecks :size="14" class="text-accent shrink-0" />
-        <div class="flex-1 min-w-0">
-          <p class="text-xs text-text-primary truncate">{{ t.title }}</p>
-          <p v-if="t.deleted_at" class="text-[10px] text-text-muted">deleted {{ relDeleted(t.deleted_at) }}</p>
-        </div>
-        <button
-          class="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-border text-text-secondary hover:text-accent hover:border-accent/50 transition-colors cursor-pointer"
-          @click="restoreTask(t.id)"
-        >
-          <RotateCcw :size="12" /> Restore
-        </button>
-      </div>
-    </div>
-    <button
-      v-else
-      class="text-[11px] text-text-muted hover:text-accent cursor-pointer"
-      @click="showItemTrash = true"
-    >
-      Show deleted events & tasks…
-    </button>
 
     <ConfirmDialog
       v-if="emptyConfirm"

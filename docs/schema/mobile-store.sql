@@ -11,7 +11,7 @@
 -- Booleans are 0/1 integers, as SQLAlchemy stores them on SQLite.
 --
 -- Entity coverage (Phase A, docs/plans/2026-12-04-android-plan.md): the
--- journal+notes core, Calendar events + tasks, and the desktop-computed
+-- journal+notes core and the desktop-computed
 -- enrichment mirrors (entry_events/entry_prompts/entry_sentiments) — the
 -- same set as backend `_SYNC_TABLES` (services/sync_service.py). Keep this
 -- file and that registry in lockstep: CI drift-checks them against each
@@ -237,71 +237,6 @@ CREATE INDEX IF NOT EXISTS ix_voice_recordings_entry_id ON voice_recordings(entr
 CREATE INDEX IF NOT EXISTS ix_voice_recordings_media_id ON voice_recordings(media_id);
 
 -- ---------------------------------------------------------------------------
--- Calendar events + tasks (Phase A sync coverage; desktop models:
--- models/event.py, models/task.py). Both are soft-delete trash entities like
--- entries/notes — tombstones only fire on the desktop's purge paths.
--- Phone-side write paths (push field groups) land with the mobile Phase F
--- engine; these tables are pull/bootstrap-ready now.
--- ---------------------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS events (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    uuid        TEXT UNIQUE,
-    remote_id   INTEGER UNIQUE,
-    title       TEXT NOT NULL,
-    description TEXT,
-    start_at    TEXT NOT NULL,
-    end_at      TEXT,
-    all_day     INTEGER NOT NULL DEFAULT 0,
-    color       TEXT,
-    -- None = one-shot; else daily|weekly|monthly|yearly. interval steps the
-    -- unit; weekdays ('0'..'6', 0=Mon, comma-separated) weekly only; until
-    -- (inclusive) ends the series. Expansion mirrors EventService.
-    recurrence  TEXT,
-    interval    INTEGER NOT NULL DEFAULT 1,
-    weekdays    TEXT,
-    until       TEXT,
-    notify_at   TEXT,
-    notified_at TEXT,
-    is_deleted  INTEGER NOT NULL DEFAULT 0,
-    deleted_at  TEXT,
-    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    field_groups TEXT
-);
-CREATE INDEX IF NOT EXISTS ix_events_window ON events(start_at, until);
-CREATE INDEX IF NOT EXISTS ix_events_deleted ON events(is_deleted);
-CREATE INDEX IF NOT EXISTS ix_events_updated ON events(updated_at, id);
-
-CREATE TABLE IF NOT EXISTS tasks (
-    id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    uuid              TEXT UNIQUE,
-    remote_id         INTEGER UNIQUE,
-    title             TEXT NOT NULL,
-    notes             TEXT,
-    status            TEXT NOT NULL DEFAULT 'todo',   -- todo|in_progress|done
-    priority          TEXT NOT NULL DEFAULT 'normal', -- low|normal|high|highest
-    start_date        TEXT,
-    due_date          TEXT,
-    completed_at      TEXT,    -- service-managed on status transitions
-    progress          INTEGER, -- Kanban %, NULL = untracked
-    parent_id         INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
-    position          REAL NOT NULL DEFAULT 0.0,
-    linked_entity_type TEXT,   -- 'entry'|'note' (no FK; purge paths clear it)
-    linked_entity_id  INTEGER,
-    is_deleted        INTEGER NOT NULL DEFAULT 0,
-    deleted_at        TEXT,
-    created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    field_groups      TEXT
-);
-CREATE INDEX IF NOT EXISTS ix_tasks_parent ON tasks(parent_id);
-CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks(status);
-CREATE INDEX IF NOT EXISTS ix_tasks_deleted ON tasks(is_deleted);
-CREATE INDEX IF NOT EXISTS ix_tasks_due ON tasks(due_date);
-CREATE INDEX IF NOT EXISTS ix_tasks_updated ON tasks(updated_at, id);
-
--- ---------------------------------------------------------------------------
 -- Desktop-computed enrichment mirrors (read-only on the phone): Diarium
 -- per-entry events (weather etc.), AI reflection prompts, sentiment pills.
 -- Hard-delete only on the desktop (CASCADE on entry purge) — their deletes
@@ -517,9 +452,8 @@ CREATE TABLE IF NOT EXISTS media_files (
 
 -- Hard-delete events for rows with no soft delete on the desktop (media,
 -- voice_recordings, tags, entry_tags, note_tags, note_media) plus the
--- Phase A additions: events/tasks (purge paths — their soft delete travels
--- as is_deleted rows, like entries) and entry_events/entry_prompts/
--- entry_sentiments (CASCADE deletes on entry purge).
+-- Phase A additions entry_events/entry_prompts/entry_sentiments (CASCADE
+-- deletes on entry purge).
 CREATE TABLE IF NOT EXISTS tombstones (
     entity     TEXT NOT NULL,
     local_id   INTEGER NOT NULL,

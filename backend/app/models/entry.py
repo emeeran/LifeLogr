@@ -31,14 +31,12 @@ class Entry(Base):
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     body: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    # Denormalized whitespace-run word count of ``body`` (the one definition
-    # shared with the calendar goal and the stats aggregates — see
-    # ``EntryService._word_count``). Maintained on create/update so
-    # ``get_stats`` can SUM it instead of loading and re-counting every body,
-    # and the calendar month projection can select the count instead of the
-    # body. NULL marks "not yet computed" — rows that predate the column or
-    # were written by out-of-band SQL; the boot migration backfills them and
-    # stats falls back to counting bodies while any remain.
+    # Denormalized whitespace-run word count of ``body`` (the calendar goal's
+    # definition — see ``EntryService._word_count``). Maintained on
+    # create/update so the calendar month projection can select the count
+    # instead of the body. NULL marks "not yet computed" — rows that predate
+    # the column or were written by out-of-band SQL; the boot migration
+    # backfills them.
     word_count: Mapped[int | None] = mapped_column(Integer, default=0, nullable=True)
     mood: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

@@ -33,8 +33,8 @@
   "bundle": {
     "active": true,
     "targets": ["appimage", "deb"],
-    "shortDescription": "Versatile, local-first journaling, notes, and task app for Linux",
-    "longDescription": "LifeLogr is a versatile, local-first journaling, notes, and task app for Linux. It combines journal entries, a notes workspace, calendar events, a task tree, media with OCR, read-aloud, hybrid search, encryption, and optional local AI in one offline-first desktop app.",
+    "shortDescription": "Versatile, local-first journaling and notes app for Linux",
+    "longDescription": "LifeLogr is a versatile, local-first journaling and notes app for Linux. It combines journal entries, a notes workspace, media with OCR, voice notes, hybrid search, encryption, and optional local AI in one offline-first desktop app.",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",
@@ -46,6 +46,7 @@
       "deb": {
         "depends": [
           "libportaudio2",
+          "libsndfile1",
           "gstreamer1.0-plugins-base",
           "gstreamer1.0-plugins-good",
           "gstreamer1.0-libav",

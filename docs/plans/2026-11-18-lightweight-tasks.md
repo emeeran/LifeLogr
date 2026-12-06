@@ -21,14 +21,18 @@ Guardrails section before touching boot, backup, or shutdown code.
       PyInstaller build to confirm size + media suite.)*
 - [ ] **LW-1.3** Record cold-start time + bundle size before/after LW-1.1
       (append to the plan doc).
-- [ ] **LW-2.1** Replace the numpy matrix cosine in
+- [x] **LW-2.1** Replace the numpy matrix cosine in
       `backend/app/services/semantic_cache.py` with pure-Python math; make
       numpy optional and drop it from the PyInstaller bundle.
       *(Partial: semantic_cache.py rewritten pure-Python float16 (done, LW-7.1),
       but numpy CANNOT go optional — `services/recording_service.py` requires it
       for the FFT denoise/high-pass/Ogg-encode path. Needs a decision: optional
       `voice` extra + feature-detect, or keep numpy required.)*
-- [ ] **LW-2.2** Test: semantic/hybrid search top-k identical on existing
+      *Resolved 2026-12-06 (slimming): numpy AND soundfile dropped entirely —
+      recording is pure-Python (high-pass + normalisation; the FFT spectral
+      gate was removed) and encodes via ctypes→system libsndfile1. Sidecar
+      66.6 MB → 44.6 MB together with the dev-tooling excludes.*
+- [x] **LW-2.2** Test: semantic/hybrid search top-k identical on existing
       fixtures; numpy absent from rebuilt sidecar.
       *(Top-k parity test done in `test_semantic_cache.py`; sidecar part blocked
       on LW-2.1's packaging decision.)*

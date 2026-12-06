@@ -3,8 +3,8 @@
 ## Project Purpose
 > LifeLogr is a versatile, local-first **journaling + notes** app for Linux
 > (Ubuntu 24.04). It provides a rich markdown writing experience with media
-> attachments and voice/video clips, on-device OCR (Tesseract), read-aloud (Edge
-> TTS), hybrid full-text + semantic search, per-item AES-256-GCM encryption,
+> attachments and voice/video clips, on-device OCR (Tesseract), hybrid
+> full-text + semantic search, per-item AES-256-GCM encryption,
 > optional encrypted cloud backup (Google Drive, OneDrive, Dropbox, Box,
 > WebDAV/Synology), and an AI writing assistant that runs **locally via Ollama by
 > default** (optionally any OpenAI-compatible cloud provider). Two builds ship: a
@@ -18,7 +18,7 @@
 | Database   | SQLite (WAL mode, FK enforced) + FTS5 + local embeddings           |
 | Frontend   | Vue 3 SPA · Vite · TypeScript · Pinia · TailwindCSS v4              |
 | Desktop    | Tauri v2 (Rust) shell + PyInstaller-bundled backend sidecar         |
-| AI / OCR   | Ollama (local default; optional cloud), Tesseract OCR, Edge TTS     |
+| AI / OCR   | Ollama (local default; optional cloud), Tesseract OCR               |
 | Packaging  | `uv` for Python (never pip); npm for frontend; cargo for Tauri      |
 | Testing    | pytest, httpx, pytest-asyncio; Vitest; Playwright                   |
 | Linting    | ruff, mypy (strict); vue-tsc                                        |
@@ -59,25 +59,14 @@ lifelogr/
 - Each PR must include updated tests and passing lint.
 - SQLite uses WAL mode + FK enforcement automatically (see `database.py` event listener).
 - **Schema migrations are inline**, not Alembic: `database.py:_migrate_schema` (`_COLUMN_MIGRATIONS` + `_INDEX_MIGRATIONS`) is the canonical, idempotent desktop migration path. Add new columns/indexes there. (Alembic was removed to avoid drift between two competing systems.)
-- **Reminders are gone — Calendar events absorbed them:** the reminders
-  module was removed for Calendar & Tasks (plan doc:
-  `docs/Calendar_Tasks_add_plan.md`; EPIM REA source: `docs/epim/`). Events
-  live in `models/event.py` / `services/event_service.py`; recurring events
-  (daily/weekly/monthly/yearly + interval + weekdays + until) are expanded
-  per query window by `EventService.expand_occurrences`. Desktop
-  notifications fire via APScheduler DateTrigger jobs (`event_notify_{id}`,
-  `SchedulerService.sync_event_jobs` + `schedule_event_catchup`, 24h grace)
-  sending through `services/desktop_notify.py`. Legacy reminder rows were
-  migrated to events at boot (`database.py:_migrate_reminders_to_events`).
-- **Tasks are a tree:** `models/task.py` — self-FK `parent_id` (acyclic guard
-  in `TaskService`, NoteFolder pattern), fractional `position` for sibling
-  order, Kanban status stages (`todo`/`in_progress`/`done`; `completed_at` is
-  service-managed on status transitions). Delete/restore operate on the whole
-  subtree; restore never resurrects sibling branches deleted separately.
-  `tasks.linked_entity_type/id` are polymorphic links with **no DB FK** —
-  entry purge paths must clear them (`EntryService._bulk_delete_children`).
-  Batch reorder (`POST /tasks/reorder`) is all-or-nothing and cycle-checked
-  against the batch's own edges plus the stored tree.
+- **Removed features stay removed (slimming, 2026-12):** Calendar events /
+  scheduling + desktop notifications, Tasks, the Stats dashboard, and Read
+  Aloud (Edge TTS) were deleted outright. Their `events`/`tasks` (and legacy
+  `reminders`) tables are left **dormant** in user DBs — never drop them in
+  `_drop_removed_feature_tables`, and never add ORM models/migrations for
+  them (locked by `tests/unit/test_boot_teardown.py`). The journal month
+  calendar of entries, per-entry weather `EntryEvent`s, and the read-only
+  `.ics` context drawer (`services/ics_service.py`) are separate and stay.
 - **Mobile sync entities are registry-driven:** the synced entity set is
   `_SYNC_TABLES` in `services/sync_service.py` and MUST stay in lockstep with
   `docs/schema/mobile-store.sql` (the phone's store schema). A new synced
@@ -85,9 +74,10 @@ lifelogr/
   `_COLUMN_MIGRATIONS`, a backfill entry in both `_migrate_schema` passes
   (uuid + updated_at), a keyset index `(updated_at, id)` in `_INDEX_MIGRATIONS`,
   and — for tables with no soft delete — a `_TOMBSTONE_TABLES` entry (purge
-  paths hard-delete soft-delete tables too: entries/notes/note_folders/
-  events/tasks are all listed). Phone push (`_FIELD_GROUPS`) covers only
-  entries/notes until the mobile Phase F engine lands. The desktop pairing
+  paths hard-delete soft-delete tables too: entries/notes/note_folders are
+  all listed). Phone push (`_FIELD_GROUPS`) covers entries/notes. Retired
+  entities (`_RETIRED_ENTITIES`: events/tasks) answer old phones' pull and
+  bootstrap with empty, caught-up pages instead of a 400. The desktop pairing
   UI is Settings → Data → Devices (`GET/PUT /settings/device-sync`,
   `POST /sync/pair/init`, `GET /sync/devices`, `POST /sync/devices/{id}/revoke`).
 - **FTS5 setup runs in all builds** (including PyInstaller): the `pysqlite3` swap in `app/main.py` fixes the qualified-column bug that previously forced skipping FTS in frozen builds.

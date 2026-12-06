@@ -18,11 +18,6 @@ vi.mock('../../api/entries', async () => {
   return { entriesApi: makeEntriesApiMock() }
 })
 
-vi.mock('../../api/tts', async () => {
-  const { makeTtsApiMock } = await import('../../test-utils/apiMocks')
-  return { ttsApi: makeTtsApiMock() }
-})
-
 vi.mock('../../api/media', async () => {
   const { makeMediaApiMock } = await import('../../test-utils/apiMocks')
   return { mediaApi: makeMediaApiMock() }
@@ -219,11 +214,11 @@ describe('EntryEditor mount', () => {
     }
   })
 
-  // ── MIC-5: mic next to the speaker in the bottom bar ──
+  // ── MIC-5: mic in the bottom controls bar ──
   // The FAB was removed (MIC-1): the mic trigger lives in the editor's bottom
-  // controls bar, immediately before the read-aloud speaker; the recording
-  // pill stays a popover anchored above that band (bottom-20, MIC-2).
-  it('mic and speaker are siblings in the toolbar, mic first', async () => {
+  // controls bar beside Save; the recording pill stays a popover anchored
+  // above that band (bottom-20, MIC-2).
+  it('mic sits in the bottom controls bar with Save', async () => {
     const { default: EntryEditor } = await import('./EntryEditor.vue')
     const { useUiStore } = await import('../../stores/ui')
     const pinia = createPinia()
@@ -236,12 +231,11 @@ describe('EntryEditor mount', () => {
     await nextTick()
 
     const mic = wrapper.find('button[aria-label="Record voice memo"]')
-    const speaker = wrapper.find('button[aria-label="Read aloud"]')
     expect(mic.exists()).toBe(true)
-    expect(speaker.exists()).toBe(true)
-    // Siblings in the same controls bar, mic immediately before the speaker.
-    expect(mic.element.parentElement).toBe(speaker.element.parentElement)
-    expect(mic.element.nextElementSibling).toBe(speaker.element)
+    // Same controls bar as the Save button.
+    const save = wrapper.findAll('button').find((b) => b.text() === 'Save')
+    expect(save).toBeDefined()
+    expect(mic.element.parentElement).toBe(save!.element.parentElement)
     // With a persisted entry the mic is enabled.
     expect(mic.attributes('disabled')).toBeUndefined()
     wrapper.unmount()

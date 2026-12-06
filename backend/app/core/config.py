@@ -308,7 +308,6 @@ class Settings(BaseSettings):
     DATABASE_URL: str = ""  # derived from DATA_DIR if empty
     MEDIA_DIR: Path = Path("")  # derived from DATA_DIR if empty
     DATA_DIR: Path = Path("")  # set by Tauri sidecar or defaults to platform dir
-    TTS_CACHE_DIR: Path = Path("")  # derived from DATA_DIR if empty
     # Opt-in weather auto-fill for geotagged entries (Open-Meteo). Off by
     # default — the one feature whose network call is tied to location data.
     WEATHER_ENABLED: bool = False
@@ -420,12 +419,6 @@ class Settings(BaseSettings):
         if not self.MEDIA_DIR or str(self.MEDIA_DIR) == ".":
             self.MEDIA_DIR = self.DATA_DIR / "media"
         self.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-
-        # Derive TTS_CACHE_DIR — cached read-aloud audio served via FileResponse
-        # (Range-capable) so playback is instant on repeat and reliable in Tauri.
-        if not self.TTS_CACHE_DIR or str(self.TTS_CACHE_DIR) == ".":
-            self.TTS_CACHE_DIR = self.DATA_DIR / "tts"
-        self.TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
         # Derive WEATHER_CACHE_DIR — cached Open-Meteo daily conditions
         # (services/weather_service.py), keyed by rounded coordinates + date.
