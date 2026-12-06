@@ -9,8 +9,12 @@ on:
 
 # Cancel superseded runs (PRs, non-default branches); an in-flight run on main
 # is never cancelled — it is the record Build & Release gates releases on.
+# The group prefix is a literal, NOT ${{ github.workflow }}: when Build &
+# Release calls this file (workflow_call), github.workflow resolves to the
+# CALLER's name, so both runs claimed the same group and GitHub cancelled the
+# tag release as a deadlock before any job started.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
