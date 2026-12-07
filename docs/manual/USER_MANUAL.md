@@ -234,9 +234,13 @@ search.
 - **Long-press** a note for pin, colour, move and delete; long-press a notebook chip —
   or tap the notebook button in the header — to create, rename, nest, colour or
   delete notebooks.
-- In the editor, a formatting bar sits above the keyboard (bold, heading, lists,
-  checklist, `[[` link, `#` tag, image, undo/redo). **⋯** holds the note actions,
-  tags, outline and find. The back gesture or **‹ Notes** saves and closes the note.
+- The editor is just the title and your text. While you type, the title folds
+  away and a formatting bar sits above the keyboard (bold, heading, lists,
+  checklist, `[[` link, `#` tag, image, undo/redo). The book icon switches to
+  the preview, where **Linked from** lists the notes that link here. **⋯** holds
+  pin, colour, move, tags, outline, find, **Add page** and **Lock with
+  passphrase**; page tabs appear once a note has more than one page. The back
+  gesture or **‹ Notes** saves and closes the note.
 
 ### Single-note Markdown import / export
 - **Export** — **Export as Markdown** in the editor's **⋯** menu saves the current note as a

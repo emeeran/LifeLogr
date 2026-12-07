@@ -45,6 +45,8 @@ import {
   PinOff,
   FolderInput,
   Trash2,
+  Check,
+  BookOpen,
 } from 'lucide-vue-next'
 
 const ui = useUiStore()
@@ -431,7 +433,11 @@ function cycleSort() {
   noteSort.value = order[(order.indexOf(noteSort.value) + 1) % order.length]
 }
 
-const saveText = computed(() => editorRef.value?.saveStatus?.text ?? '')
+const saveStatus = computed(() => editorRef.value?.saveStatus ?? { kind: 'idle', text: '' })
+const previewing = computed(() => editorRef.value?.viewMode === 'preview')
+function togglePreview() {
+  editorRef.value?.setViewMode(previewing.value ? 'edit' : 'preview')
+}
 </script>
 
 <template>
@@ -571,7 +577,20 @@ const saveText = computed(() => editorRef.value?.saveStatus?.text ?? '')
             <ChevronLeft :size="22" />
             <span class="text-[15px]">Notes</span>
           </button>
-          <span class="sheet-status" role="status">{{ saveText }}</span>
+          <span class="sheet-status" :class="saveStatus.kind" role="status" :aria-label="saveStatus.text">
+            <!-- Quiet when saved: a check; words only while something is happening. -->
+            <Check v-if="saveStatus.kind === 'saved'" :size="15" />
+            <template v-else>{{ saveStatus.text }}</template>
+          </span>
+          <button
+            class="bar-btn"
+            :aria-label="previewing ? 'Edit' : 'Preview'"
+            :aria-pressed="previewing"
+            @click="togglePreview"
+          >
+            <Pencil v-if="previewing" :size="20" />
+            <BookOpen v-else :size="20" />
+          </button>
           <button
             class="bar-btn"
             aria-label="Note actions"
@@ -673,9 +692,8 @@ const saveText = computed(() => editorRef.value?.saveStatus?.text ?? '')
 .sheet-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   padding: 2px 4px;
-  border-bottom: 1px solid var(--color-border, #e2e2e2);
 }
 .bar-btn {
   display: flex;
@@ -691,9 +709,16 @@ const saveText = computed(() => editorRef.value?.saveStatus?.text ?? '')
 }
 .sheet-status {
   flex: 1;
-  text-align: center;
+  display: flex;
+  justify-content: center;
   font-size: 12px;
   color: var(--color-text-muted);
+}
+.sheet-status.saved {
+  opacity: 0.6;
+}
+.sheet-status.error {
+  color: var(--color-danger, #ef4444);
 }
 .sheet-body {
   flex: 1;

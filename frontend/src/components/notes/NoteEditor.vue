@@ -32,6 +32,9 @@ import {
   ChevronUp,
   Check,
   AlertCircle,
+  Lock,
+  LockOpen,
+  FilePlus2,
 } from 'lucide-vue-next'
 import {
   COLOR_SWATCHES,
@@ -273,7 +276,24 @@ function onEditorBlur() {
   core.startSelCache()
   tagScheduleClose()
   wiki.scheduleClose()
+  // Formatting-strip taps keep focus (mousedown.prevent); anything else that
+  // takes it — the title, a menu, the back button — hides the writing chrome.
+  setTimeout(() => {
+    if (document.activeElement !== textarea.value) bodyFocused.value = false
+  }, 120)
 }
+function onEditorFocus() {
+  core.clearSelCache()
+  bodyFocused.value = true
+}
+
+// ── Mobile writing mode ──
+// The body has focus → the formatting strip shows; with the keyboard up as
+// well, the title row and page tabs fold away so the text gets the screen.
+const bodyFocused = ref(false)
+const writing = computed(() => isMobile && bodyFocused.value && kbOpen.value)
+const hasPages = computed(() => (props.note.pages?.length ?? 0) > 0)
+const encBadge = ref<{ open: () => void } | null>(null)
 
 const saving = ref(false)
 const savedAt = ref<number | null>(null)
@@ -1127,6 +1147,10 @@ const actionItems = computed<ActionMenuItem[]>(() => {
       { id: 'tags', label: 'Tags…', icon: Hash, disabled: locked },
       { id: 'outline', label: 'Outline…', icon: List, disabled: locked },
       { id: 'find', label: 'Find & replace', icon: Search, disabled: locked },
+      { id: 'add-page', label: 'Add page', icon: FilePlus2, disabled: locked },
+      props.note.is_encrypted
+        ? { id: 'lock', label: 'Unlock note…', icon: LockOpen }
+        : { id: 'lock', label: 'Lock with passphrase…', icon: Lock },
     )
   }
   items.push({ id: 'new', label: 'New note', icon: Plus })
@@ -1160,6 +1184,8 @@ async function onAction(id: string) {
     core.showFind.value = true
     return
   }
+  if (id === 'add-page') return addPage()
+  if (id === 'lock') return encBadge.value?.open()
   if (id === 'new') return emit('new-note')
   if (id === 'export') return exportMarkdown()
   if (id === 'delete') return deleteNote()
@@ -1179,13 +1205,22 @@ const saveStatus = computed<{ kind: 'saving' | 'dirty' | 'error' | 'saved' | 'id
 
 // ── Mobile: keep the formatting strip above the on-screen keyboard ──
 const kbInset = ref(0)
+/** Keyboard up, however the WebView reacts to it: either the keyboard overlays
+ *  the page (visual viewport < window → kbInset) or the whole window resizes
+ *  (both shrink — so compare with the tallest height seen at this width). */
+const kbOpen = ref(false)
+let fullHeight = { width: 0, height: 0 }
 function onViewportResize() {
   const vv = window.visualViewport
   if (!vv) return
   kbInset.value = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
+  if (vv.width !== fullHeight.width) fullHeight = { width: vv.width, height: 0 } // rotated
+  fullHeight.height = Math.max(fullHeight.height, window.innerHeight, vv.height)
+  kbOpen.value = kbInset.value > 0 || fullHeight.height - vv.height > 150
 }
 onMounted(() => {
   if (!isMobile) return
+  onViewportResize()
   window.visualViewport?.addEventListener('resize', onViewportResize)
   window.visualViewport?.addEventListener('scroll', onViewportResize)
 })
@@ -1227,7 +1262,7 @@ onBeforeUnmount(() => {
 
 // Exposed so a host (NotesView / MobileNotesView) can flush before switching
 // notes and drive the mobile sheet's "⋯" and status.
-defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
+defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setViewMode })
 </script>
 
 <template>
@@ -1251,8 +1286,9 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
       <span class="text-accent text-sm font-medium">Drop image / audio / video to embed</span>
     </div>
 
-    <!-- Header: title + view controls + note menu -->
-    <div class="note-header">
+    <!-- Header: title + view controls + note menu. On mobile it is just the
+         title (the sheet bar owns preview / ⋯), and it folds away while typing. -->
+    <div v-show="!writing" class="note-header">
       <input
         v-model="title"
         :placeholder="isMain ? 'Untitled note' : 'Page title'"
@@ -1269,8 +1305,9 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
       >
         Auto: {{ titleSuggestion }}
       </button>
-      <Pin v-if="note.is_pinned && isMobile" :size="14" class="shrink-0 text-accent" aria-label="Pinned" />
       <EncryptionBadge
+        ref="encBadge"
+        :hide-button="isMobile"
         :is-encrypted="note.is_encrypted"
         entity-label="note"
         scope-note="Encrypts the note's text only — attached images, audio, and video stay as-is on disk."
@@ -1351,16 +1388,6 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
           <MoreHorizontal :size="15" />
         </button>
       </template>
-      <button
-        v-else
-        class="iconbtn"
-        :class="{ on: viewMode === 'preview' }"
-        :aria-label="viewMode === 'preview' ? 'Edit' : 'Preview'"
-        @click="setViewMode(viewMode === 'preview' ? 'edit' : 'preview')"
-      >
-        <Pencil v-if="viewMode === 'preview'" :size="17" />
-        <Eye v-else :size="17" />
-      </button>
     </div>
 
     <!-- Shared formatting toolbar (desktop) — collapsed by default (spec §9 ED6) -->
@@ -1400,6 +1427,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
 
     <!-- Page tabs -->
     <NotePageTabs
+      v-if="!isMobile || (hasPages && !writing)"
       :note="note"
       :active-page-id="activePageId"
       @select="selectPage"
@@ -1414,7 +1442,15 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
         v-if="isMain && note.is_encrypted"
         class="flex-1 flex items-center justify-center px-3 text-center text-xs text-text-muted"
       >
-        🔒 This note is encrypted. Use the lock icon in the header to decrypt it.
+        <template v-if="isMobile">
+          <span class="flex flex-col items-center gap-3">
+            <span>🔒 This note is encrypted.</span>
+            <button class="rounded-lg bg-accent px-4 py-2 text-sm text-white" @click="encBadge?.open()">
+              Unlock
+            </button>
+          </span>
+        </template>
+        <template v-else>🔒 This note is encrypted. Use the lock icon in the header to decrypt it.</template>
       </div>
       <template v-else>
         <textarea
@@ -1423,7 +1459,11 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
           v-model="body"
           class="body-input custom-scrollbar"
           :class="{ half: viewMode === 'split' }"
-          style="font-family: var(--editor-font); font-size: var(--editor-font-size)"
+          :style="
+            isMobile
+              ? 'font-family: var(--editor-font)'
+              : 'font-family: var(--editor-font); font-size: var(--editor-font-size)'
+          "
           placeholder="Start writing… use [[ to link a note, # to tag"
           aria-label="Note text"
           @input="onEditorInput"
@@ -1432,7 +1472,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
           @keyup="core.cacheSelection"
           @mouseup="core.cacheSelection"
           @select="core.cacheSelection"
-          @focus="core.clearSelCache"
+          @focus="onEditorFocus"
           @blur="onEditorBlur"
           @paste="pasteMediaHandler"
           @contextmenu="onContextMenu"
@@ -1459,7 +1499,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
 
     <!-- Linked from (backlinks) — main page only -->
     <NoteBacklinks
-      v-if="isMain"
+      v-if="isMain && (!isMobile || viewMode === 'preview')"
       :note-id="note.id"
       :refresh-key="`${note.title ?? ''}|${savedAt ?? 0}`"
       @open="emit('open-note', $event)"
@@ -1521,7 +1561,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
 
     <!-- Mobile formatting strip — sits above the on-screen keyboard -->
     <div
-      v-if="isMobile && showEditorPane && !(isMain && note.is_encrypted)"
+      v-if="isMobile && bodyFocused && showEditorPane && !(isMain && note.is_encrypted)"
       class="fmt-strip"
       :style="kbInset ? { marginBottom: kbInset + 'px' } : undefined"
       role="toolbar"
@@ -1709,8 +1749,14 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
 .title-input:disabled {
   opacity: 0.7;
 }
+.mobile .note-header {
+  padding: 14px 20px 4px;
+  border-bottom: none;
+}
 .mobile .title-input {
-  font-size: 18px;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 .hdr-sep {
   width: 1px;
@@ -1781,8 +1827,14 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
   outline: none;
 }
 .mobile .body-input {
-  padding: 0.9rem 1rem;
-  font-size: 16px; /* ≥16px stops mobile WebViews zooming on focus */
+  padding: 10px 20px 40vh; /* room to scroll the last line up off the keyboard */
+  font-size: 17px; /* ≥16px stops mobile WebViews zooming on focus */
+  line-height: 1.7;
+}
+.mobile .preview {
+  padding: 10px 20px 32px;
+  font-size: 17px;
+  line-height: 1.7;
 }
 .preview {
   flex: 1;

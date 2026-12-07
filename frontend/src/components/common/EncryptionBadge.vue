@@ -21,6 +21,9 @@ const props = defineProps<{
   /** Return values are ignored — callers pass the API's typed responses. */
   encrypt: (passphrase: string) => Promise<unknown>
   decrypt: (passphrase: string) => Promise<unknown>
+  /** No lock button: a host menu opens the prompt via the exposed `open()`
+   *  (the mobile notes editor), and the prompt shows as a centred dialog. */
+  hideButton?: boolean
 }>()
 const emit = defineEmits<{ change: [encrypted: boolean] }>()
 
@@ -53,6 +56,13 @@ function startDecrypt() {
   showPrompt.value = true
 }
 
+/** Open the passphrase prompt for whichever direction applies now. */
+function open() {
+  if (props.isEncrypted) startDecrypt()
+  else startEncrypt()
+}
+defineExpose({ open })
+
 async function submit() {
   if (!passphrase.value) return
   loading.value = true
@@ -80,6 +90,7 @@ async function submit() {
 <template>
   <div class="relative">
     <button
+      v-if="!hideButton"
       @click="isEncrypted ? startDecrypt() : startEncrypt()"
       class="p-1.5 rounded hover:bg-surface-hover transition-colors"
       :class="isEncrypted ? 'text-accent' : 'text-text-secondary'"
@@ -90,9 +101,15 @@ async function submit() {
     </button>
 
     <!-- Passphrase modal -->
+    <div v-if="showPrompt && hideButton" class="fixed inset-0 z-[200] bg-black/40" @click="showPrompt = false" />
     <div
       v-if="showPrompt"
-      class="absolute right-0 top-8 bg-surface border border-border rounded-lg p-4 w-64 shadow-xl z-50 space-y-3"
+      class="bg-surface border border-border rounded-lg p-4 shadow-xl z-50 space-y-3"
+      :class="
+        hideButton
+          ? 'fixed left-1/2 top-[22%] z-[201] w-[min(320px,88vw)] -translate-x-1/2'
+          : 'absolute right-0 top-8 w-64'
+      "
     >
       <div class="text-sm font-medium text-text-primary">
         {{
