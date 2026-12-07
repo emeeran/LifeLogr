@@ -106,7 +106,14 @@ export const useNotesStore = defineStore('notes', () => {
   async function createNote(data: NoteCreate) {
     error.value = null
     try {
-      return await notesApi.create(data)
+      const note = await notesApi.create(data)
+      // Surface the new row immediately so callers don't refetch the whole
+      // library (up to MAX_NOTES) just to show one note.
+      if (!notes.value.some((n) => n.id === note.id)) {
+        notes.value = [toListItem(note), ...notes.value]
+        total.value += 1
+      }
+      return note
     } catch (e: unknown) {
       fail('Failed to create note', e)
       throw e

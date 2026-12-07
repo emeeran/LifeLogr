@@ -4,6 +4,7 @@ import type {
   NoteResponse,
   NoteCreate,
   NoteUpdate,
+  NoteListItem,
   NoteListResponse,
   NoteListParams,
   NoteFolderResponse,
@@ -25,6 +26,11 @@ export const notesApi = {
 
   get(id: number): Promise<NoteResponse> {
     return request(`/notes/${id}`)
+  },
+
+  /** Notes that wiki-link here (`[[Title]]` / `[[Title|label]]`), newest first, max 50. */
+  backlinks(id: number): Promise<NoteListItem[]> {
+    return request(`/notes/${id}/backlinks`)
   },
 
   list(params?: NoteListParams): Promise<NoteListResponse> {

@@ -89,6 +89,18 @@ lifelogr/
   `resolve_tag_ids`) and synced on save, with inline `#` autocomplete
   (`composables/useInlineTags.ts`, `components/editor/TagAutocomplete.vue`).
 - **Notes are hierarchical:** `NoteFolder` supports nesting (sub-folders) with an acyclic guard; pages are tabbed sections within a note.
+- **Notes autosave** (debounced, `lifelogr-autosave-interval`; toggle
+  `lifelogr-notes-autosave`, default on). Hosts call the editor's `flush()` before
+  switching notes and the router guard calls `ui.flushNotesEditor()` first, so the
+  unsaved-changes prompt only appears for edits that genuinely weren't saved.
+- **Note links:** `[[Title]]` / `[[Title|label]]` in note bodies (`utils/noteMarkdown.ts`,
+  code-aware). Backlinks are computed on read (`GET /notes/{id}/backlinks`, mobile
+  `notes_backlinks`) — no link table, so nothing new to sync.
+- **Notes menus are data:** row / note / page actions go through
+  `components/common/ActionMenu.vue` (floating menu on desktop, bottom sheet on
+  mobile; right-click or long-press via `composables/useLongPress.ts`). Gate
+  platform-specific UI on `caps` from `utils/runtime.ts`, never on `isTauri`
+  (it is also true in the Android shell).
 - **DB boot safety:** `core/database` takes a rotating `lifelogr.db.boot-bak-*` snapshot before migrations; if `PRAGMA integrity_check` fails at boot, the newest good snapshot is restored and the corrupt file is quarantined (`_CORRUPT_PREFIX`).
 - Never use silent `except: pass` — always log with context (`logger.warning`).
 - Backup import validates tar members for path traversal before extraction.

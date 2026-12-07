@@ -31,8 +31,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Editors (journal + notes)',
     items: [
-      // Notes save ONLY on Ctrl+S by design — hence its own entry.
-      { keys: ['Ctrl', 'S'], label: 'Save now (notes save only this way)' },
+      { keys: ['Ctrl', 'S'], label: 'Save now' },
+      { keys: ['Ctrl', 'P'], label: 'Go to note (Notes view)' },
+      { keys: ['[', '['], label: 'Link to another note (notes editor)' },
       { keys: ['Ctrl', 'Z'], label: 'Undo' },
       { keys: ['Ctrl', 'Shift', 'Z'], label: 'Redo' },
       { keys: ['Ctrl', 'F'], label: 'Find & replace' },

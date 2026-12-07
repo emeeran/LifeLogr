@@ -48,6 +48,17 @@ export const useUiStore = defineStore('ui', () => {
     () => editorIsDirty.value || notesEditorIsDirty.value,
   )
 
+  /** The mounted notes editor's save, registered while it is mounted, so a
+   *  route change can persist pending (autosave-window) edits before the
+   *  guard decides whether anything would actually be lost. */
+  let notesEditorFlush: (() => Promise<void>) | null = null
+  function setNotesEditorFlush(fn: (() => Promise<void>) | null) {
+    notesEditorFlush = fn
+  }
+  async function flushNotesEditor() {
+    if (notesEditorIsDirty.value && notesEditorFlush) await notesEditorFlush()
+  }
+
   /** Clear both dirty flags (the user chose to abandon the edits). */
   function clearDirtyEditors() {
     editorIsDirty.value = false
@@ -239,6 +250,8 @@ export const useUiStore = defineStore('ui', () => {
     notesEditorIsDirty,
     hasDirtyEditor,
     clearDirtyEditors,
+    setNotesEditorFlush,
+    flushNotesEditor,
     searchPaletteOpen,
     activeDrawer,
     scribbleOpen,

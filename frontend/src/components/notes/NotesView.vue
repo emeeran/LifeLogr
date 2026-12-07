@@ -26,6 +26,13 @@ import {
   Inbox,
   Upload,
   Pencil,
+  MoreHorizontal,
+  ListTree,
+  Rows3,
+  FilePlus2,
+  PinOff,
+  FolderInput,
+  ExternalLink,
 } from 'lucide-vue-next'
 import { useLocalStorage } from '@vueuse/core'
 import { useVirtualizer } from '@tanstack/vue-virtual'
@@ -35,13 +42,24 @@ import { notesApi } from '../../api/notes'
 import { pickFile } from '../../utils/fileDialog'
 import { tagsApi } from '../../api/tags'
 import NoteEditor from './NoteEditor.vue'
-import NoteColorPicker from './NoteColorPicker.vue'
-import FolderMovePicker from './FolderMovePicker.vue'
+import NoteCardList from './NoteCardList.vue'
+import NoteQuickSwitcher from './NoteQuickSwitcher.vue'
+import ActionMenu, { type ActionMenuItem } from '../common/ActionMenu.vue'
+import PromptDialog from '../common/PromptDialog.vue'
+import { useHotkey } from '../../composables/useHotkey'
+import { sortNotes, type NoteSort } from '../../utils/noteMarkdown'
+import { flattenFolderTree } from '../../utils/folderTree'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
-import { noteColorLabel, noteColorValue } from '../../utils/noteColors'
+import {
+  COLOR_SWATCHES,
+  colorPatchValue,
+  noteColorLabel,
+  noteColorValue,
+} from '../../utils/noteColors'
 import {
   computeReorder,
+  isDescendant,
   resolveDrop,
   type DropTarget,
   type TreeDragItem,
@@ -547,7 +565,7 @@ function withColour(base: string, tint: string | null): string {
 }
 async function setFolderColor(folderId: number, value: string | null) {
   try {
-    await store.updateFolder(folderId, { color: value })
+    await store.updateFolder(folderId, { color: colorPatchValue(value) })
   } catch {
     /* the store already toasted the failure */
   }
@@ -682,7 +700,9 @@ const treeScrollEl = ref<HTMLElement | null>(null)
 const treeVirtualizer = useVirtualizer(
   computed(() => ({
     count: flatTree.value.length,
-    getScrollElement: () => treeScrollEl.value,
+    // Read the ref here (not only lazily) so remounting the tree after List
+    // mode re-runs the options and re-attaches the scroll element.
+    getScrollElement: ((el) => () => el)(treeScrollEl.value),
     estimateSize: (i: number) =>
       flatTree.value[i].kind === 'leaf'
         ? 24
@@ -708,13 +728,13 @@ async function loadTags() {
 }
 
 async function selectNote(id: number) {
-  // Notes autosave is OFF — switching notes with unsaved edits used to drop
-  // them silently. Same discard confirm the page tabs already use.
+  if (store.currentNote?.id === id) return
+  // Save the outgoing note first; only a failed save asks before discarding.
+  await editorRef.value?.flush()
   if (noteEditorIsDirty()) {
     const discard = await askConfirm({
       title: 'Unsaved changes',
-      message:
-        'You have unsaved changes in this note. Discard them and switch?',
+      message: 'This note has unsaved changes. Discard them and switch?',
     })
     if (!discard) return
   }
@@ -733,21 +753,36 @@ watch(
   },
 )
 
-async function newNote() {
-  // Default to the selected note's notebook, else the first available.
+async function newNote(target?: { folderId: number | null; title?: string }) {
+  // Default to the selected note's notebook, else the first available; with
+  // no notebooks at all the note goes to Unfiled instead of dead-ending.
   let folderId: number | undefined
-  if (store.currentNote?.folder_id != null)
-    folderId = store.currentNote.folder_id
-  else if (store.folders.length) folderId = store.folders[0].id
-  if (folderId == null) {
-    toast.info('Create a notebook first — every note belongs to a notebook.')
+  if (target) {
+    if (target.folderId != null) folderId = target.folderId
+  } else if (store.currentNote) {
+    if (store.currentNote.folder_id != null) folderId = store.currentNote.folder_id
+  } else if (store.folders.length) folderId = store.folders[0].id
+  await editorRef.value?.flush()
+  if (
+    noteEditorIsDirty() &&
+    !(await askConfirm({
+      title: 'Unsaved changes',
+      message: 'This note has unsaved changes. Discard them and create a new note?',
+    }))
+  )
     return
-  }
-  const n = await store.createNote({ title: '', body: '', folder_id: folderId })
-  await store.fetchNotes()
-  await store.fetchFolders()
+  // createNote inserts the row into the list itself — no full-library refetch.
+  const n = await store.createNote({
+    title: target?.title ?? '',
+    body: '',
+    ...(folderId != null ? { folder_id: folderId } : {}),
+  })
+  await store.fetchFolders() // note_count badges
   await store.selectNote(n.id)
-  expanded.value = new Set([...expanded.value, String(folderId)])
+  expanded.value = new Set([
+    ...expanded.value,
+    folderId != null ? String(folderId) : 'unfiled',
+  ])
 }
 
 async function onDeleted() {
@@ -872,6 +907,184 @@ async function removeFolder(id: number, name: string) {
   await store.fetchNotes()
 }
 
+// ── Rail mode: the notebook tree, or a flat list with previews ──────────────
+const railMode = useLocalStorage<'tree' | 'list'>('lifelogr-notes-rail-mode', 'tree')
+const noteSort = useLocalStorage<NoteSort>('lifelogr-notes-sort', 'updated')
+const folderNames = computed(
+  () => new Map(store.folders.map((f) => [f.id, f.name] as [number, string])),
+)
+/** List mode: search hits keep the backend's relevance order. */
+const listNotes = computed(() =>
+  searchResults.value ?? sortNotes(store.notes, noteSort.value),
+)
+
+// ── Quick switcher (Ctrl+P) ──
+const showSwitcher = ref(false)
+useHotkey('mod+p', () => (showSwitcher.value = true), { allowInInput: true })
+async function switcherOpen(id: number) {
+  showSwitcher.value = false
+  await selectNote(id)
+}
+async function switcherCreate(title: string) {
+  showSwitcher.value = false
+  await newNote({ folderId: store.currentNote?.folder_id ?? null, title })
+}
+
+// ── Row menus (right-click / "⋯"): one place for every tree action ──────────
+type RowMenu =
+  | { kind: 'folder'; id: number; x: number; y: number; view: 'main' | 'move' }
+  | { kind: 'note'; note: NoteListItem; x: number; y: number; view: 'main' | 'move' }
+const rowMenu = ref<RowMenu | null>(null)
+function openFolderMenu(id: number, e: MouseEvent) {
+  rowMenu.value = { kind: 'folder', id, ...menuPoint(e), view: 'main' }
+}
+function openNoteMenu(note: NoteListItem, x: number, y: number) {
+  rowMenu.value = { kind: 'note', note, x, y, view: 'main' }
+}
+function menuPoint(e: MouseEvent): { x: number; y: number } {
+  if (e.type === 'contextmenu') return { x: e.clientX, y: e.clientY }
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  return { x: r.left, y: r.bottom + 2 }
+}
+const rowMenuTitle = computed(() => {
+  const m = rowMenu.value
+  if (!m) return ''
+  if (m.view === 'move') return 'Move to…'
+  if (m.kind === 'note') return m.note.title?.trim() || 'Untitled note'
+  return folderNames.value.get(m.id) ?? 'Notebook'
+})
+const rowMenuItems = computed<ActionMenuItem[]>(() => {
+  const m = rowMenu.value
+  if (!m) return []
+  if (m.kind === 'folder') {
+    if (m.view === 'move') {
+      const parent = folderParent(m.id)
+      return [
+        { id: 'to:', label: 'Top level', checked: parent == null },
+        ...flattenFolderTree(store.folders)
+          .filter(({ folder }) => !isDescendant(store.folders, m.id, folder.id))
+          .map(({ folder, depth }) => ({
+            id: `to:${folder.id}`,
+            label: folder.name,
+            depth,
+            checked: parent === folder.id,
+          })),
+      ]
+    }
+    return [
+      { id: 'new-note', label: 'New note here', icon: FilePlus2 },
+      { id: 'new-sub', label: 'New sub-notebook', icon: FolderPlus },
+      { id: 'rename', label: 'Rename…', icon: Pencil },
+      {
+        id: 'color',
+        label: 'Colour',
+        swatches: [...COLOR_SWATCHES],
+        swatchValue: folderColorRaw(m.id) ?? '',
+      },
+      { id: 'move', label: 'Move to…', icon: FolderInput },
+      { id: 'delete', label: 'Delete notebook', icon: Trash2, danger: true },
+    ]
+  }
+  const n = m.note
+  if (m.view === 'move') {
+    return [
+      { id: 'to:', label: 'Unfiled', checked: n.folder_id == null },
+      ...flattenFolderTree(store.folders).map(({ folder, depth }) => ({
+        id: `to:${folder.id}`,
+        label: folder.name,
+        depth,
+        checked: n.folder_id === folder.id,
+      })),
+    ]
+  }
+  return [
+    { id: 'open', label: 'Open', icon: ExternalLink },
+    { id: 'rename', label: 'Rename…', icon: Pencil, disabled: n.is_encrypted },
+    { id: 'pin', label: n.is_pinned ? 'Unpin' : 'Pin to top', icon: n.is_pinned ? PinOff : Pin },
+    {
+      id: 'color',
+      label: 'Colour',
+      swatches: [...COLOR_SWATCHES],
+      swatchValue: noteColorValue(n.color) ?? '',
+    },
+    { id: 'move', label: 'Move to notebook…', icon: FolderInput },
+    { id: 'delete', label: 'Delete note', icon: Trash2, danger: true },
+  ]
+})
+async function onRowMenu(id: string) {
+  const m = rowMenu.value
+  rowMenu.value = null
+  if (!m) return
+  if (id === 'move') {
+    await nextTick()
+    rowMenu.value = { ...m, view: 'move' }
+    return
+  }
+  if (m.kind === 'folder') {
+    const name = folderNames.value.get(m.id) ?? ''
+    if (id === 'new-note') return newNote({ folderId: m.id })
+    if (id === 'new-sub') return startNewFolder(m.id)
+    if (id === 'rename') {
+      prompt.value = {
+        title: 'Rename notebook',
+        initial: name,
+        run: async (v) => {
+          try {
+            await store.updateFolder(m.id, { name: v })
+          } catch {
+            /* the store already toasted the failure */
+          }
+        },
+      }
+      return
+    }
+    if (id.startsWith('color:')) return setFolderColor(m.id, id.slice(6) || null)
+    if (id.startsWith('to:')) {
+      const to = id.slice(3)
+      return moveFolder(m.id, to ? Number(to) : null)
+    }
+    if (id === 'delete') return removeFolder(m.id, name)
+    return
+  }
+  const n = m.note
+  if (id === 'open') return selectNote(n.id)
+  if (id === 'rename') {
+    if (railMode.value === 'tree' && !searchResults.value) return startRenameNote(n)
+    prompt.value = {
+      title: 'Rename note',
+      initial: n.title ?? '',
+      run: async (v) => {
+        editingNoteId.value = n.id
+        editingNoteTitle.value = v
+        await commitRenameNote()
+      },
+    }
+    return
+  }
+  try {
+    if (id === 'pin') await store.togglePin(n.id, !n.is_pinned)
+    else if (id.startsWith('color:'))
+      await store.updateNote(n.id, { color: colorPatchValue(id.slice(6) || null) })
+    else if (id.startsWith('to:')) {
+      const to = id.slice(3)
+      await store.updateNote(n.id, to ? { folder_id: Number(to) } : { clear_folder: true })
+      await store.fetchFolders()
+    } else if (id === 'delete') await deleteNoteInline(n)
+  } catch {
+    /* the store already toasted the failure */
+  }
+}
+
+// ── Text prompt (rename) ──
+const prompt = ref<{ title: string; initial: string; run: (v: string) => Promise<void> } | null>(
+  null,
+)
+async function onPromptConfirm(value: string) {
+  const p = prompt.value
+  prompt.value = null
+  await p?.run(value)
+}
+
 // ── Modal confirm gate (spec §9 ED9 — no native window.confirm) ──
 const confirmReq = ref<{ title: string; message: string } | null>(null)
 let confirmResolve: ((proceed: boolean) => void) | null = null
@@ -941,6 +1154,34 @@ onMounted(async () => {
         <span class="text-sm font-semibold text-text-primary">Notes</span>
         <span class="text-[10px] text-text-muted">({{ store.total }})</span>
         <span class="flex-1" />
+        <div class="rail-seg" role="group" aria-label="Rail view">
+          <button
+            :class="{ on: railMode === 'tree' }"
+            title="Notebook tree"
+            aria-label="Notebook tree"
+            :aria-pressed="railMode === 'tree'"
+            @click="railMode = 'tree'"
+          >
+            <ListTree :size="12" />
+          </button>
+          <button
+            :class="{ on: railMode === 'list' }"
+            title="List with previews"
+            aria-label="List with previews"
+            :aria-pressed="railMode === 'list'"
+            @click="railMode = 'list'"
+          >
+            <Rows3 :size="12" />
+          </button>
+        </div>
+        <button
+          class="rounded p-1 text-text-muted transition-colors hover:bg-surface-hover hover:text-accent"
+          title="New note"
+          aria-label="New note"
+          @click="newNote()"
+        >
+          <Plus :size="14" />
+        </button>
         <button
           class="rounded p-1 text-text-muted transition-colors hover:bg-surface-hover hover:text-accent disabled:opacity-50"
           :disabled="importingMd"
@@ -961,7 +1202,8 @@ onMounted(async () => {
           />
           <input
             v-model="searchQuery"
-            placeholder="Search notes…"
+            placeholder="Search notes…  (Ctrl+P to jump)"
+            aria-label="Search notes"
             class="w-full rounded border border-border bg-surface-hover py-1.5 pl-7 pr-7 text-[11px] text-text-primary outline-none focus:border-accent"
           />
           <button
@@ -976,8 +1218,39 @@ onMounted(async () => {
         </div>
       </div>
 
+      <!-- List mode: flat note rows with previews -->
+      <template v-if="railMode === 'list'">
+        <div class="flex items-center gap-1.5 border-b border-border px-2.5 py-1 text-[10px] text-text-muted">
+          <span v-if="searchResults">{{ searchResults.length }} results</span>
+          <template v-else>
+            <label for="notes-sort">Sort</label>
+            <select id="notes-sort" v-model="noteSort" class="sort-sel">
+              <option value="updated">Last edited</option>
+              <option value="created">Created</option>
+              <option value="title">Title</option>
+            </select>
+          </template>
+        </div>
+        <NoteCardList
+          :notes="listNotes"
+          :active-id="store.currentNote?.id ?? null"
+          :query="searchQuery"
+          :folder-names="folderNames"
+          :folder-color="folderTint"
+          @open="selectNote"
+          @menu="openNoteMenu"
+        />
+        <p
+          v-if="!listNotes.length"
+          class="px-3 py-4 text-center text-[11px] text-text-muted"
+        >
+          {{ searchResults ? `No notes match “${searchQuery}”.` : 'No notes yet.' }}
+        </p>
+      </template>
+
       <!-- Tree body -->
       <div
+        v-else
         ref="treeScrollEl"
         role="tree"
         aria-label="Notebooks and notes"
@@ -1023,6 +1296,10 @@ onMounted(async () => {
                   dropLine(flatTree[vr.index]) === 'below',
               }"
               :style="rowIndent(flatTree[vr.index].depth)"
+              @contextmenu="
+                flatTree[vr.index].folderId != null &&
+                  ($event.preventDefault(), openFolderMenu(flatTree[vr.index].folderId!, $event))
+              "
               @dragover="markDrop($event, folderRowTarget(flatTree[vr.index], $event))"
               @drop="applyDrop($event, folderRowTarget(flatTree[vr.index], $event))"
               @dragleave="clearDropIfLeft"
@@ -1074,44 +1351,14 @@ onMounted(async () => {
               </button>
               <button
                 v-if="flatTree[vr.index].folderId != null"
-                @click="startNewFolder(flatTree[vr.index].folderId!)"
-                class="rounded p-1 text-text-muted opacity-0 transition-all hover:bg-surface-hover hover:text-accent group-hover:opacity-100"
-                title="New sub-notebook"
-                aria-label="New sub-notebook"
+                class="row-more"
+                title="Notebook actions"
+                aria-label="Notebook actions"
+                aria-haspopup="menu"
+                @click.stop="openFolderMenu(flatTree[vr.index].folderId!, $event)"
               >
-                <FolderPlus :size="11" />
+                <MoreHorizontal :size="13" />
               </button>
-              <button
-                v-if="flatTree[vr.index].folderId != null"
-                @click="
-                  removeFolder(
-                    flatTree[vr.index].folderId!,
-                    flatTree[vr.index].folderName!,
-                  )
-                "
-                class="rounded p-1 text-text-muted opacity-0 transition-all hover:bg-surface-hover hover:text-red-400 group-hover:opacity-100"
-                title="Delete notebook"
-                aria-label="Delete notebook"
-              >
-                <Trash2 :size="11" />
-              </button>
-              <NoteColorPicker
-                v-if="flatTree[vr.index].folderId != null"
-                :model-value="folderColorRaw(flatTree[vr.index].folderId)"
-                noun="notebook"
-                class="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
-                @update:model-value="
-                  setFolderColor(flatTree[vr.index].folderId!, $event)
-                "
-              />
-              <FolderMovePicker
-                v-if="flatTree[vr.index].folderId != null"
-                :folder-id="flatTree[vr.index].folderId!"
-                :parent-id="folderParent(flatTree[vr.index].folderId)"
-                :folders="store.folders"
-                class="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
-                @move="moveFolder(flatTree[vr.index].folderId!, $event)"
-              />
             </div>
             <!-- section (Notebooks label + new-folder button) -->
             <div
@@ -1181,7 +1428,7 @@ onMounted(async () => {
               :style="rowIndent(flatTree[vr.index].depth)"
             >
               Empty —
-              <button class="text-accent hover:underline" @click="newNote">
+              <button class="text-accent hover:underline" @click="newNote()">
                 add a note
               </button>
             </div>
@@ -1200,6 +1447,9 @@ onMounted(async () => {
                   dropTarget.id === flatTree[vr.index].note!.id,
               }"
               :style="rowIndent(flatTree[vr.index].depth)"
+              @contextmenu.prevent="
+                openNoteMenu(flatTree[vr.index].note!, $event.clientX, $event.clientY)
+              "
               @dragover="markDrop($event, noteInsertTarget(flatTree[vr.index], $event))"
               @drop="applyDrop($event, dropTarget)"
               @dragleave="clearDropIfLeft"
@@ -1270,19 +1520,18 @@ onMounted(async () => {
                 </button>
                 <button
                   class="note-leaf-action"
-                  title="Rename"
-                  aria-label="Rename note"
-                  @click.stop="startRenameNote(flatTree[vr.index].note!)"
+                  title="Note actions"
+                  aria-label="Note actions"
+                  aria-haspopup="menu"
+                  @click.stop="
+                    openNoteMenu(
+                      flatTree[vr.index].note!,
+                      ($event.currentTarget as HTMLElement).getBoundingClientRect().left,
+                      ($event.currentTarget as HTMLElement).getBoundingClientRect().bottom + 2,
+                    )
+                  "
                 >
-                  <Pencil :size="11" />
-                </button>
-                <button
-                  class="note-leaf-action"
-                  title="Delete note"
-                  aria-label="Delete note"
-                  @click.stop="deleteNoteInline(flatTree[vr.index].note!)"
-                >
-                  <Trash2 :size="11" />
+                  <MoreHorizontal :size="12" />
                 </button>
               </template>
             </div>
@@ -1315,7 +1564,8 @@ onMounted(async () => {
         :all-tags="allTags"
         @deleted="onDeleted"
         @tag-created="onTagCreated"
-        @new-note="newNote"
+        @new-note="newNote()"
+        @open-note="selectNote"
       />
       <div
         v-else
@@ -1330,29 +1580,27 @@ onMounted(async () => {
           <p class="text-sm font-medium text-text-secondary">
             No note selected
           </p>
-          <p v-if="store.folders.length" class="mt-0.5 text-xs">
+          <p class="mt-0.5 text-xs">
             Pick a note from the tree or create a new one.
           </p>
-          <p v-else class="mt-0.5 text-xs">
-            Create your first notebook — every note lives in one.
-          </p>
         </div>
-        <!-- No notebooks yet: the "New note" toast dead-end used to strand
-             first-run users here. Guide them to the real prerequisite. -->
-        <button
-          v-if="store.folders.length"
-          @click="newNote"
-          class="mt-1 flex items-center gap-1 rounded bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent/90"
-        >
-          <Plus :size="12" /> New note
-        </button>
-        <button
-          v-else
-          @click="startNewFolder(null)"
-          class="mt-1 flex items-center gap-1 rounded bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent/90"
-        >
-          <FolderPlus :size="12" /> Create your first notebook
-        </button>
+        <!-- A note no longer needs a notebook (it lands in Unfiled), so
+             first-run users can start writing straight away. -->
+        <div class="mt-1 flex items-center gap-2">
+          <button
+            @click="newNote()"
+            class="flex items-center gap-1 rounded bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent/90"
+          >
+            <Plus :size="12" /> New note
+          </button>
+          <button
+            v-if="!store.folders.length"
+            @click="startNewFolder(null)"
+            class="flex items-center gap-1 rounded border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
+          >
+            <FolderPlus :size="12" /> New notebook
+          </button>
+        </div>
       </div>
     </div>
     <!-- Inside the root element so NotesView stays single-root and the
@@ -1364,10 +1612,73 @@ onMounted(async () => {
       @confirm="settleConfirm(true)"
       @cancel="settleConfirm(false)"
     />
+    <ActionMenu
+      v-if="rowMenu"
+      :items="rowMenuItems"
+      :x="rowMenu.x"
+      :y="rowMenu.y"
+      :title="rowMenuTitle"
+      @select="onRowMenu"
+      @close="rowMenu = null"
+    />
+    <PromptDialog
+      v-if="prompt"
+      :title="prompt.title"
+      :initial="prompt.initial"
+      @confirm="onPromptConfirm"
+      @cancel="prompt = null"
+    />
+    <NoteQuickSwitcher
+      v-if="showSwitcher"
+      :notes="store.notes"
+      :folder-names="folderNames"
+      @open="switcherOpen"
+      @create="switcherCreate"
+      @close="showSwitcher = false"
+    />
   </div>
 </template>
 
 <style scoped>
+.rail-seg {
+  display: inline-flex;
+  padding: 1px;
+  border-radius: 0.35rem;
+  background: var(--color-surface-hover);
+}
+.rail-seg button {
+  display: inline-flex;
+  padding: 3px 5px;
+  border-radius: 0.3rem;
+  color: var(--color-text-muted);
+}
+.rail-seg button.on {
+  background: var(--color-surface);
+  color: var(--color-accent);
+}
+.sort-sel {
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  outline: none;
+}
+.row-more {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 0.25rem;
+  color: var(--color-text-muted);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.group:hover .row-more,
+.row-more:focus-visible,
+.group:focus-within .row-more {
+  opacity: 1;
+}
+.row-more:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
 .tree-row {
   display: flex;
   align-items: center;
@@ -1479,7 +1790,9 @@ onMounted(async () => {
     background-color 0.15s;
 }
 .note-leaf:hover .note-leaf-action,
-.note-leaf.active .note-leaf-action {
+.note-leaf.active .note-leaf-action,
+.note-leaf-action:focus-visible,
+.note-leaf:focus-within .note-leaf-action {
   opacity: 1;
 }
 .note-leaf-action:hover {

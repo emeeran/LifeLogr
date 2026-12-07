@@ -344,6 +344,59 @@ pub fn get(store: &Store, args: &Value) -> CmdResult {
     })
 }
 
+const BACKLINKS_LIMIT: i64 = 50;
+
+/// Escape LIKE wildcards (`%`, `_`) and the `\` escape char itself.
+fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// `GET /notes/{id}/backlinks` — port of `NoteService.backlinks`: live,
+/// unencrypted notes (other than the target) whose body or any page body
+/// contains `[[Title]]` or `[[Title|…` (case-insensitive on the target's
+/// trimmed title), newest-updated first, capped at 50. 404 for a missing or
+/// deleted target; `[]` for an untitled one.
+pub fn backlinks(store: &Store, args: &Value) -> CmdResult {
+    let id = arg_i64(args, "id")?;
+    store.with(|conn| {
+        let target =
+            get_note_row(conn, id, false)?.ok_or_else(|| WireError::not_found("Note not found"))?;
+        let title = target.title.as_deref().unwrap_or("").trim().to_owned();
+        if title.is_empty() {
+            return Ok(json!([]));
+        }
+        let escaped = escape_like(&title);
+        let plain = format!("%[[{escaped}]]%");
+        let alias = format!("%[[{escaped}|%");
+        let rows: Vec<NoteRow> = conn
+            .prepare(&format!(
+                "SELECT {NOTE_COLS} FROM notes n \
+                 WHERE n.id != ?1 AND n.is_deleted = 0 AND n.is_encrypted = 0 \
+                 AND (lower(n.body) LIKE lower(?2) ESCAPE '\\' \
+                      OR lower(n.body) LIKE lower(?3) ESCAPE '\\' \
+                      OR EXISTS (SELECT 1 FROM note_pages p WHERE p.note_id = n.id \
+                          AND (lower(p.body) LIKE lower(?2) ESCAPE '\\' \
+                               OR lower(p.body) LIKE lower(?3) ESCAPE '\\'))) \
+                 ORDER BY n.updated_at DESC, n.id DESC LIMIT ?4"
+            ))
+            .map_err(WireError::from)?
+            .query_map(
+                rusqlite::params![id, plain, alias, BACKLINKS_LIMIT],
+                read_note,
+            )
+            .map_err(WireError::from)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(WireError::from)?;
+        let items = rows
+            .iter()
+            .map(|n| note_json_list(conn, n))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Value::Array(items))
+    })
+}
+
 fn opt_len(v: Option<&Value>, field: &str, max: usize) -> Result<Option<String>, WireError> {
     match v {
         None | Some(Value::Null) => Ok(None),

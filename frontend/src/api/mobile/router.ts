@@ -289,6 +289,9 @@ const listNotes: Handler = async ({ query }) => {
 
 const getNote: Handler = async ({ params }) => invoke('notes_get', { id: num(params.id) })
 
+const listNoteBacklinks: Handler = async ({ params }) =>
+  invoke('notes_backlinks', { id: num(params.id) })
+
 const createNote: Handler = async ({ body }) => invoke('notes_create', { payload: body ?? {} })
 
 const updateNote: Handler = async ({ params, body }) =>
@@ -405,6 +408,7 @@ const ROUTES: Route[] = [
     handler: deleteNoteFolder,
   },
   { method: 'GET', pattern: /^\/notes\/(?<id>\d+)$/, handler: getNote },
+  { method: 'GET', pattern: /^\/notes\/(?<id>\d+)\/backlinks$/, handler: listNoteBacklinks },
   { method: 'PATCH', pattern: /^\/notes\/(?<id>\d+)$/, handler: updateNote },
   { method: 'DELETE', pattern: /^\/notes\/(?<id>\d+)$/, handler: deleteNote },
   { method: 'POST', pattern: /^\/notes\/(?<id>\d+)\/restore$/, handler: restoreNote },

@@ -83,11 +83,11 @@ describe('NotesView mount', () => {
     expect(wrapper.element).toBeTruthy()
     // The tree rail is virtualized (happy-dom has no layout, so it renders no
     // rows), but the main pane's empty state must be present. With zero
-    // notebooks the CTA is the first-run "create a notebook" guide, not the
-    // dead-end "New note" toast.
+    // notebooks a note can still be created (it lands in Unfiled), so both
+    // CTAs are offered — never a dead end.
     expect(wrapper.text()).toContain('No note selected')
-    expect(wrapper.text()).toContain('Create your first notebook')
-    expect(wrapper.text()).not.toContain('New note')
+    expect(wrapper.text()).toContain('New note')
+    expect(wrapper.text()).toContain('New notebook')
     wrapper.unmount()
   })
 
@@ -122,6 +122,48 @@ describe('NotesView mount', () => {
     await flushPromises()
 
     expect(wrapper.vm).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('switches to List mode and opens a row menu with every note action', async () => {
+    const { notesApi } = await import('../../api/notes')
+    const note = {
+      id: 1,
+      folder_id: 3,
+      title: 'Pinned note',
+      is_pinned: true,
+      is_encrypted: false,
+      color: null,
+      tags: [],
+      body_snippet: '',
+      updated_at: '2026-01-02T00:00:00',
+      created_at: '2026-01-02T00:00:00',
+    }
+    vi.mocked(notesApi.list).mockResolvedValue({ items: [note], total: 1 } as never)
+    vi.mocked(notesApi.listFolders).mockResolvedValue([
+      { id: 3, name: 'Work', parent_id: null, note_count: 1 },
+    ] as never)
+    localStorage.removeItem('lifelogr-notes-rail-mode')
+
+    const { default: NotesView } = await import('./NotesView.vue')
+    const wrapper = mount(NotesView, {
+      global: { plugins: [createPinia()], stubs: { NoteEditor: true, Teleport: true } },
+    })
+    await flushPromises()
+
+    await wrapper.find('button[aria-label="List with previews"]').trigger('click')
+    expect(wrapper.findComponent({ name: 'NoteCardList' }).exists()).toBe(true)
+    expect(wrapper.find('#notes-sort').exists()).toBe(true)
+
+    const vm = wrapper.vm as unknown as {
+      openNoteMenu: (n: typeof note, x: number, y: number) => void
+    }
+    vm.openNoteMenu(note, 10, 10)
+    await flushPromises()
+    const labels = wrapper.findAll('button[role="menuitem"]').map((b) => b.text())
+    expect(labels).toEqual(['Open', 'Rename…', 'Unpin', 'Move to notebook…', 'Delete note'])
+
+    localStorage.removeItem('lifelogr-notes-rail-mode')
     wrapper.unmount()
   })
 })

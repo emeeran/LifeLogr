@@ -66,12 +66,17 @@ const autoOcrImages = useLocalStorage<boolean>(
 // Fill an empty title from the body's first meaningful line on save. Never
 // overwrites a title the user typed or deliberately cleared.
 const autoTitle = useLocalStorage<boolean>('lifelogr-auto-title', true)
+// Notes autosave (same interval as the journal). Off = notes persist only on
+// Ctrl+S / Save, with a reminder in the status bar.
+const notesAutosave = useLocalStorage<boolean>('lifelogr-notes-autosave', true)
 
 const shortcuts = [
   { keys: 'Ctrl + K', desc: 'Open search palette' },
   { keys: 'Ctrl + .', desc: 'Toggle Zen mode' },
   { keys: 'Ctrl + ,', desc: 'Open Settings' },
-  { keys: 'Ctrl + S', desc: 'Save now (notes save only this way)' },
+  { keys: 'Ctrl + S', desc: 'Save now' },
+  { keys: 'Ctrl + P', desc: 'Go to note (Notes view)' },
+  { keys: '[[', desc: 'Link to another note (notes editor)' },
   { keys: 'Ctrl + F', desc: 'Find & replace' },
   { keys: 'Ctrl + B', desc: 'Bold text' },
   { keys: 'Ctrl + I', desc: 'Italic text' },
@@ -91,6 +96,7 @@ function resetAppearanceDefaults() {
 
 function resetEditorDefaults() {
   autosaveInterval.value = 2
+  notesAutosave.value = true
   ocrLanguage.value = 'eng'
   ui.defaultTitle = ''
   ui.dailyWordGoal = 0
@@ -162,7 +168,7 @@ onMounted(() => {
       <SettingRow
         :icon="Clock"
         :label="`Auto-save (${autosaveInterval}s)`"
-        description="How often unsaved entry changes are written to disk."
+        description="How long after you stop typing entry and note changes are written to disk."
       >
         <input
           type="range"
@@ -172,6 +178,13 @@ onMounted(() => {
           step="1"
           class="w-28 accent-accent"
         />
+      </SettingRow>
+      <SettingRow
+        :icon="Clock"
+        label="Auto-save notes"
+        description="Off: notes are saved only when you press Ctrl+S or Save."
+      >
+        <ToggleSwitch v-model="notesAutosave" label="Auto-save notes" />
       </SettingRow>
       <SettingRow
         :icon="Eye"

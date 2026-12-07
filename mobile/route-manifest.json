@@ -130,6 +130,11 @@
     "path": "/notes/{id}"
   },
   {
+    "command": "notes_backlinks",
+    "method": "GET",
+    "path": "/notes/{id}/backlinks"
+  },
+  {
     "command": "notes_create",
     "method": "POST",
     "path": "/notes"

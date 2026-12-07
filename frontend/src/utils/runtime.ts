@@ -31,6 +31,8 @@ export interface Capabilities {
   ai: boolean
   /** On-device OCR — N2. */
   ocr: boolean
+  /** Server-side web-page clipping into notes (needs the FastAPI backend). */
+  webClip: boolean
   /** Export/import flows (native path streaming) — FR-35. */
   exportImport: boolean
   /** Cloud backup management — N4. */
@@ -52,6 +54,7 @@ export interface Capabilities {
 const DESKTOP_CAPS: Capabilities = {
   ai: true,
   ocr: true,
+  webClip: true,
   exportImport: true,
   cloudBackup: true,
   shellPaths: true,
@@ -65,6 +68,7 @@ const DESKTOP_CAPS: Capabilities = {
 const MOBILE_CAPS: Capabilities = {
   ai: false,
   ocr: false,
+  webClip: false,
   exportImport: false,
   cloudBackup: false,
   shellPaths: false,

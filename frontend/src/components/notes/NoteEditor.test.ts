@@ -19,6 +19,7 @@ vi.mock('../../api/notes', () => ({
     uploadMedia: vi.fn(),
     uploadMediaFromPath: vi.fn(),
     mediaFileUrl: vi.fn(() => ''),
+    backlinks: vi.fn(async () => []),
     exportPageMarkdown: vi.fn(),
   },
 }))

@@ -135,4 +135,11 @@ describe('EditorToolbar', () => {
     expect(wrapper.emitted('action')).toEqual([['clipWeb']])
     wrapper.unmount()
   })
+
+  it('hides web clip and screen snip where the runtime lacks them (mobile)', () => {
+    const wrapper = mountToolbar('notes', { isDesktop: false, canClipWeb: false })
+    expect(wrapper.find('button[aria-label="Clip web page"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label^="Snip screen region"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

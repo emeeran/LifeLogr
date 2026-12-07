@@ -1,14 +1,13 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { NoteResponse } from '../../types'
 
 /**
- * NoteEditor unsaved-chip (journal status-bar parity): notes have autosave
- * OFF by design, so edits persist only through Ctrl+S / the Save button.
- * The chip is the persistent visual reminder — dirty shows it, saving
- * clears it. (Guards already catch note/page switches; this keeps the state
- * visible instead of only surfacing at the moment of loss.)
+ * NoteEditor autosave: edits persist on their own after the Settings → Editor
+ * interval (same key as the journal), with the status bar showing
+ * Edited → Saved. With autosave switched off, the old explicit flow remains:
+ * an "Unsaved — Ctrl+S" reminder and a Save button.
  */
 
 function makeNote(overrides: Partial<NoteResponse> = {}): NoteResponse {
@@ -37,6 +36,7 @@ vi.mock('../../api/notes', () => ({
     uploadMediaFromPath: vi.fn(),
     mediaFileUrl: vi.fn(() => ''),
     exportPageMarkdown: vi.fn(),
+    backlinks: vi.fn(async () => []),
     // The save path: doSave → store.updateNote → notesApi.update.
     update: vi.fn(async () => note),
   },
@@ -99,38 +99,89 @@ async function mountEditor() {
   return wrapper
 }
 
-describe('NoteEditor unsaved chip', () => {
-  it('is absent for a pristine note', async () => {
+describe('NoteEditor autosave', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    localStorage.removeItem('lifelogr-notes-autosave')
+    localStorage.removeItem('lifelogr-autosave-interval')
+  })
+
+  it('shows no save state for a pristine note', async () => {
     const wrapper = await mountEditor()
     expect((wrapper.vm as { isDirty: boolean }).isDirty).toBe(false)
-    expect(wrapper.text()).not.toContain('Unsaved — Ctrl+S')
+    expect(wrapper.find('.save-state').text()).toBe('')
     wrapper.unmount()
   })
 
-  it('appears once the body is edited', async () => {
-    const wrapper = await mountEditor()
-    await wrapper.find('textarea').setValue('# Hi\n\nEdited content')
-    await flushPromises()
-
-    expect((wrapper.vm as { isDirty: boolean }).isDirty).toBe(true)
-    expect(wrapper.text()).toContain('Unsaved — Ctrl+S')
-    // Mirrors the journal's pending chip (amber + pencil, status-bar scale).
-    const chip = wrapper.find('span.text-amber-500')
-    expect(chip.exists()).toBe(true)
-    expect(chip.find('svg').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
-  it('clears after an explicit save', async () => {
-    const wrapper = await mountEditor()
-    await wrapper.find('textarea').setValue('# Hi\n\nEdited content')
-    await flushPromises()
-    expect(wrapper.text()).toContain('Unsaved — Ctrl+S')
-
-    await wrapper.find('button[title="Save now"]').trigger('click')
-    await flushPromises()
-
+  it('saves on its own after the interval and reports Saved', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { notesApi } = await import('../../api/notes')
+    vi.mocked(notesApi.update).mockClear()
+    const wrapper = await mountEditor()
+    await wrapper.find('textarea').setValue('# Hi\n\nEdited content')
+    await flushPromises()
+    expect(wrapper.find('.save-state').text()).toContain('Edited')
+    expect(notesApi.update).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(2100)
+    await flushPromises()
+
+    expect(notesApi.update).toHaveBeenCalledWith(1, { body: '# Hi\n\nEdited content' })
+    expect((wrapper.vm as { isDirty: boolean }).isDirty).toBe(false)
+    expect(wrapper.find('.save-state').text()).toContain('Saved')
+    wrapper.unmount()
+  })
+
+  it('debounces: keeps waiting while the user is still typing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { notesApi } = await import('../../api/notes')
+    vi.mocked(notesApi.update).mockClear()
+    const wrapper = await mountEditor()
+    const ta = wrapper.find('textarea')
+    await ta.setValue('a')
+    await vi.advanceTimersByTimeAsync(1500)
+    await ta.setValue('ab')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(notesApi.update).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(700)
+    await flushPromises()
+    expect(notesApi.update).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('flushes pending edits when the editor unmounts (note switch)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { notesApi } = await import('../../api/notes')
+    vi.mocked(notesApi.update).mockClear()
+    const wrapper = await mountEditor()
+    await wrapper.find('textarea').setValue('switching away')
+    wrapper.unmount()
+    await flushPromises()
+    expect(notesApi.update).toHaveBeenCalledWith(1, { body: 'switching away' })
+  })
+})
+
+describe('NoteEditor with autosave off', () => {
+  beforeEach(() => {
+    localStorage.setItem('lifelogr-notes-autosave', 'false')
+  })
+  afterEach(() => {
+    localStorage.removeItem('lifelogr-notes-autosave')
+  })
+
+  it('shows the Ctrl+S reminder and saves only on request', async () => {
+    const { notesApi } = await import('../../api/notes')
+    vi.mocked(notesApi.update).mockClear()
+    const wrapper = await mountEditor()
+    await wrapper.find('textarea').setValue('# Hi\n\nEdited content')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Unsaved — Ctrl+S')
+
+    const save = wrapper.findAll('button').find((b) => b.text() === 'Save')
+    expect(save).toBeTruthy()
+    await save!.trigger('click')
+    await flushPromises()
+
     expect(notesApi.update).toHaveBeenCalledWith(1, { body: '# Hi\n\nEdited content' })
     expect((wrapper.vm as { isDirty: boolean }).isDirty).toBe(false)
     expect(wrapper.text()).not.toContain('Unsaved — Ctrl+S')

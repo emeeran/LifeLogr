@@ -7,8 +7,10 @@ withDefaults(
     message: string
     confirmLabel?: string
     cancelLabel?: string
+    /** 'danger' (default: delete/discard) or 'primary' (a constructive action). */
+    tone?: 'danger' | 'primary'
   }>(),
-  { confirmLabel: 'Confirm', cancelLabel: 'Cancel' },
+  { confirmLabel: 'Confirm', cancelLabel: 'Cancel', tone: 'danger' },
 )
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 
@@ -37,7 +39,8 @@ useHotkey(
           {{ cancelLabel }}
         </button>
         <button
-          class="px-3 py-1.5 rounded bg-danger text-white text-xs cursor-pointer hover:bg-red-600 transition-colors"
+          class="px-3 py-1.5 rounded text-white text-xs cursor-pointer transition-colors"
+          :class="tone === 'primary' ? 'bg-accent hover:bg-accent/90' : 'bg-danger hover:bg-red-600'"
           @click="emit('confirm')"
         >
           {{ confirmLabel }}

@@ -158,6 +158,7 @@ and its own **media**.
 | `POST` | `/notes/reorder` | Batch-reorder notes (`POST /notes/folders/reorder` for folders) |
 | `POST` | `/notes/{note_id}/restore` | Restore a soft-deleted note |
 | `PATCH` | `/notes/{note_id}/pin` | Toggle pin |
+| `GET` | `/notes/{note_id}/backlinks` | Notes whose text links here via `[[Title]]` / `[[Title|label]]` (max 50) |
 | `GET` | `/notes/export/markdown` · `/json` · `/html` | Export the whole notes collection |
 | `POST` | `/notes/import/file` | Import notes from an uploaded file (`.json` / Markdown `.zip`; oversized uploads → `413`) |
 | `GET` | `/notes/{note_id}/export/markdown` | Export one note as a `.md` file |

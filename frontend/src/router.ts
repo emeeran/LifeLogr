@@ -58,8 +58,8 @@ const router = createRouter({
 /**
  * Unsaved-edit guard.
  *
- * The editors hold their buffers locally (notes autosave is OFF by design, and
- * the journal editor only autosaves after its debounce fires), and both are
+ * The editors hold their buffers locally (both autosave only after their
+ * debounce fires, and notes autosave can be switched off), and both are
  * unmounted by a route change — so navigating away with unsaved edits used to
  * drop them silently. The editors mirror their dirty state into the ui store
  * (`editorIsDirty` / `notesEditorIsDirty`); this guard is the last line of
@@ -71,6 +71,9 @@ const router = createRouter({
  */
 router.beforeEach(async () => {
   const ui = useUiStore()
+  // Notes autosave: persist the pending window first — only edits that could
+  // not be saved (or with autosave off: unsaved ones) warrant the prompt.
+  await ui.flushNotesEditor()
   if (!ui.hasDirtyEditor) return true
   // Modal confirm via useConfirm (spec §9 ED9 — no native window.confirm);
   // the guard awaits the hosted ConfirmDialogHost in App.vue.

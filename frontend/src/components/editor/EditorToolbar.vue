@@ -41,7 +41,8 @@ import {
 } from 'lucide-vue-next'
 import { useUiStore } from '../../stores/ui'
 
-defineProps<{
+withDefaults(
+  defineProps<{
   mode: 'journal' | 'notes'
   activeFormats: Set<string>
   undoCount: number
@@ -54,7 +55,12 @@ defineProps<{
   ui: ReturnType<typeof useUiStore>
   // notes-only: clipping tools (screen snip / web clip) are desktop-only.
   isDesktop?: boolean
-}>()
+  /** notes-only: web clip needs the backend (hidden on mobile). */
+  canClipWeb?: boolean
+}>(),
+  // Absent boolean props cast to false — web clip stays on unless opted out.
+  { canClipWeb: true },
+)
 
 const emit = defineEmits<{
   action: [name: string]
@@ -234,6 +240,7 @@ const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22, 24]
           <Scissors :size="13" />
         </button>
         <button
+          v-if="canClipWeb"
           class="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"
           title="Clip web page"
           aria-label="Clip web page"

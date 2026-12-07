@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = defineProps<{
-  rows: { id: number; name: string; create?: boolean }[]
-  activeIndex: number
-  coords: { x: number; y: number }
-}>()
+const props = withDefaults(
+  defineProps<{
+    rows: { id: number; name: string; create?: boolean }[]
+    activeIndex: number
+    coords: { x: number; y: number }
+    /** 'tag' (#name) or 'note' ([[Title]] links in the notes editor). */
+    kind?: 'tag' | 'note'
+  }>(),
+  { kind: 'tag' },
+)
+const fmt = (name: string) => (props.kind === 'note' ? name : `#${name}`)
 const emit = defineEmits<{ pick: [name: string] }>()
 
 // Keep the popover on-screen when the caret is near the right edge.
@@ -30,13 +36,21 @@ const clampedLeft = computed(() =>
       :key="r.id + ':' + r.name"
       class="tag-ac-item"
       :class="{ active: i === activeIndex, create: r.create }"
-      :title="r.create ? `Create tag #${r.name}` : `#${r.name}`"
+      :title="
+        r.create
+          ? kind === 'note'
+            ? `Link to new note “${r.name}”`
+            : `Create tag #${r.name}`
+          : fmt(r.name)
+      "
       @mousedown.prevent="emit('pick', r.name)"
     >
       <span v-if="r.create" class="tag-ac-plus">+</span>
-      <span class="truncate">#{{ r.name }}</span>
+      <span class="truncate">{{
+        r.create && kind === 'note' ? `New note “${r.name}”` : fmt(r.name)
+      }}</span>
     </button>
-    <div v-if="!rows.length" class="tag-ac-empty">Type a tag name…</div>
+    <div v-if="!rows.length" class="tag-ac-empty">{{ kind === 'note' ? 'Type a note title…' : 'Type a tag name…' }}</div>
   </div>
 </template>
 

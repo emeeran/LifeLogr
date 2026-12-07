@@ -1,20 +1,43 @@
 <script setup lang="ts">
-import { ref, watch, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, watch, computed, nextTick, onMounted, onUnmounted, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import {
   Eye,
   Pencil,
   Sparkles,
   Pin,
+  PinOff,
   Trash2,
   Loader,
   Plus,
-  X,
-  Check,
-  ChevronUp,
-  ChevronDown,
   Download,
+  Columns2,
+  List,
+  MoreHorizontal,
+  FolderInput,
+  Hash,
+  Search,
+  Bold,
+  Italic,
+  Heading2,
+  ListIcon,
+  ListChecks,
+  Quote,
+  Link2,
+  ImagePlus,
+  Undo2,
+  Redo2,
+  Code,
+  ChevronDown,
+  ChevronUp,
+  Check,
+  AlertCircle,
 } from 'lucide-vue-next'
-import { NOTE_COLORS, noteColorValue } from '../../utils/noteColors'
+import {
+  COLOR_SWATCHES,
+  colorPatchValue,
+  noteColorValue,
+} from '../../utils/noteColors'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useDragDrop } from '../../composables/useDragDrop'
 import { usePasteMedia } from '../../composables/usePasteMedia'
@@ -22,9 +45,10 @@ import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
 import { useDraftRecovery } from '../../composables/useDraftRecovery'
+import { useInlineWikiLinks } from '../../composables/useInlineWikiLinks'
 import { deriveTitle } from '../../utils/autoTitle'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
-import NoteColorPicker from './NoteColorPicker.vue'
+import ActionMenu, { type ActionMenuItem } from '../common/ActionMenu.vue'
 import EmojiPicker from '../common/EmojiPicker.vue'
 import { useLocalStorage } from '@vueuse/core'
 import AiDrawerPanel from '../entry/AiDrawerPanel.vue'
@@ -33,6 +57,10 @@ import EditorContextMenu from '../editor/EditorContextMenu.vue'
 import EncryptionBadge from '../common/EncryptionBadge.vue'
 import SnipOverlay from './SnipOverlay.vue'
 import WebClipModal from './WebClipModal.vue'
+import NotePageTabs from './NotePageTabs.vue'
+import NoteTagPicker from './NoteTagPicker.vue'
+import NoteOutline from './NoteOutline.vue'
+import NoteBacklinks from './NoteBacklinks.vue'
 import { useNotesStore } from '../../stores/notes'
 import { notesApi } from '../../api/notes'
 import { saveFile } from '../../utils/fileDialog'
@@ -40,7 +68,9 @@ import {
   createTrackedObjectUrl,
   revokeTrackedObjectUrl,
 } from '../../utils/blobUrl'
-import { blobRequest, isTauri } from '../../api/client'
+import { blobRequest } from '../../api/client'
+import { caps, isDesktop, isMobile } from '../../utils/runtime'
+import { flattenFolderTree } from '../../utils/folderTree'
 import TagAutocomplete from '../editor/TagAutocomplete.vue'
 import MediaViewer from '../media/MediaViewer.vue'
 import { useInlineTags } from '../../composables/useInlineTags'
@@ -50,6 +80,14 @@ import {
   applyMediaSize,
   insertOcrBelowImage,
 } from '../../utils/markdownMedia'
+import {
+  extractOutline,
+  parseNoteHref,
+  toggleTaskAt,
+  wikiLinksToMarkdown,
+  type OutlineItem,
+} from '../../utils/noteMarkdown'
+import { getCaretCoordinates } from '../../utils/caretCoords'
 import { useInlineMediaEmbed, MAX_INLINE_MEDIA } from '../../composables/useInlineMediaEmbed'
 import { noteSavePayload } from '../../utils/noteEditorDiff'
 import { errorMessage } from '../../utils/errorMessage'
@@ -59,7 +97,6 @@ import type {
   NoteResponse,
   NoteFolderResponse,
   TagResponse,
-  NotePageResponse,
   NoteMediaResponse,
 } from '../../types'
 
@@ -68,7 +105,13 @@ const props = defineProps<{
   folders: NoteFolderResponse[]
   allTags: TagResponse[]
 }>()
-const emit = defineEmits<{ deleted: []; 'tag-created': []; 'new-note': [] }>()
+const emit = defineEmits<{
+  deleted: []
+  'tag-created': []
+  'new-note': []
+  /** Follow a [[link]] / backlink: the host switches notes (saving first). */
+  'open-note': [id: number]
+}>()
 
 const store = useNotesStore()
 const toast = useToastStore()
@@ -102,8 +145,7 @@ const titleSuggestion = computed(() =>
 )
 
 // True when the buffers differ from what was last loaded/saved — i.e. the user
-// has typed something not yet persisted. Notes have autosave OFF by design, so
-// this flag gates confirm prompts to prevent silent data loss.
+// has typed something not yet persisted (autosave pending, off, or failed).
 const isDirty = computed(
   () => title.value !== loadedTitle.value || body.value !== loadedBody.value,
 )
@@ -117,10 +159,29 @@ watch(
   },
   { immediate: true },
 )
-const showPreview = ref(false)
+// ── View mode: edit · split (desktop) · preview ──────────────────────────────
+// The persisted preference only changes through the explicit toggle; the
+// automatic flips (image embed → preview, tag insert → edit) are per-session.
+type ViewMode = 'edit' | 'split' | 'preview'
+const preferredView = useLocalStorage<ViewMode>('lifelogr-notes-view', 'edit')
+const viewMode = ref<ViewMode>(
+  isMobile && preferredView.value === 'split' ? 'edit' : preferredView.value,
+)
+function setViewMode(m: ViewMode) {
+  viewMode.value = m
+  preferredView.value = m
+}
+/** Back-compat boolean view of the mode for the media/OCR/tag code paths. */
+const showPreview = computed<boolean>({
+  get: () => viewMode.value !== 'edit',
+  set: (v) => {
+    if (v && viewMode.value === 'edit') viewMode.value = 'preview'
+    else if (!v && viewMode.value === 'preview') viewMode.value = 'edit'
+  },
+})
+const showEditorPane = computed(() => viewMode.value !== 'preview')
 const showAi = ref(false)
 const showTags = ref(false)
-const tagQuery = ref('')
 const textarea = ref<HTMLTextAreaElement | null>(null)
 // ── Shared editing core (selection, formatting, history, AI, shortcuts) ──
 const core = useRichTextEditor({ body, textarea, onSave: saveNow })
@@ -128,8 +189,8 @@ const core = useRichTextEditor({ body, textarea, onSave: saveNow })
 const applyText = core.applyToSelection
 
 // ── Crash-recovery draft mirror ──────────────────────────────────────────────
-// Notes save ONLY on explicit Ctrl+S, so a crash loses unsaved work. The mirror
-// debounces the buffers into localStorage and, if a stored draft differs from
+// Autosave leaves a short window (and none at all when it is switched off) in
+// which a crash would lose typing. The mirror debounces the buffers into localStorage and, if a stored draft differs from
 // the persisted note, `pendingDraft` drives the restore/discard prompt below.
 // Encrypted note bodies are never mirrored (privacy) — the composable drops
 // stale drafts for them instead of prompting.
@@ -191,22 +252,53 @@ async function onInlinePick(name: string) {
     }
   }
 }
+// ── Inline [[note link]] autocomplete ──
+const linkCandidates = computed(() =>
+  store.notes.filter((n) => n.id !== props.note.id && !n.is_encrypted),
+)
+const wiki = useInlineWikiLinks({ body, textarea, notes: linkCandidates })
+
 function onEditorInput() {
   core.onInput()
-  if (canTag.value) tagOnInput()
+  if (canTag.value) {
+    tagOnInput()
+    wiki.onInput()
+  }
 }
 function onEditorKeydownCapture(e: KeyboardEvent) {
-  if (canTag.value && tagOnKeydown(e)) return
+  if (canTag.value && (wiki.onKeydown(e) || tagOnKeydown(e))) return
   core.onShortcutKeydown(e)
 }
 function onEditorBlur() {
   core.startSelCache()
   tagScheduleClose()
+  wiki.scheduleClose()
 }
 
 const saving = ref(false)
 const savedAt = ref<number | null>(null)
+const saveFailed = ref(false)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+/** The in-flight save, so a flush (switch / close) waits instead of racing it. */
+let inflight: Promise<void> | null = null
+
+// ── Autosave (Settings → Editor; on by default, same interval as the journal) ──
+const autosaveEnabled = useLocalStorage<boolean>('lifelogr-notes-autosave', true)
+const autosaveInterval = useLocalStorage<number>('lifelogr-autosave-interval', 2)
+const autosaveMs = computed(() => {
+  const secs = Number(autosaveInterval.value)
+  return (Number.isFinite(secs) && secs > 0 ? secs : 2) * 1000
+})
+function scheduleAutosave() {
+  if (!autosaveEnabled.value || !isDirty.value) return
+  if (isMain.value && props.note.is_encrypted) return
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    void doSave({ auto: true })
+  }, autosaveMs.value)
+}
+watch([title, body], scheduleAutosave)
 
 function syncFromActive() {
   if (activePage.value) {
@@ -264,9 +356,6 @@ watch(
   },
 )
 
-// Autosave is OFF — notes persist ONLY on explicit Save (Ctrl+S / saveNow).
-// Switching pages with unsaved edits now prompts (selectPage), and closing the
-// tab/window warns (beforeunload), so edits are never silently lost.
 
 /** A title the user typed (or cleared) is theirs — auto-title backs off. */
 function onTitleInput() {
@@ -290,63 +379,53 @@ function autoTitleIfEmpty(): void {
 /** Colour label lives on the note (the tree falls back to its notebook). */
 async function setColor(value: string | null) {
   try {
-    await store.updateNote(props.note.id, { color: value })
+    await store.updateNote(props.note.id, { color: colorPatchValue(value) })
   } catch {
     /* the store already toasted the failure */
   }
 }
 
-async function doSave() {
-  autoTitleIfEmpty()
-  if (isMain.value) {
-    // Diff against the loaded snapshot, not props.note: an external rename
-    // moves the prop, and diffing against it would treat the rename as a
-    // local edit and send the stale buffer back. Fields we didn't edit are
-    // omitted, so the backend keeps their persisted values.
-    const payload = noteSavePayload(
-      title.value,
-      loadedTitle.value,
-      body.value,
-      loadedBody.value,
-    )
-    if (!payload) return
-    saving.value = true
+/** Persist the buffers. Autosaves skip auto-title (it would freeze a title
+ *  derived from a half-typed first line); explicit saves and flushes apply it. */
+async function doSave(opts: { auto?: boolean } = {}): Promise<void> {
+  // One save at a time: a flush waits for the in-flight one, then saves
+  // whatever was typed meanwhile.
+  while (inflight) await inflight
+  if (!opts.auto) autoTitleIfEmpty()
+  const sentTitle = title.value
+  const sentBody = body.value
+  const payload = noteSavePayload(sentTitle, loadedTitle.value, sentBody, loadedBody.value)
+  if (!payload) return
+  const page = isMain.value ? null : activePage.value
+  if (!isMain.value && !page) return
+  saving.value = true
+  const run = (async () => {
     try {
       // Tags live in the text: the backend derives the note's tags from #tokens
       // in the body, so we just persist title + body.
-      await store.updateNote(props.note.id, payload)
+      if (page) await store.updatePage(page.id, payload)
+      else await store.updateNote(props.note.id, payload)
       savedAt.value = Date.now()
-      loadedTitle.value = title.value
-      loadedBody.value = body.value
-      drafts.clear() // persisted — nothing left to recover
+      saveFailed.value = false
+      // The snapshot that was SENT is what's persisted — keystrokes typed
+      // during the request stay dirty and are picked up by the next save.
+      loadedTitle.value = sentTitle
+      loadedBody.value = sentBody
+      if (!isDirty.value) drafts.clear() // persisted — nothing left to recover
     } catch {
-      // The notes store already toasted the failure; nothing else to do here.
+      // The notes store already toasted the failure; keep the edits dirty.
+      saveFailed.value = true
     } finally {
       saving.value = false
     }
-  } else {
-    const p = activePage.value
-    if (!p) return
-    const payload = noteSavePayload(
-      title.value,
-      loadedTitle.value,
-      body.value,
-      loadedBody.value,
-    )
-    if (!payload) return
-    saving.value = true
-    try {
-      await store.updatePage(p.id, payload)
-      savedAt.value = Date.now()
-      loadedTitle.value = title.value
-      loadedBody.value = body.value
-      drafts.clear() // persisted — nothing left to recover
-    } catch {
-      // The notes store already toasted the failure; nothing else to do here.
-    } finally {
-      saving.value = false
-    }
+  })()
+  inflight = run
+  try {
+    await run
+  } finally {
+    inflight = null
   }
+  if (isDirty.value && !saveFailed.value) scheduleAutosave()
 }
 
 async function saveNow() {
@@ -357,9 +436,15 @@ async function saveNow() {
   await doSave()
 }
 
+/** Implicit save on a switch / leave — only when autosave is on. With it off,
+ *  edits persist solely through an explicit save, and the hosts' guards ask. */
+async function flush() {
+  if (autosaveEnabled.value && isDirty.value) await saveNow()
+}
+
 async function selectPage(id: number | null) {
-  // Autosave is OFF, so guard against silently dropping unsaved edits: confirm
-  // before switching away from a dirty page (modal, spec §9 ED9).
+  // Save the outgoing page first; only an unsaved page asks before discarding.
+  await flush()
   if (isDirty.value) {
     const proceed = await askConfirm({
       title: 'Discard unsaved changes?',
@@ -388,91 +473,14 @@ async function removePage(id: number) {
   if (wasActive) activePageId.value = null
 }
 
-// Inline rename of a page tab (double-click).
-const editingPageId = ref<number | null>(null)
-const editingTitle = ref('')
-const vFocus = { mounted: (el: HTMLInputElement) => el.focus() }
-function startRename(p: NotePageResponse) {
-  editingPageId.value = p.id
-  editingTitle.value = p.title ?? ''
-}
-async function commitRename() {
-  const id = editingPageId.value
-  editingPageId.value = null
-  const newTitle = editingTitle.value
-  if (id == null || newTitle.trim() === '') return
-  await store.updatePage(id, { title: newTitle })
-  // The renamed page's prop moves but our buffers don't — sync the active
-  // page's title so the next save doesn't write the old name back (same
-  // staleness as a rail rename of the note itself).
+/** A tab rename moves the page prop but not our buffers — sync the active
+ *  page's title so the next save doesn't write the old name back. */
+function onPageRenamed(id: number, newTitle: string) {
   if (id === activePageId.value && title.value === loadedTitle.value) {
     title.value = newTitle
     loadedTitle.value = newTitle
   }
 }
-
-// Drag reorder of page tabs.
-let dragPageId: number | null = null
-function onPageDragStart(e: DragEvent, id: number) {
-  dragPageId = id
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-}
-function onPageDrop(e: DragEvent, targetId: number) {
-  e.preventDefault()
-  const fromId = dragPageId
-  dragPageId = null
-  if (fromId == null || fromId === targetId) return
-  const reordered = props.note.pages.map((p) => p.id)
-  const from = reordered.indexOf(fromId)
-  const to = reordered.indexOf(targetId)
-  if (from < 0 || to < 0) return
-  const [moved] = reordered.splice(from, 1)
-  reordered.splice(to, 0, moved)
-  void store.reorderPages(reordered.map((id, i) => ({ id, sort_order: i })))
-}
-
-// ── Tab colour labels (right-click a tab overrides; same palette as
-//    notebooks/notes). Pages without an explicit colour get a stable
-//    per-page palette colour, so the tabs are distinct at a glance even
-//    before the user labels any of them. ──
-function pageTint(p: NotePageResponse): string {
-  return noteColorValue(p.color) ?? NOTE_COLORS[p.id % NOTE_COLORS.length].value
-}
-const pageColorMenu = ref<{ id: number; x: number; y: number } | null>(null)
-const pageColorCurrent = computed(() => {
-  if (!pageColorMenu.value) return null
-  const page = props.note.pages.find((p) => p.id === pageColorMenu.value!.id)
-  return page ? pageTint(page) : null
-})
-function openPageColor(p: NotePageResponse, e: MouseEvent) {
-  pageColorMenu.value = { id: p.id, x: e.clientX, y: e.clientY }
-}
-async function setPageColor(pageId: number, value: string | null) {
-  pageColorMenu.value = null
-  try {
-    // '' clears the label — PATCH treats JSON null as "leave unchanged"
-    // (same convention as Note/Folder colour).
-    await store.updatePage(pageId, { color: value ?? '' })
-  } catch (e) {
-    toast.error(`Couldn't set tab colour: ${errorMessage(e)}`)
-  }
-}
-function onPageColorDocPointer(e: Event) {
-  if (!pageColorMenu.value) return
-  if (e.target instanceof Element && e.target.closest('.page-color-menu')) return
-  pageColorMenu.value = null
-}
-function onPageColorDocKey(e: KeyboardEvent) {
-  if (pageColorMenu.value && e.key === 'Escape') pageColorMenu.value = null
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', onPageColorDocPointer, true)
-  document.addEventListener('keydown', onPageColorDocKey, true)
-})
-onUnmounted(() => {
-  document.removeEventListener('pointerdown', onPageColorDocPointer, true)
-  document.removeEventListener('keydown', onPageColorDocKey, true)
-})
 
 // ── Notes toolbar state ──
 // Spec §9 ED6: collapsed by default in both editors, same expand affordance.
@@ -549,7 +557,7 @@ function beforeUnloadGuard(e: BeforeUnloadEvent) {
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnloadGuard)
   void registerTauriDrop(handleDroppedPaths)
-  if (!isTauri) return
+  if (!isDesktop) return
   try {
     const { listen } = await import('@tauri-apps/api/event')
     unlistenSnip = await listen('snip-requested', () => {
@@ -603,7 +611,7 @@ const ocrLang = useLocalStorage<string>('lifelogr-ocr-language', 'eng')
 let unlistenSnip: (() => void) | null = null
 
 async function startSnip() {
-  if (!isTauri) return
+  if (!isDesktop) return
   // Pages aren't encrypted; only the encrypted main body can't take new text.
   if (isMain.value && props.note.is_encrypted) {
     toast.info('Decrypt the note before clipping into it.')
@@ -642,6 +650,8 @@ async function onSnipCropped(file: File) {
  *  (plain-text blockquote — same standard as the journal). Shared by auto-OCR
  *  on upload/embed and the per-image hover OCR pill. */
 async function runOcr(mediaId: number, url?: string) {
+  // No OCR engine on mobile (PRD N2) — auto-OCR on embed must be a no-op.
+  if (!caps.ocr) return
   ocrBusy.value = true
   try {
     const { text } = await notesApi.ocrNoteMedia(
@@ -718,9 +728,18 @@ async function togglePin() {
   await store.togglePin(props.note.id, !props.note.is_pinned)
 }
 async function changeFolder(value: string) {
-  if (!value) return
-  await store.updateNote(props.note.id, { folder_id: Number(value) })
+  await store.updateNote(
+    props.note.id,
+    value ? { folder_id: Number(value) } : { clear_folder: true },
+  )
 }
+/** Notebook <select> options in tree order, indented by nesting depth. */
+const folderOptions = computed(() =>
+  flattenFolderTree(props.folders).map(({ folder, depth }) => ({
+    id: folder.id,
+    label: `${'\u00a0\u00a0'.repeat(depth)}${depth ? '└ ' : ''}${folder.name}`,
+  })),
+)
 function escapeRe(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -742,9 +761,10 @@ async function onEncryptionChange() {
   syncFromActive()
 }
 // ── Modal confirm gate (spec §9 ED9 — no native window.confirm) ──
-const confirmReq = ref<{ title: string; message: string } | null>(null)
+type ConfirmReq = { title: string; message: string; confirmLabel?: string; tone?: 'danger' | 'primary' }
+const confirmReq = ref<ConfirmReq | null>(null)
 let confirmResolve: ((proceed: boolean) => void) | null = null
-function askConfirm(req: { title: string; message: string }): Promise<boolean> {
+function askConfirm(req: ConfirmReq): Promise<boolean> {
   confirmReq.value = req
   return new Promise((resolve) => {
     confirmResolve = resolve
@@ -762,6 +782,10 @@ async function deleteNote() {
     message: 'It can be restored later from the trash.',
   })
   if (!proceed) return
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
   await store.deleteNote(props.note.id)
   emit('deleted')
 }
@@ -796,45 +820,25 @@ async function exportMarkdown() {
   }
 }
 
-// ── Tags ─────────────────────────────────────────────────────────────────────
+// ── Preview: wiki links rendered as #note: anchors (see utils/noteMarkdown) ──
 const { renderedPreview } = useMarkdownPreview(
-  () => body.value,
+  () => wikiLinksToMarkdown(body.value),
   () => showPreview.value,
 )
 const wordCount = computed(() => {
   const t = body.value.trim()
   return t ? t.split(/\s+/).length : 0
 })
-const filteredTags = computed(() => {
-  const q = tagQuery.value.trim().toLowerCase()
-  if (!q) return props.allTags
-  return props.allTags.filter((t) => t.name.toLowerCase().includes(q))
-})
-function isSelected(name: string) {
-  return bodyTagNames.value.has(name)
-}
-function closeTags() {
-  showTags.value = false
-  tagQuery.value = ''
-}
-const canCreateTag = computed(() => {
-  const q = tagQuery.value.trim()
-  if (!q) return false
-  return !props.allTags.some((t) => t.name.toLowerCase() === q.toLowerCase())
-})
-async function createAndAssignTag() {
-  const name = tagQuery.value.trim()
-  if (!name) return
+
+// ── Tags (picker) ──
+async function createTag(name: string) {
   try {
     await tagsStore.createTag({ name })
     emit('tag-created')
-    applyText(' #' + name)
-    showPreview.value = false
-    tagQuery.value = ''
-    closeTags()
   } catch {
-    // The tags store already toasted the failure.
+    // The tags store already toasted the failure (or the tag exists already).
   }
+  if (!bodyTagNames.value.has(name)) toggleBodyTag(name)
 }
 
 // ── Resizable embedded media (preview) + per-image OCR pill ─────────────────
@@ -854,7 +858,7 @@ const {
   disconnect: disconnectMedia,
 } = useResizableMedia({
   storageKey: 'lifelogr-note-media-sizes',
-  ocrButton: true,
+  ocrButton: caps.ocr,
   // Same inline-media cap as the journal: long notes stay cheap to render.
   maxInline: MAX_INLINE_MEDIA,
   onOcr: (src) => {
@@ -878,6 +882,117 @@ const {
     if (next !== body.value) body.value = next
   },
 })
+
+/** Preview clicks: tick a task checkbox, follow a [[note link]], else the
+ *  media handlers (resize / OCR pill). */
+function onPreviewClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const box = target?.closest?.('input[type="checkbox"]') as HTMLInputElement | null
+  if (box && previewEl.value) {
+    if (isMain.value && props.note.is_encrypted) return
+    const boxes = Array.from(previewEl.value.querySelectorAll('input[type="checkbox"]'))
+    const index = boxes.indexOf(box)
+    if (index >= 0) {
+      const next = toggleTaskAt(body.value, index)
+      if (next !== body.value) {
+        body.value = next
+        core.onInput()
+      }
+    }
+    return
+  }
+  const anchor = target?.closest?.('a') as HTMLAnchorElement | null
+  const linkTarget = parseNoteHref(anchor?.getAttribute('href'))
+  if (linkTarget != null) {
+    e.preventDefault()
+    void followLink(linkTarget)
+    return
+  }
+  onMediaPreviewClick(e)
+}
+
+function findNoteByTitle(t: string) {
+  const want = t.trim().toLowerCase()
+  return store.notes.find((n) => (n.title ?? '').trim().toLowerCase() === want)
+}
+
+/** Open the linked note; an unresolved link offers to create it (same notebook). */
+async function followLink(linkTitle: string) {
+  const hit = findNoteByTitle(linkTitle)
+  if (hit) {
+    emit('open-note', hit.id)
+    return
+  }
+  const proceed = await askConfirm({
+    title: 'Create linked note?',
+    message: `No note is titled “${linkTitle}”. Create it now?`,
+    confirmLabel: 'Create note',
+    tone: 'primary',
+  })
+  if (!proceed) return
+  try {
+    const created = await store.createNote({
+      title: linkTitle,
+      body: '',
+      ...(props.note.folder_id != null ? { folder_id: props.note.folder_id } : {}),
+    })
+    emit('open-note', created.id)
+  } catch {
+    /* the store already toasted the failure */
+  }
+}
+
+/** After each render: style resolved/unresolved links and make task boxes live. */
+function decoratePreview() {
+  const root = previewEl.value
+  if (!root) return
+  for (const a of Array.from(root.querySelectorAll('a'))) {
+    const t = parseNoteHref(a.getAttribute('href'))
+    if (t == null) continue
+    a.classList.add('wikilink')
+    a.classList.toggle('missing', !findNoteByTitle(t))
+    a.title = findNoteByTitle(t) ? `Open “${t}”` : `Create “${t}”`
+  }
+  const editable = !(isMain.value && props.note.is_encrypted)
+  for (const box of Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))) {
+    box.disabled = !editable
+    box.classList.add('task-box')
+  }
+}
+
+// ── Outline ──
+const outlineOpen = useLocalStorage<boolean>('lifelogr-notes-outline', false)
+const outline = computed<OutlineItem[]>(() =>
+  isMain.value && props.note.is_encrypted ? [] : extractOutline(body.value),
+)
+function jumpTo(item: OutlineItem) {
+  if (viewMode.value === 'preview') {
+    const heads = Array.from(
+      previewEl.value?.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6') ?? [],
+    )
+    const el = heads.find((h) => h.textContent?.trim() === item.text)
+    el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    return
+  }
+  const el = textarea.value
+  if (!el) return
+  el.focus()
+  el.setSelectionRange(item.offset, item.offset)
+  const lineHeight = parseFloat(getComputedStyle(el).lineHeight || '16') || 16
+  const y = getCaretCoordinates(el, item.offset).y - el.getBoundingClientRect().top - lineHeight
+  el.scrollTop = Math.max(0, y - 24)
+  if (viewMode.value === 'split') syncPreviewScroll()
+}
+
+// ── Split view: keep the preview roughly in step with the editor ──
+function syncPreviewScroll() {
+  const ta = textarea.value
+  const pv = previewEl.value
+  if (!ta || !pv || viewMode.value !== 'split') return
+  const max = ta.scrollHeight - ta.clientHeight
+  const ratio = max > 0 ? ta.scrollTop / max : 0
+  pv.scrollTop = ratio * (pv.scrollHeight - pv.clientHeight)
+}
 
 // ── Right-click → shared AI context menu (selection + AI driven by the core) ──
 const showContextMenu = ref(false)
@@ -948,9 +1063,18 @@ core.actions.paragraph = () => {
 }
 
 // Re-wrap embedded media as resizable nodes whenever the preview renders.
-watch([renderedPreview, showPreview], () => {
-  if (showPreview.value) nextTick(() => wrapResizableMedia(previewEl.value))
-})
+watch(
+  [renderedPreview, showPreview],
+  () => {
+    if (showPreview.value)
+      nextTick(() => {
+        wrapResizableMedia(previewEl.value)
+        decoratePreview()
+      })
+  },
+  // A note opened straight into preview/split renders before this runs.
+  { immediate: true },
+)
 onUnmounted(() => {
   disconnectMedia()
   // A snip overlay left open when the editor closes would otherwise pin the
@@ -959,15 +1083,159 @@ onUnmounted(() => {
   snipSrc.value = ''
 })
 
-// Exposed so a parent (e.g. NotesView) can guard note-level switching.
-defineExpose({ isDirty, saveNow })
+// ── Note actions menu ("⋯" in the header; the mobile sheet bar opens it too) ──
+const actionsMenu = ref<{ x: number; y: number; view: 'main' | 'move' | 'outline' } | null>(null)
+function openActions(e?: MouseEvent, view: 'main' | 'move' | 'outline' = 'main') {
+  const r = (e?.currentTarget as HTMLElement | null)?.getBoundingClientRect()
+  actionsMenu.value = { x: r ? r.right - 200 : 0, y: r ? r.bottom + 4 : 0, view }
+}
+const actionItems = computed<ActionMenuItem[]>(() => {
+  const view = actionsMenu.value?.view ?? 'main'
+  if (view === 'move') {
+    return [
+      { id: 'move:', label: 'Unfiled', checked: props.note.folder_id == null },
+      ...flattenFolderTree(props.folders).map(({ folder, depth }) => ({
+        id: `move:${folder.id}`,
+        label: folder.name,
+        depth,
+        checked: props.note.folder_id === folder.id,
+      })),
+    ]
+  }
+  if (view === 'outline') {
+    return outline.value.length
+      ? outline.value.map((h, i) => ({ id: `jump:${i}`, label: h.text, depth: h.level - 1 }))
+      : [{ id: 'none', label: 'No headings yet', disabled: true }]
+  }
+  const locked = isMain.value && props.note.is_encrypted
+  const items: ActionMenuItem[] = [
+    {
+      id: 'pin',
+      label: props.note.is_pinned ? 'Unpin' : 'Pin to top',
+      icon: props.note.is_pinned ? PinOff : Pin,
+    },
+    {
+      id: 'color',
+      label: 'Colour',
+      swatches: [...COLOR_SWATCHES],
+      swatchValue: noteColorValue(props.note.color) ?? '',
+    },
+    { id: 'move', label: 'Move to notebook…', icon: FolderInput },
+  ]
+  if (isMobile) {
+    items.push(
+      { id: 'tags', label: 'Tags…', icon: Hash, disabled: locked },
+      { id: 'outline', label: 'Outline…', icon: List, disabled: locked },
+      { id: 'find', label: 'Find & replace', icon: Search, disabled: locked },
+    )
+  }
+  items.push({ id: 'new', label: 'New note', icon: Plus })
+  if (caps.exportImport) items.push({ id: 'export', label: 'Export as Markdown', icon: Download })
+  items.push({ id: 'delete', label: 'Delete note', icon: Trash2, danger: true })
+  return items
+})
+async function onAction(id: string) {
+  const anchor = actionsMenu.value
+  actionsMenu.value = null
+  if (id === 'pin') return togglePin()
+  if (id.startsWith('color:')) return setColor(id.slice(6) || null)
+  if (id === 'move' || id === 'outline') {
+    // Re-open in place with the sub-list (both menus share one anchor).
+    await nextTick()
+    actionsMenu.value = { x: anchor?.x ?? 0, y: anchor?.y ?? 0, view: id }
+    return
+  }
+  if (id.startsWith('move:')) return changeFolder(id.slice(5))
+  if (id.startsWith('jump:')) {
+    const item = outline.value[Number(id.slice(5))]
+    if (item) jumpTo(item)
+    return
+  }
+  if (id === 'tags') {
+    showTags.value = true
+    return
+  }
+  if (id === 'find') {
+    if (viewMode.value === 'preview') viewMode.value = 'edit'
+    core.showFind.value = true
+    return
+  }
+  if (id === 'new') return emit('new-note')
+  if (id === 'export') return exportMarkdown()
+  if (id === 'delete') return deleteNote()
+}
+
+// ── Save status (desktop status bar; the mobile sheet bar shows it too) ──
+const saveStatus = computed<{ kind: 'saving' | 'dirty' | 'error' | 'saved' | 'idle'; text: string }>(() => {
+  if (saving.value) return { kind: 'saving', text: 'Saving…' }
+  if (saveFailed.value && isDirty.value) return { kind: 'error', text: 'Not saved — retry with Ctrl+S' }
+  if (isDirty.value)
+    return autosaveEnabled.value
+      ? { kind: 'dirty', text: 'Edited' }
+      : { kind: 'dirty', text: isMobile ? 'Unsaved' : 'Unsaved — Ctrl+S' }
+  if (savedAt.value) return { kind: 'saved', text: 'Saved' }
+  return { kind: 'idle', text: '' }
+})
+
+// ── Mobile: keep the formatting strip above the on-screen keyboard ──
+const kbInset = ref(0)
+function onViewportResize() {
+  const vv = window.visualViewport
+  if (!vv) return
+  kbInset.value = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
+}
+onMounted(() => {
+  if (!isMobile) return
+  window.visualViewport?.addEventListener('resize', onViewportResize)
+  window.visualViewport?.addEventListener('scroll', onViewportResize)
+})
+onUnmounted(() => {
+  window.visualViewport?.removeEventListener('resize', onViewportResize)
+  window.visualViewport?.removeEventListener('scroll', onViewportResize)
+})
+function insertLinkTrigger() {
+  if (viewMode.value === 'preview') viewMode.value = 'edit'
+  applyText('[[')
+  void nextTick(() => wiki.onInput())
+}
+function insertTagTrigger() {
+  if (viewMode.value === 'preview') viewMode.value = 'edit'
+  applyText('#')
+  void nextTick(() => tagOnInput())
+}
+
+// ── Flush on leave: switching notes (re-key), routes, or closing the window ──
+onBeforeRouteLeave(async () => {
+  await flush()
+  return true
+})
+// The global route guard runs before component guards on same-route
+// navigations (e.g. the mobile sheet's ?note= back step) — let it flush us.
+ui.setNotesEditorFlush(flush)
+onUnmounted(() => ui.setNotesEditorFlush(null))
+onBeforeUnmount(() => {
+  // The editor is keyed by note id, so a note switch unmounts it. Persist
+  // what's pending; doSave reads every value it needs before its first await.
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  if (autosaveEnabled.value && isDirty.value && !(isMain.value && props.note.is_encrypted)) {
+    void doSave()
+  }
+})
+
+// Exposed so a host (NotesView / MobileNotesView) can flush before switching
+// notes and drive the mobile sheet's "⋯" and status.
+defineExpose({ isDirty, saveNow, flush, openActions, saveStatus })
 </script>
 
 <template>
 <!-- eslint-disable vue/no-v-html -- all v-html here renders output of the
      sanitized markdown pipeline (utils/markdown.ts: marked + DOMPurify) -->
   <div
-    class="relative flex flex-col h-full bg-surface"
+    class="note-editor relative flex flex-col h-full bg-surface"
+    :class="{ mobile: isMobile }"
     @dragenter="dragHandlers.onDragenter"
     @dragover="dragHandlers.onDragover"
     @dragleave="dragHandlers.onDragleave"
@@ -980,54 +1248,126 @@ defineExpose({ isDirty, saveNow })
       v-if="dragActive"
       class="absolute inset-0 z-50 flex items-center justify-center bg-accent/10 border-2 border-dashed border-accent rounded pointer-events-none"
     >
-      <span class="text-accent text-sm font-medium"
-        >Drop image / audio / video to embed</span
-      >
+      <span class="text-accent text-sm font-medium">Drop image / audio / video to embed</span>
     </div>
 
-    <!-- Title row -->
-    <div class="flex items-center gap-1.5 px-3 py-2 border-b border-border">
-      <span
-        class="shrink-0 text-[10px] font-bold uppercase tracking-wider text-text-muted"
-      >
-        {{ isMain ? 'Note' : 'Page' }}
-      </span>
+    <!-- Header: title + view controls + note menu -->
+    <div class="note-header">
       <input
         v-model="title"
         :placeholder="isMain ? 'Untitled note' : 'Page title'"
+        :aria-label="isMain ? 'Note title' : 'Page title'"
         :disabled="isMain && note.is_encrypted"
-        class="flex-1 bg-transparent text-sm font-semibold text-text-primary outline-none placeholder:text-text-muted disabled:opacity-70"
+        class="title-input"
         @input="onTitleInput"
       />
       <button
-        v-if="titleSuggestion"
+        v-if="titleSuggestion && !isMobile"
         class="shrink-0 max-w-36 truncate text-[10px] text-text-muted hover:text-accent cursor-pointer transition-colors"
         :title="`Use as title: ${titleSuggestion}`"
         @click="applyTitleSuggestion"
       >
         Auto: {{ titleSuggestion }}
       </button>
-      <NoteColorPicker
-        :model-value="note.color"
-        noun="note"
-        @update:model-value="setColor"
+      <Pin v-if="note.is_pinned && isMobile" :size="14" class="shrink-0 text-accent" aria-label="Pinned" />
+      <EncryptionBadge
+        :is-encrypted="note.is_encrypted"
+        entity-label="note"
+        scope-note="Encrypts the note's text only — attached images, audio, and video stay as-is on disk."
+        :check-status="() => notesApi.encryptionStatus(note.id)"
+        :encrypt="(p) => notesApi.encrypt(note.id, p)"
+        :decrypt="(p) => notesApi.decrypt(note.id, p)"
+        @change="onEncryptionChange"
       />
+      <template v-if="!isMobile">
+        <button
+          class="iconbtn"
+          :class="{ on: note.is_pinned }"
+          :title="note.is_pinned ? 'Unpin note' : 'Pin note'"
+          :aria-label="note.is_pinned ? 'Unpin note' : 'Pin note'"
+          :aria-pressed="note.is_pinned"
+          @click="togglePin"
+        >
+          <Pin :size="14" />
+        </button>
+        <span class="hdr-sep" />
+        <div class="seg" role="group" aria-label="View">
+          <button
+            :class="{ on: viewMode === 'edit' }"
+            title="Edit"
+            aria-label="Edit"
+            :aria-pressed="viewMode === 'edit'"
+            @click="setViewMode('edit')"
+          >
+            <Pencil :size="13" />
+          </button>
+          <button
+            :class="{ on: viewMode === 'split' }"
+            title="Side-by-side preview"
+            aria-label="Side-by-side preview"
+            :aria-pressed="viewMode === 'split'"
+            @click="setViewMode('split')"
+          >
+            <Columns2 :size="13" />
+          </button>
+          <button
+            :class="{ on: viewMode === 'preview' }"
+            title="Preview"
+            aria-label="Preview"
+            :aria-pressed="viewMode === 'preview'"
+            @click="setViewMode('preview')"
+          >
+            <Eye :size="13" />
+          </button>
+        </div>
+        <button
+          class="iconbtn"
+          :class="{ on: outlineOpen }"
+          title="Outline"
+          aria-label="Outline"
+          :aria-pressed="outlineOpen"
+          @click="outlineOpen = !outlineOpen"
+        >
+          <List :size="14" />
+        </button>
+        <button
+          v-if="caps.ai"
+          class="iconbtn"
+          :class="{ on: showAi }"
+          title="AI tools"
+          aria-label="AI tools"
+          :aria-pressed="showAi"
+          @click="showAi = !showAi"
+        >
+          <Sparkles :size="14" />
+        </button>
+        <button
+          class="iconbtn"
+          title="More actions"
+          aria-label="More note actions"
+          aria-haspopup="menu"
+          @click="openActions($event)"
+        >
+          <MoreHorizontal :size="15" />
+        </button>
+      </template>
       <button
-        @click="togglePin"
-        class="p-1.5 rounded hover:bg-surface-hover transition-colors"
-        :class="note.is_pinned ? 'text-accent' : 'text-text-secondary'"
-        title="Pin note"
-        aria-label="Pin note"
+        v-else
+        class="iconbtn"
+        :class="{ on: viewMode === 'preview' }"
+        :aria-label="viewMode === 'preview' ? 'Edit' : 'Preview'"
+        @click="setViewMode(viewMode === 'preview' ? 'edit' : 'preview')"
       >
-        <Pin :size="15" />
+        <Pencil v-if="viewMode === 'preview'" :size="17" />
+        <Eye v-else :size="17" />
       </button>
     </div>
 
-    <!-- Shared formatting toolbar (notes mode) — collapsed by default, same
-         "Formatting" toggle row as the journal editor (spec §9 ED6) -->
-    <div class="ribbon-wrap relative">
+    <!-- Shared formatting toolbar (desktop) — collapsed by default (spec §9 ED6) -->
+    <div v-if="!isMobile" class="ribbon-wrap relative">
       <button
         class="flex items-center gap-1 w-full px-2 py-0.5 text-[10px] text-text-muted hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"
+        :aria-expanded="ribbonExpanded"
         @click="ribbonExpanded = !ribbonExpanded"
       >
         <ChevronDown v-if="!ribbonExpanded" :size="10" />
@@ -1042,13 +1382,13 @@ defineExpose({ isDirty, saveNow })
           :redo-count="core.redoStack.value.length"
           :show-emoji="showEmoji"
           :show-find="core.showFind.value"
-          :is-desktop="isTauri"
+          :is-desktop="isDesktop"
+          :can-clip-web="caps.webClip"
           :ui="ui"
           @action="onToolbarAction"
           @toggle-emoji="showEmoji = !showEmoji"
           @toggle-find="core.showFind.value = !core.showFind.value"
         />
-        <!-- Shared emoji picker (spec §9 ED4 — the only emoji entry point) -->
         <EmojiPicker
           v-if="showEmoji"
           class="absolute right-2 top-full z-40"
@@ -1058,120 +1398,34 @@ defineExpose({ isDirty, saveNow })
       </div>
     </div>
 
-    <!-- Page tabs (EPIM-style leaves with CRUD) -->
-    <div class="page-tabs">
-      <button
-        class="ptab"
-        :class="{ active: isMain }"
-        title="Main page"
-        @click="selectPage(null)"
-      >
-        <span class="truncate">{{ note.title?.trim() || 'Main' }}</span>
-      </button>
-      <div
-        v-for="p in note.pages"
-        :key="p.id"
-        class="ptab"
-        :class="{ active: activePageId === p.id, 'has-color': !!pageTint(p) }"
-        :style="pageTint(p) ? { '--ptab-color': pageTint(p)! } : undefined"
-        draggable="true"
-        title="Click to open · double-click to rename · right-click to colour · drag to reorder"
-        @click="selectPage(p.id)"
-        @dblclick="startRename(p)"
-        @contextmenu.prevent="openPageColor(p, $event)"
-        @dragstart="onPageDragStart($event, p.id)"
-        @dragover.prevent
-        @drop="onPageDrop($event, p.id)"
-      >
-        <input
-          v-if="editingPageId === p.id"
-          v-model="editingTitle"
-          v-focus
-          class="rename-input"
-          @click.stop
-          @blur="commitRename"
-          @keydown.enter.prevent="commitRename"
-          @keydown.esc.prevent="editingPageId = null"
-        />
-        <template v-else>
-          <span
-            v-if="pageTint(p)"
-            class="ptab-dot"
-            :style="{ background: pageTint(p)! }"
-          />
-          <span class="truncate">{{ p.title?.trim() || 'Untitled' }}</span>
-          <button
-            class="ptab-x"
-            title="Delete page"
-            aria-label="Delete page"
-            @click.stop="removePage(p.id)"
-          >
-            <X :size="11" />
-          </button>
-        </template>
-      </div>
-      <button
-        class="ptab ptab-add"
-        title="Add page"
-        aria-label="Add page"
-        @click="addPage"
-      >
-        <Plus :size="13" />
-      </button>
-    </div>
+    <!-- Page tabs -->
+    <NotePageTabs
+      :note="note"
+      :active-page-id="activePageId"
+      @select="selectPage"
+      @add="addPage"
+      @remove="removePage"
+      @renamed="onPageRenamed"
+    />
 
-    <!-- Page-tab colour menu (right-click a tab) -->
-    <div
-      v-if="pageColorMenu"
-      class="page-color-menu"
-      :style="{ left: `${pageColorMenu.x}px`, top: `${pageColorMenu.y}px` }"
-      role="menu"
-      aria-label="Page tab colour"
-      @click.stop
-    >
-      <button
-        v-for="c in NOTE_COLORS"
-        :key="c.id"
-        type="button"
-        role="menuitemradio"
-        :aria-checked="pageColorCurrent?.toLowerCase() === c.value.toLowerCase()"
-        :aria-label="c.label"
-        :title="c.label"
-        class="swatch"
-        :style="{ background: c.value }"
-        @click="setPageColor(pageColorMenu.id, c.value)"
-      >
-        <Check
-          v-if="pageColorCurrent?.toLowerCase() === c.value.toLowerCase()"
-          :size="10"
-          class="text-white"
-        />
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        class="none"
-        :class="{ active: !pageColorCurrent }"
-        @click="setPageColor(pageColorMenu.id, null)"
-      >
-        None
-      </button>
-    </div>
-
-    <!-- Body -->
-    <div class="flex-1 overflow-hidden flex flex-col">
+    <!-- Body: editor | preview (| outline) -->
+    <div class="flex-1 overflow-hidden flex min-h-0">
       <div
         v-if="isMain && note.is_encrypted"
         class="flex-1 flex items-center justify-center px-3 text-center text-xs text-text-muted"
       >
-        🔒 This note is encrypted. Decrypt it (lock icon below) to read and
-        edit.
+        🔒 This note is encrypted. Use the lock icon in the header to decrypt it.
       </div>
       <template v-else>
         <textarea
-          v-show="!showPreview"
+          v-show="showEditorPane"
           ref="textarea"
           v-model="body"
+          class="body-input custom-scrollbar"
+          :class="{ half: viewMode === 'split' }"
+          style="font-family: var(--editor-font); font-size: var(--editor-font-size)"
+          placeholder="Start writing… use [[ to link a note, # to tag"
+          aria-label="Note text"
           @input="onEditorInput"
           @keydown="core.onTextareaKeydown"
           @keydown.capture="onEditorKeydownCapture"
@@ -1182,168 +1436,156 @@ defineExpose({ isDirty, saveNow })
           @blur="onEditorBlur"
           @paste="pasteMediaHandler"
           @contextmenu="onContextMenu"
-          class="flex-1 w-full resize-none bg-transparent px-4 py-3 text-sm text-text-primary outline-none custom-scrollbar"
-          style="
-            font-family: var(--editor-font);
-            font-size: var(--editor-font-size);
-          "
-          placeholder="Start writing…"
+          @scroll="syncPreviewScroll"
         />
         <div
           v-show="showPreview"
           ref="previewEl"
-          class="flex-1 overflow-y-auto custom-scrollbar px-4 py-3 md-body text-sm text-text-primary"
-          v-html="renderedPreview"
-          @click="onMediaPreviewClick"
+          class="preview md-body custom-scrollbar"
+          :class="{ half: viewMode === 'split' }"
+          aria-label="Preview"
+          @click="onPreviewClick"
           @dblclick="onPreviewDblClick"
+          v-html="renderedPreview"
         />
       </template>
+      <NoteOutline
+        v-if="outlineOpen && !isMobile && !(isMain && note.is_encrypted)"
+        :items="outline"
+        @jump="jumpTo"
+        @close="outlineOpen = false"
+      />
     </div>
 
-    <!-- Bottom action bar -->
-    <div class="action-bar">
-      <!-- Primary: Save + New (next to the tag selector on the right) -->
-      <button
-        class="actbtn save"
-        :disabled="saving"
-        title="Save now"
-        @click="saveNow"
-      >
-        <span aria-hidden="true">💾</span
-        ><span class="hidden sm:inline">{{ saving ? 'Saving' : 'Save' }}</span>
-      </button>
-      <button class="actbtn" title="New note" @click="emit('new-note')">
-        <Plus :size="13" /><span class="hidden sm:inline">New</span>
-      </button>
+    <!-- Linked from (backlinks) — main page only -->
+    <NoteBacklinks
+      v-if="isMain"
+      :note-id="note.id"
+      :refresh-key="`${note.title ?? ''}|${savedAt ?? 0}`"
+      @open="emit('open-note', $event)"
+    />
 
-      <span class="act-sep" />
-
-      <button
-        class="iconbtn"
-        title="Delete note"
-        aria-label="Delete note"
-        @click="deleteNote"
-      >
-        <Trash2 :size="13" />
-      </button>
-      <EncryptionBadge
-        :is-encrypted="note.is_encrypted"
-        entity-label="note"
-        scope-note="Encrypts the note's text only — attached images, audio, and video stay as-is on disk."
-        :check-status="() => notesApi.encryptionStatus(note.id)"
-        :encrypt="(p) => notesApi.encrypt(note.id, p)"
-        :decrypt="(p) => notesApi.decrypt(note.id, p)"
-        @change="onEncryptionChange"
-      />
-      <button
-        class="iconbtn"
-        :class="{ 'text-accent': showPreview }"
-        :title="showPreview ? 'Edit' : 'Preview'"
-        :aria-label="showPreview ? 'Switch to edit' : 'Switch to preview'"
-        @click="showPreview = !showPreview"
-      >
-        <Eye v-if="!showPreview" :size="13" /><Pencil v-else :size="13" />
-      </button>
-      <button
-        class="iconbtn"
-        :class="{ 'text-accent': showAi }"
-        title="AI tools"
-        aria-label="AI tools"
-        @click="showAi = !showAi"
-      >
-        <Sparkles :size="13" />
-      </button>
-      <button
-        class="iconbtn"
-        :disabled="exportingMd"
-        :title="exportingMd ? 'Exporting…' : 'Export as Markdown (.md)'"
-        :aria-label="'Export note as Markdown'"
-        @click="exportMarkdown"
-      >
-        <Loader v-if="exportingMd" :size="13" class="animate-spin" />
-        <Download v-else :size="13" />
-      </button>
-
-      <span class="flex-1" />
-
-      <!-- Folder -->
+    <!-- Desktop status bar: notebook · tags · save state · words -->
+    <div v-if="!isMobile" class="status-bar">
       <select
         :value="note.folder_id == null ? '' : note.folder_id"
         class="folder-sel"
+        title="Notebook"
+        aria-label="Notebook"
         @change="changeFolder(($event.target as HTMLSelectElement).value)"
-        title="Folder"
       >
-        <option value="" disabled>Folder…</option>
-        <option v-for="f in folders" :key="f.id" :value="f.id">
-          {{ f.name }}
+        <option value="">Unfiled</option>
+        <option v-for="f in folderOptions" :key="f.id" :value="f.id">
+          {{ f.label }}
         </option>
       </select>
-
-      <!-- Tags -->
       <div class="relative shrink-0">
-        <button class="tagbtn" @click="showTags = !showTags">
-          <span>#</span>{{ bodyTagNames.size ? bodyTagNames.size : 'Tags' }}
-        </button>
-        <div v-if="showTags" class="fixed inset-0 z-30" @click="closeTags" />
-        <div
-          v-if="showTags"
-          class="absolute bottom-full right-0 mb-1 w-56 bg-surface border border-border rounded-lg shadow-xl z-40 overflow-hidden"
+        <button
+          class="tagbtn"
+          :disabled="!canTag"
+          :aria-expanded="showTags"
+          @click="showTags = !showTags"
         >
-          <div class="p-1.5 border-b border-border">
-            <input
-              v-model="tagQuery"
-              placeholder="Filter or create tag…"
-              class="tag-filter"
-            />
-          </div>
-          <div class="max-h-52 overflow-y-auto custom-scrollbar p-1">
-            <button
-              v-for="t in filteredTags"
-              :key="t.id"
-              class="tag-item"
-              :class="isSelected(t.name) ? 'sel' : ''"
-              @click="toggleBodyTag(t.name)"
-            >
-              <span class="truncate">#{{ t.name }}</span>
-            </button>
-            <div
-              v-if="!filteredTags.length && !canCreateTag"
-              class="px-2 py-3 text-center text-[10px] text-text-muted"
-            >
-              No matching tags
-            </div>
-          </div>
-          <button
-            v-if="canCreateTag"
-            class="tag-create"
-            @click="createAndAssignTag"
-          >
-            <Plus :size="11" /> Create
-            <span class="font-medium truncate">{{ tagQuery.trim() }}</span>
-          </button>
-        </div>
+          <Hash :size="11" />{{ bodyTagNames.size ? bodyTagNames.size : 'Tags' }}
+        </button>
+        <NoteTagPicker
+          v-if="showTags"
+          :all-tags="allTags"
+          :selected="bodyTagNames"
+          @toggle="toggleBodyTag"
+          @create="createTag"
+          @close="showTags = false"
+        />
       </div>
-
-      <!-- Unsaved reminder (journal status-bar parity): notes have NO
-           autosave, so dirty edits persist only via Ctrl+S / the Save button
-           — show it instead of relying on the switch/close guards. -->
+      <span class="flex-1" />
       <span
-        v-if="isDirty"
-        class="flex items-center gap-1 text-[10px] text-amber-500 shrink-0"
-        title="Notes don't autosave — press Ctrl+S to keep these edits"
+        class="save-state"
+        :class="saveStatus.kind"
+        role="status"
+        :title="autosaveEnabled ? 'Notes autosave as you type (Settings → Editor)' : 'Autosave is off — press Ctrl+S to save'"
       >
-        <Pencil :size="10" /> Unsaved — Ctrl+S
+        <Loader v-if="saveStatus.kind === 'saving'" :size="10" class="animate-spin" />
+        <AlertCircle v-else-if="saveStatus.kind === 'error'" :size="10" />
+        <Check v-else-if="saveStatus.kind === 'saved'" :size="10" />
+        {{ saveStatus.text }}
       </span>
-
-      <span class="wc">
-        <Loader v-if="saving" :size="10" class="animate-spin" />
-        {{ saving ? '…' : savedAt ? `${wordCount}w ✓` : `${wordCount}w` }}
-      </span>
+      <button
+        v-if="isDirty && !autosaveEnabled"
+        class="text-[10px] text-accent hover:underline"
+        @click="saveNow"
+      >
+        Save
+      </button>
+      <span class="wc">{{ wordCount }} words</span>
     </div>
+
+    <!-- Mobile formatting strip — sits above the on-screen keyboard -->
+    <div
+      v-if="isMobile && showEditorPane && !(isMain && note.is_encrypted)"
+      class="fmt-strip"
+      :style="kbInset ? { marginBottom: kbInset + 'px' } : undefined"
+      role="toolbar"
+      aria-label="Formatting"
+    >
+      <button aria-label="Bold" @mousedown.prevent @click="core.actions.bold()"><Bold :size="18" /></button>
+      <button aria-label="Italic" @mousedown.prevent @click="core.actions.italic()"><Italic :size="18" /></button>
+      <button aria-label="Heading" @mousedown.prevent @click="core.actions.h2()"><Heading2 :size="18" /></button>
+      <button aria-label="Bulleted list" @mousedown.prevent @click="core.actions.ul()"><ListIcon :size="18" /></button>
+      <button aria-label="Checklist" @mousedown.prevent @click="core.actions.checklist()"><ListChecks :size="18" /></button>
+      <button aria-label="Link a note" @mousedown.prevent @click="insertLinkTrigger"><Link2 :size="18" /></button>
+      <button aria-label="Add a tag" @mousedown.prevent @click="insertTagTrigger"><Hash :size="18" /></button>
+      <button aria-label="Quote" @mousedown.prevent @click="core.actions.quote()"><Quote :size="18" /></button>
+      <button aria-label="Code" @mousedown.prevent @click="core.actions.code()"><Code :size="18" /></button>
+      <button aria-label="Insert image" @mousedown.prevent @click="triggerInsert('image')"><ImagePlus :size="18" /></button>
+      <button
+        aria-label="Undo"
+        :disabled="!core.undoStack.value.length"
+        @mousedown.prevent
+        @click="core.actions.undo()"
+      >
+        <Undo2 :size="18" />
+      </button>
+      <button
+        aria-label="Redo"
+        :disabled="!core.redoStack.value.length"
+        @mousedown.prevent
+        @click="core.actions.redo()"
+      >
+        <Redo2 :size="18" />
+      </button>
+    </div>
+
+    <!-- Mobile tag sheet (opened from the ⋯ menu) -->
+    <NoteTagPicker
+      v-if="showTags && isMobile"
+      :all-tags="allTags"
+      :selected="bodyTagNames"
+      @toggle="toggleBodyTag"
+      @create="createTag"
+      @close="showTags = false"
+    />
+
+    <!-- Note actions (⋯) -->
+    <ActionMenu
+      v-if="actionsMenu"
+      :items="actionItems"
+      :x="actionsMenu.x"
+      :y="actionsMenu.y"
+      :title="
+        actionsMenu.view === 'move'
+          ? 'Move to notebook'
+          : actionsMenu.view === 'outline'
+            ? 'Outline'
+            : note.title?.trim() || 'Untitled note'
+      "
+      @select="onAction"
+      @close="actionsMenu = null"
+    />
 
     <!-- Right-click → shared AI context menu (no encrypt item in notes) -->
     <EditorContextMenu
       :enable-encrypt="false"
+      :enable-ai="caps.ai"
       :visible="showContextMenu"
       :position="contextMenuPos"
       :ai-loading="core.aiLoading.value"
@@ -1370,51 +1612,32 @@ defineExpose({ isDirty, saveNow })
 
     <!-- AI tools overlay -->
     <div
-      v-if="showAi"
-      class="absolute right-2 top-24 bottom-16 w-72 z-40 rounded-lg border border-border bg-surface shadow-xl overflow-hidden flex flex-col"
+      v-if="showAi && caps.ai"
+      class="absolute right-2 top-12 bottom-10 w-72 z-40 rounded-lg border border-border bg-surface shadow-xl overflow-hidden flex flex-col"
     >
-      <div
-        class="flex items-center justify-between px-2 py-1 border-b border-border"
-      >
-        <span
-          class="text-[10px] font-bold uppercase tracking-wider text-text-muted"
-          >AI Tools</span
-        >
+      <div class="flex items-center justify-between px-2 py-1 border-b border-border">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-text-muted">AI Tools</span>
         <button
           class="text-text-muted hover:text-text-primary text-xs"
+          aria-label="Close AI tools"
           @click="showAi = false"
         >
           ✕
         </button>
       </div>
       <div class="flex-1 overflow-hidden">
-        <AiDrawerPanel
-          :get-selection="core.getSelection"
-          :apply-text="applyText"
-          @close="showAi = false"
-        />
+        <AiDrawerPanel :get-selection="core.getSelection" :apply-text="applyText" @close="showAi = false" />
       </div>
     </div>
 
     <!-- Screen-snip crop overlay (desktop) -->
-    <SnipOverlay
-      v-if="snipping && snipSrc"
-      :src="snipSrc"
-      @cropped="onSnipCropped"
-      @cancel="endSnip"
-    />
+    <SnipOverlay v-if="snipping && snipSrc" :src="snipSrc" @cropped="onSnipCropped" @cancel="endSnip" />
 
     <!-- OCR running toast -->
-    <div v-if="ocrBusy" class="ocr-toast">
-      <Loader :size="13" class="animate-spin" /> Running OCR…
-    </div>
+    <div v-if="ocrBusy" class="ocr-toast"><Loader :size="13" class="animate-spin" /> Running OCR…</div>
 
     <!-- Web-page clip URL prompt -->
-    <WebClipModal
-      v-if="showWebClip"
-      @clip="startWebClip"
-      @cancel="showWebClip = false"
-    />
+    <WebClipModal v-if="showWebClip" @clip="startWebClip" @cancel="showWebClip = false" />
 
     <!-- Crash-recovery prompt: a stored draft differs from the saved note -->
     <ConfirmDialog
@@ -1425,24 +1648,21 @@ defineExpose({ isDirty, saveNow })
       @cancel="drafts.discard()"
     />
 
-    <!-- Delete / discard confirmations (spec §9 ED9 — no native confirm) -->
+    <!-- Delete / discard / create-link confirmations (spec §9 ED9) -->
     <ConfirmDialog
       v-if="confirmReq"
       :title="confirmReq.title"
       :message="confirmReq.message"
+      :confirm-label="confirmReq.confirmLabel"
+      :tone="confirmReq.tone"
       @confirm="settleConfirm(true)"
       @cancel="settleConfirm(false)"
     />
 
     <!-- Single inline media opened by double-click from the preview -->
-    <MediaViewer
-      v-if="inlineViewer"
-      :items="[]"
-      :single="inlineViewer"
-      @close="inlineViewer = null"
-    />
+    <MediaViewer v-if="inlineViewer" :items="[]" :single="inlineViewer" @close="inlineViewer = null" />
 
-    <!-- Inline #tag autocomplete -->
+    <!-- Inline autocompletes: #tags and [[note links]] -->
     <TagAutocomplete
       v-if="tagAcActive"
       :rows="tagAcRows"
@@ -1450,197 +1670,61 @@ defineExpose({ isDirty, saveNow })
       :coords="tagAcCoords"
       @pick="tagPick"
     />
+    <TagAutocomplete
+      v-if="wiki.active.value"
+      kind="note"
+      :rows="wiki.rows.value"
+      :active-index="wiki.activeIndex.value"
+      :coords="wiki.coords.value"
+      @pick="wiki.pick"
+    />
   </div>
 </template>
 
 <style scoped>
-/* ── Ribbon ────────────────────────────────────────────────────────────────────────── */
 .ribbon-wrap {
   border-bottom: 1px solid var(--color-border);
 }
 
-/* ── Page tabs ──────────────────────────────────────────────────────────────── */
-.page-tabs {
+/* ── Header ── */
+.note-header {
   display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.3rem 0.5rem;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-editor);
-  overflow-x: auto;
-}
-.ptab {
-  display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  max-width: 150px;
-  padding: 0.25rem 0.55rem;
-  border-radius: 0.4rem 0.4rem 0 0;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
+  padding: 0.45rem 0.6rem 0.45rem 0.9rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.title-input {
+  flex: 1;
+  min-width: 0;
   background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color 0.15s,
-    color 0.15s;
-}
-.ptab:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text-secondary);
-}
-.ptab.active {
-  color: var(--color-accent);
-  background: var(--color-surface);
-  border-color: var(--color-border);
-  border-bottom-color: var(--color-surface);
+  outline: none;
+  font-size: 15px;
   font-weight: 600;
-  position: relative;
-  top: 1px;
+  color: var(--color-text-primary);
 }
-.ptab-add {
+.title-input::placeholder {
   color: var(--color-text-muted);
-  padding: 0.25rem 0.4rem;
 }
-.ptab-x {
-  display: inline-flex;
-  opacity: 0;
-  color: var(--color-text-muted);
-  transition:
-    opacity 0.15s,
-    color 0.15s;
-}
-.ptab:hover .ptab-x {
+.title-input:disabled {
   opacity: 0.7;
 }
-.ptab-x:hover {
-  opacity: 1;
-  color: var(--color-danger, #ef4444);
+.mobile .title-input {
+  font-size: 18px;
 }
-.ptab-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-border) 70%, transparent);
-}
-/* A tab with a colour label is tinted with it, so differently-coloured
-   pages read as distinct at a glance (the dot + tooltip carry it too).
-   color-mix over transparent/var(--color-surface) keeps both themes legible. */
-.ptab.has-color {
-  color: color-mix(in srgb, var(--ptab-color) 70%, var(--color-text-primary));
-  background: color-mix(in srgb, var(--ptab-color) 16%, transparent);
-}
-.ptab.has-color:hover {
-  background: color-mix(in srgb, var(--ptab-color) 28%, transparent);
-}
-.ptab.has-color.active {
-  color: color-mix(in srgb, var(--ptab-color) 75%, var(--color-text-primary));
-  background: color-mix(in srgb, var(--ptab-color) 22%, var(--color-surface));
-  border-color: color-mix(in srgb, var(--ptab-color) 50%, var(--color-border));
-  box-shadow: inset 0 -2px 0 var(--ptab-color);
-}
-.page-color-menu {
-  position: fixed;
-  z-index: 80;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-surface);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-}
-.page-color-menu .swatch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  cursor: pointer;
-  border: 1px solid color-mix(in srgb, #000 18%, transparent);
-}
-.page-color-menu .swatch:hover {
-  transform: scale(1.08);
-}
-.page-color-menu .none {
-  grid-column: 1 / -1;
-  padding: 2px 4px;
-  border-radius: 4px;
-  font-size: 10px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-.page-color-menu .none:hover,
-.page-color-menu .none.active {
-  background: var(--color-surface-hover);
-  color: var(--color-text-primary);
-}
-.rename-input {
-  width: 90px;
-  padding: 0.05rem 0.25rem;
-  background: var(--color-surface-hover);
-  border: 1px solid var(--color-accent);
-  border-radius: 0.25rem;
-  font-size: 11.5px;
-  color: var(--color-text-primary);
-  outline: none;
-}
-
-/* ── Bottom action bar ─────────────────────────────────────────────────────── */
-.action-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.4rem 0.6rem;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-editor);
-  flex-wrap: wrap;
-}
-.actbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.28rem 0.5rem;
-  border-radius: 0.4rem;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
-  background: var(--color-surface-hover);
-  cursor: pointer;
-  transition:
-    background-color 0.15s,
-    color 0.15s;
-}
-.actbtn:hover {
-  color: var(--color-text-primary);
-}
-.actbtn.save {
-  color: var(--color-accent);
-}
-.actbtn.save:hover {
-  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-}
-.actbtn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.act-sep {
+.hdr-sep {
   width: 1px;
-  height: 18px;
-  background: var(--color-border);
+  height: 16px;
   margin: 0 0.15rem;
+  background: var(--color-border);
 }
 .iconbtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
   border-radius: 0.35rem;
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -1648,16 +1732,108 @@ defineExpose({ isDirty, saveNow })
     background-color 0.15s,
     color 0.15s;
 }
+.mobile .iconbtn {
+  width: 40px;
+  height: 40px;
+}
 .iconbtn:hover {
   background: var(--color-surface-hover);
   color: var(--color-text-primary);
 }
+.iconbtn.on {
+  color: var(--color-accent);
+}
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 0.4rem;
+  background: var(--color-surface-hover);
+}
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 22px;
+  border-radius: 0.3rem;
+  color: var(--color-text-muted);
+}
+.seg button:hover {
+  color: var(--color-text-primary);
+}
+.seg button.on {
+  background: var(--color-surface);
+  color: var(--color-accent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+
+/* ── Body ── */
+.body-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  resize: none;
+  background: transparent;
+  padding: 0.9rem 1.1rem;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-text-primary);
+  outline: none;
+}
+.mobile .body-input {
+  padding: 0.9rem 1rem;
+  font-size: 16px; /* ≥16px stops mobile WebViews zooming on focus */
+}
+.preview {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 0.9rem 1.1rem;
+  font-size: 14px;
+  color: var(--color-text-primary);
+}
+.body-input.half,
+.preview.half {
+  flex-basis: 50%;
+}
+.preview.half {
+  border-left: 1px solid var(--color-border);
+}
+.preview :deep(a.wikilink) {
+  color: var(--color-accent);
+  text-decoration: none;
+  border-bottom: 1px dashed color-mix(in srgb, var(--color-accent) 60%, transparent);
+  cursor: pointer;
+}
+.preview :deep(a.wikilink.missing) {
+  color: var(--color-text-muted);
+  border-bottom-style: dotted;
+}
+.preview :deep(input.task-box) {
+  cursor: pointer;
+  accent-color: var(--color-accent);
+}
+.mobile .preview :deep(input.task-box) {
+  width: 18px;
+  height: 18px;
+  vertical-align: -3px;
+}
+
+/* ── Status bar (desktop) ── */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.6rem;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-editor);
+}
 .folder-sel {
-  max-width: 8rem;
+  max-width: 11rem;
   background: var(--color-surface-hover);
   border: 1px solid var(--color-border);
   border-radius: 0.35rem;
-  padding: 0.2rem 0.35rem;
+  padding: 0.15rem 0.35rem;
   font-size: 11px;
   color: var(--color-text-primary);
   outline: none;
@@ -1666,7 +1842,7 @@ defineExpose({ isDirty, saveNow })
   display: inline-flex;
   align-items: center;
   gap: 0.15rem;
-  padding: 0.22rem 0.45rem;
+  padding: 0.2rem 0.45rem;
   border-radius: 0.35rem;
   font-size: 11px;
   color: var(--color-text-secondary);
@@ -1674,60 +1850,60 @@ defineExpose({ isDirty, saveNow })
   cursor: pointer;
   transition: color 0.15s;
 }
-.tagbtn:hover {
+.tagbtn:hover:not(:disabled) {
   color: var(--color-accent);
 }
-.tag-filter {
-  width: 100%;
-  padding: 0.3rem 0.45rem;
-  background: var(--color-surface-hover);
-  border: 1px solid var(--color-border);
-  border-radius: 0.3rem;
-  font-size: 11px;
-  color: var(--color-text-primary);
-  outline: none;
+.tagbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-.tag-filter:focus {
-  border-color: var(--color-accent);
-}
-.tag-item {
-  width: 100%;
-  text-align: left;
-  padding: 0.3rem 0.45rem;
-  border-radius: 0.3rem;
-  font-size: 11px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background-color 0.15s;
-}
-.tag-item:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text-primary);
-}
-.tag-item.sel {
-  color: var(--color-accent);
-}
-.tag-create {
-  width: 100%;
-  display: flex;
+.save-state {
+  display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.35rem 0.5rem;
-  border-top: 1px solid var(--color-border);
-  font-size: 11px;
-  color: var(--color-accent);
-  cursor: pointer;
+  gap: 0.25rem;
+  font-size: 10px;
+  color: var(--color-text-muted);
 }
-.tag-create:hover {
-  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+.save-state.dirty {
+  color: var(--color-text-secondary);
+}
+.save-state.error {
+  color: var(--color-danger, #ef4444);
 }
 .wc {
   font-size: 10px;
   color: var(--color-text-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* ── Mobile formatting strip ── */
+.fmt-strip {
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-editor);
+}
+.fmt-strip::-webkit-scrollbar {
+  display: none;
+}
+.fmt-strip button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+}
+.fmt-strip button:active {
+  background: var(--color-surface-hover);
+}
+.fmt-strip button:disabled {
+  opacity: 0.35;
 }
 
 /* ── Resizable embedded media ── */

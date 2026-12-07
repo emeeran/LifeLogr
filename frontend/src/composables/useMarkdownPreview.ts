@@ -26,10 +26,18 @@ export function useMarkdownPreview(
     renderedPreview.value = renderMarkdown(body())
   }
 
+  let first = true
   watch(
     body,
     () => {
       if (timer) clearTimeout(timer)
+      // First render is synchronous: a note opened straight into preview
+      // must not flash an empty pane for the debounce window.
+      if (first) {
+        first = false
+        render()
+        return
+      }
       timer = setTimeout(render, debounceMs)
     },
     { immediate: true },

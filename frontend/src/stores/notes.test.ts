@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { NoteListItem, NoteListResponse } from '../types'
 
-const { list } = vi.hoisted(() => ({ list: vi.fn() }))
+const { list, create } = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }))
 vi.mock('../api/notes', () => ({
-  notesApi: { list: list },
+  notesApi: { list: list, create: create },
 }))
 
 import { useNotesStore } from './notes'
@@ -25,6 +25,7 @@ const BACKEND_LIMIT_CAP = 100
 beforeEach(() => {
   setActivePinia(createPinia())
   list.mockReset()
+  create.mockReset()
 })
 
 describe('notes store fetchNotes', () => {
@@ -83,5 +84,23 @@ describe('notes store fetchNotes', () => {
     expect(list).toHaveBeenCalledTimes(1)
     expect(list).toHaveBeenCalledWith({ offset: 40, limit: 20 })
     expect(store.notes).toHaveLength(20)
+  })
+})
+
+describe('notes store createNote', () => {
+  it('inserts the created note into the list without a refetch', async () => {
+    const store = useNotesStore()
+    create.mockResolvedValue({
+      id: 7,
+      title: '',
+      body: 'hello',
+      pages: [],
+      folder_id: null,
+    })
+    await store.createNote({ title: '', body: 'hello' })
+    expect(list).not.toHaveBeenCalled()
+    expect(store.notes.map((n) => n.id)).toEqual([7])
+    expect(store.notes[0].body_snippet).toBe('hello')
+    expect(store.total).toBe(1)
   })
 })

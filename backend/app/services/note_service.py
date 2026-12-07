@@ -26,6 +26,18 @@ from app.services.hashtag import extract_hashtags, resolve_tag_ids
 
 logger = logging.getLogger(__name__)
 
+BACKLINKS_LIMIT = 50
+_LIKE_ESCAPE = "\\"
+
+
+def _escape_like(value: str) -> str:
+    """Escape LIKE wildcards (``%``, ``_``) and the escape char itself."""
+    return (
+        value.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+        .replace("%", _LIKE_ESCAPE + "%")
+        .replace("_", _LIKE_ESCAPE + "_")
+    )
+
 
 async def get_note_or_raise(
     db: AsyncSession, note_id: int, *, include_deleted: bool = False
@@ -422,6 +434,43 @@ class NoteService:
             base.order_by(Note.updated_at.desc()).offset(offset).limit(limit)
         )
         return list(result.scalars().all()), total
+
+    async def backlinks(self, note_id: int, limit: int = BACKLINKS_LIMIT) -> list[Note]:
+        """Notes whose body (or any page body) wiki-links to ``note_id``.
+
+        A link is ``[[Title]]`` or the alias form ``[[Title|label]]``, matched
+        case-insensitively on the target's trimmed title. Self, soft-deleted
+        and encrypted sources are excluded (encrypted bodies are ciphertext).
+        Raises :class:`NotFoundError` for a missing/deleted target; an untitled
+        target has no link text, so it returns ``[]``.
+        """
+        target = await get_note_or_raise(self.db, note_id)
+        title = (target.title or "").strip()
+        if not title:
+            return []
+        escaped = _escape_like(title)
+        plain = f"%[[{escaped}]]%"
+        alias = f"%[[{escaped}|%"
+
+        def _links(col: Any) -> Any:
+            return col.ilike(plain, escape=_LIKE_ESCAPE) | col.ilike(alias, escape=_LIKE_ESCAPE)
+
+        page_match = (
+            select(NotePage.id).where(NotePage.note_id == Note.id, _links(NotePage.body)).exists()
+        )
+        result = await self.db.execute(
+            select(Note)
+            .options(*_note_list_options())
+            .where(
+                Note.id != note_id,
+                Note.is_deleted == False,  # noqa: E712
+                Note.is_encrypted == False,  # noqa: E712
+                _links(Note.body) | page_match,
+            )
+            .order_by(Note.updated_at.desc(), Note.id.desc())
+            .limit(limit)
+        )
+        return list(result.scalars().all())
 
     @staticmethod
     def _apply_filters(

@@ -34,8 +34,10 @@ const props = withDefaults(
     selectedText: string
     /** Show the Encrypt/Decrypt menu item (journal yes, notes no). */
     enableEncrypt?: boolean
+    /** Show the AI Tools submenu (false where AI isn't available, e.g. mobile). */
+    enableAi?: boolean
   }>(),
-  { aiTruncation: undefined, enableEncrypt: true },
+  { aiTruncation: undefined, enableEncrypt: true, enableAi: true },
 )
 
 const activeTool = computed(() =>
@@ -243,6 +245,7 @@ onUnmounted(onDragUp)
       <Unlock v-else :size="12" />
       {{ encryptLabel(selectedText) }}
     </button>
+    <template v-if="enableAi">
     <div class="h-px bg-border my-1" />
     <!-- AI Tools — hover to open fixed submenu -->
     <button
@@ -253,11 +256,12 @@ onUnmounted(onDragUp)
       <Sparkles :size="12" /> AI Tools
       <ChevronRight :size="10" class="ml-auto" />
     </button>
+    </template>
   </div>
 
   <!-- AI Tools submenu — fixed positioned to avoid clipping -->
   <div
-    v-if="showAiSubmenu && visible && !aiResult && !aiLoading"
+    v-if="enableAi && showAiSubmenu && visible && !aiResult && !aiLoading"
     class="fixed z-[210] bg-surface border border-border rounded shadow-2xl py-1 w-52"
     :style="{ left: submenuPos.x + 'px', top: submenuPos.y + 'px' }"
     @click.stop

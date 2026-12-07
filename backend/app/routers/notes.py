@@ -321,6 +321,16 @@ async def list_note_media(note_id: int, db: AsyncSession = Depends(get_db)) -> A
     return await svc.list_for_note(note_id)
 
 
+@router.get("/{note_id}/backlinks", response_model=list[NoteListItem])
+async def list_note_backlinks(note_id: int, db: AsyncSession = Depends(get_db)) -> Any:
+    """Notes that wiki-link to this one (``[[Title]]`` / ``[[Title|label]]``),
+    newest first, capped at 50. 404 if the target is missing or deleted."""
+    svc = NoteService(db)
+    notes = await svc.backlinks(note_id)
+    snippets = await svc.body_snippets([n.id for n in notes])
+    return [_to_list_item(n, snippets.get(n.id, "")) for n in notes]
+
+
 @router.get("/{note_id}/media/{media_id}/file")
 async def download_note_media(
     note_id: int,

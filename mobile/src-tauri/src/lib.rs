@@ -195,6 +195,11 @@ fn notes_get(store: State<'_, Store>, id: i64) -> R {
 }
 
 #[tauri::command]
+fn notes_backlinks(store: State<'_, Store>, id: i64) -> R {
+    dispatch_via(&store, "notes_backlinks", json!({ "id": id }))
+}
+
+#[tauri::command]
 fn notes_create(store: State<'_, Store>, payload: Value) -> R {
     dispatch_via(&store, "notes_create", json!({ "payload": payload }))
 }
@@ -360,6 +365,7 @@ pub fn run() {
             notes_list,
             notes_search,
             notes_get,
+            notes_backlinks,
             notes_create,
             notes_update,
             notes_delete,

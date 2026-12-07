@@ -51,6 +51,7 @@ describe('mobile router — route table', () => {
     ['GET', '/notes'],
     ['POST', '/notes'],
     ['GET', '/notes/9'],
+    ['GET', '/notes/9/backlinks'],
     ['PATCH', '/notes/9'],
     ['DELETE', '/notes/9'],
     ['POST', '/notes/9/restore'],
@@ -147,6 +148,11 @@ describe('mobile router — argument mapping', () => {
       body: JSON.stringify({ entry_ids: [3, 4] }),
     })
     expect(invokeMock).toHaveBeenCalledWith('entries_merge', { entryIds: [3, 4] })
+  })
+
+  it('note backlinks map to notes_backlinks with the note id', async () => {
+    await req('/notes/9/backlinks')
+    expect(invokeMock).toHaveBeenCalledWith('notes_backlinks', { id: 9 })
   })
 
   it('search passes q plus paging', async () => {

@@ -73,3 +73,16 @@ export function contrastRatio(a: string, b: string): number {
   const darker = Math.min(la, lb)
   return (lighter + 0.05) / (darker + 0.05)
 }
+
+/** Palette + "none" as ActionMenu swatches. `''` is the clear value: the
+ *  backend PATCHes treat JSON null as "leave unchanged", so clearing a
+ *  colour label must send an empty string. */
+export const COLOR_SWATCHES: readonly { value: string; label: string }[] = [
+  ...NOTE_COLORS.map((c) => ({ value: c.value, label: c.label })),
+  { value: '', label: 'No colour' },
+]
+
+/** Map a picker value (null = none) to the PATCH value that actually clears. */
+export function colorPatchValue(value: string | null | undefined): string {
+  return value ?? ''
+}

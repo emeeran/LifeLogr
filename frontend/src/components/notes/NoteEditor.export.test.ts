@@ -17,6 +17,7 @@ vi.mock('../../api/notes', () => ({
     uploadMedia: vi.fn(),
     uploadMediaFromPath: vi.fn(),
     mediaFileUrl: vi.fn(() => ''),
+    backlinks: vi.fn(async () => []),
     exportPageMarkdown: vi.fn(),
     ocrNoteMedia: vi.fn(),
     webClip: vi.fn(),
@@ -107,9 +108,14 @@ async function mountEditor() {
 
 async function clickExport() {
   const wrapper = await mountEditor()
-  const button = wrapper.find('button[aria-label="Export note as Markdown"]')
-  expect(button.exists()).toBe(true)
-  await button.trigger('click')
+  // Export lives in the header's "⋯" note menu.
+  await wrapper.find('button[aria-label="More note actions"]').trigger('click')
+  await flushPromises()
+  const button = wrapper
+    .findAll('button[role="menuitem"]')
+    .find((b) => b.text().includes('Export as Markdown'))
+  expect(button?.exists()).toBe(true)
+  await button!.trigger('click')
   await flushPromises()
   return wrapper
 }

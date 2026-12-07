@@ -169,22 +169,40 @@ Notes are standalone, non-date-bound documents organized into **folders**.
   the same list and an insertion line appears; drop to place it there (the order
   is remembered per list). Notebooks reorder the same way at the edges of a
   **sibling** notebook; the middle of a row still nests into it.
-- **Moving without a mouse** — each notebook row has a **⇥ move** button (Tab to it,
-  Enter to open) listing every valid parent plus **Top level**. Notes can also be
-  moved with the folder dropdown in the editor header.
-- **Notes** — belong to a folder; can be **pinned** and **color-coded**.
-- **Pages** — each note has tabbed pages (like sections). Add/rename/reorder/delete pages.
+- **Row menus** — right-click any notebook or note in the rail (or Tab to its **⋯**
+  button and press Enter) for every action in one place: new note / sub-notebook,
+  rename, colour, **Move to…** (every valid parent plus **Top level** / **Unfiled**),
+  pin and delete. The **Notebook** dropdown in the editor's status bar moves the open note.
+- **Tree or List** — the two buttons in the rail header switch between the notebook
+  tree and a **list with previews** (title, snippet, date, tags), sortable by last
+  edited, created or title. Search results show matches highlighted.
+- **Go to note** — `Ctrl+P` opens a quick switcher: type part of a title (or text)
+  and press Enter, or pick **Create “…”** to start a new note with that title.
+- **Notes** — can live in a notebook or stay **Unfiled**; can be **pinned** and
+  **colour-coded**.
+- **Pages** — each note has tabbed pages (like sections). Click to open, double-click
+  to rename, drag to reorder, right-click for rename / colour / move / delete.
 - **Tags** — type `#tags` right in the note body (see [§9](#9-tags)).
+- **Links between notes** — type `[[` to pick a note; it is written as `[[Title]]`
+  (or `[[Title|label]]`). In preview, click a link to open that note; a link to a
+  title that doesn't exist yet is shown faded and offers to create it. Notes that
+  link to the open note are listed under **Linked from** at the bottom of the editor.
 
 ### The editor
-- Full markdown editor (shared with journal entries): formatting toolbar, live
-  preview, find & replace.
-- **Manual save** — Notes do **not** autosave as you type. Click **Save** (or leave the
-  note) to persist. *Switching to another note with unsaved edits asks for
-  confirmation before discarding them.*
+- Full markdown editor (shared with journal entries): formatting toolbar, find &
+  replace, and three views in the header: **Edit**, **Side-by-side** and **Preview**.
+- **Checklists** — tick `- [ ]` items directly in the preview.
+- **Outline** — the list icon in the header shows the note's headings; click one to jump.
+- **Autosave** — notes save on their own a moment after you stop typing (the same
+  interval as journal entries, Settings → Editor), and before you switch notes,
+  pages or views. The status bar shows *Edited → Saving… → Saved*. Turn **Auto-save
+  notes** off in Settings → Editor to save only with `Ctrl+S` / **Save**; switching
+  away with unsaved edits then asks before discarding them.
+- Note actions — pin, colour, move, new note, export, delete — are in the header's
+  **⋯** menu.
 - On opening **Notes**, the **most-recently-edited note** opens automatically
   (pinned notes first); with no notes yet you get the empty-state panel with a
-  "Create your first notebook" shortcut.
+  **New note** and **New notebook** buttons (a note doesn't need a notebook).
 
 ### Embedding media
 - Drag-and-drop, paste, or use the embed (🖼️/🎵/🎬) buttons. In the desktop app you
@@ -195,9 +213,8 @@ Notes are standalone, non-date-bound documents organized into **folders**.
   stored as `?w=&h=` in the note body, so it survives saving, export and backup.
 
 ### Colour labels
-- Every notebook and note can carry one of eight palette colours. Open the swatch
-  next to the notebook's delete button, or the swatch in the note editor's title row,
-  and pick a colour — or **None**.
+- Every notebook and note can carry one of eight palette colours. Pick one — or
+  **None** — from the row's right-click / **⋯** menu, or from the editor's **⋯** menu.
 - A notebook's colour shows as a stripe on its row; notes show a dot. A note without
   its own colour inherits its notebook's. The colour name is also part of the row's
   accessible name, so colour is never the only signal.
@@ -211,8 +228,18 @@ See [§16](#16-encryption).
 Notes are included in the global search palette (`Ctrl+K`) and have their own FTS5
 search.
 
+### Notes on Android
+- The list shows previews; the chips filter by notebook (a notebook includes its
+  sub-notebooks) or **Unfiled**. The ⇅ button changes the sort order.
+- **Long-press** a note for pin, colour, move and delete; long-press a notebook chip —
+  or tap the notebook button in the header — to create, rename, nest, colour or
+  delete notebooks.
+- In the editor, a formatting bar sits above the keyboard (bold, heading, lists,
+  checklist, `[[` link, `#` tag, image, undo/redo). **⋯** holds the note actions,
+  tags, outline and find. The back gesture or **‹ Notes** saves and closes the note.
+
 ### Single-note Markdown import / export
-- **Export** — the editor's **⬇ download** button saves the current note as a
+- **Export** — **Export as Markdown** in the editor's **⋯** menu saves the current note as a
   standalone `.md` file (YAML frontmatter + body).
 - **Import** — the **Import Markdown** button in the notes toolbar loads a `.md` file
   as a new note (frontmatter-aware) and opens it.
