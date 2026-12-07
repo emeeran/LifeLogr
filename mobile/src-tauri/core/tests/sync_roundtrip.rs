@@ -843,7 +843,7 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
 
     // The command surface is registered.
-    assert_eq!(COMMANDS.len(), 22);
+    assert_eq!(COMMANDS.len(), 24);
 
     // ── Phone-local writes BEFORE pairing (the outbox guarantees them) ──
     let created = lifelogr_mobile_core::commands::dispatch(
@@ -1864,4 +1864,207 @@ fn sync_degrades_when_the_desktop_cannot_bootstrap_an_entity() {
     );
     // The outbox drain still ran (phone writes pushed).
     assert!(r["pushed"].as_i64().unwrap() >= 0);
+}
+
+// ── Media: one bad file can't block the batch; locate / save for the viewer ──
+
+/// Pair + first run against a fake desktop serving `media-one-uuid` (2048
+/// bytes), plus a smaller `media-two-uuid` the desktop lists but can't serve.
+fn media_fixture(desktop: &RefCell<FakeDesktop>) {
+    let mut d = desktop.borrow_mut();
+    let blob: Vec<u8> = (0..2048usize).map(|i| (i % 251) as u8).collect();
+    d.media_blobs.insert("media-one-uuid".to_string(), blob);
+    d.entities.get_mut("media").unwrap().push(json!({
+        "id": 702, "uuid": "media-two-uuid", "entry_id": 101,
+        "filename": "gone.jpg", "media_type": "image", "file_size": 10,
+        "storage_path": "images/media-two-uuid.jpg", "caption": null,
+        "is_inline": 0, "thumb_state": "ready",
+        "created_at": "2026-12-01 10:02:00", "updated_at": "2026-12-01 10:02:00",
+    }));
+}
+
+fn media_test_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("lifelogr-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("media")).expect("media dir");
+    dir
+}
+
+fn local_media_id(store: &Store, uuid: &str) -> i64 {
+    store
+        .conn()
+        .query_row("SELECT id FROM media WHERE uuid = ?1", [uuid], |r| r.get(0))
+        .expect("media row synced")
+}
+
+#[test]
+fn sync_media_batch_skips_a_file_it_cannot_pull() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    media_fixture(&desktop);
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("media-batch");
+    let media_dir = dir.join("media");
+
+    // media-two (10 B) sorts first and 404s; media-one must still land.
+    let r = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&media_dir),
+        "sync_media_sync_files",
+        &json!({}),
+    )
+    .expect("a bad file no longer fails the batch");
+    assert_eq!(r["pulled"], 1);
+    assert_eq!(r["failed"], 1);
+    assert!(r["errors"][0].as_str().unwrap().contains("404"));
+    assert!(media_dir.join("images/media-one-uuid.jpg").is_file());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn sync_media_batch_stops_when_the_desktop_refuses_the_session() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    media_fixture(&desktop);
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|_url, _headers| (401, "text/plain".into(), Vec::new(), Vec::new()));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("media-401");
+    let err = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&dir.join("media")),
+        "sync_media_sync_files",
+        &json!({}),
+    )
+    .expect_err("nothing landed and the link is refused → an error, not a silent 0");
+    assert!(format!("{err}").contains("401"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn sync_media_locate_pulls_on_first_open_then_serves_the_local_copy() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    media_fixture(&desktop);
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("media-locate");
+    let media_dir = dir.join("media");
+    let id = local_media_id(&store, "media-one-uuid");
+
+    let r = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&media_dir),
+        "sync_media_locate",
+        &json!({ "id": id }),
+    )
+    .expect("first open pulls the file");
+    assert_eq!(r["mime"], "image/jpeg");
+    assert_eq!(r["filename"], "chai.jpg");
+    let path = std::path::PathBuf::from(r["path"].as_str().unwrap());
+    assert_eq!(std::fs::read(&path).unwrap().len(), 2048);
+
+    // Now it's local: no network needed (a dead desktop doesn't matter).
+    desktop.borrow_mut().media_blobs.clear();
+    let again = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&media_dir),
+        "sync_media_locate",
+        &json!({ "id": id }),
+    )
+    .expect("served from the phone");
+    assert_eq!(again["path"], r["path"]);
+
+    // A file the desktop can't serve is a clean error, not a panic.
+    let gone = local_media_id(&store, "media-two-uuid");
+    assert!(sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&media_dir),
+        "sync_media_locate",
+        &json!({ "id": gone })
+    )
+    .is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn sync_media_save_copies_into_downloads_with_unique_names() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    media_fixture(&desktop);
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("media-save");
+    let downloads = dir.join("Download");
+    let id = local_media_id(&store, "media-one-uuid");
+    let args = json!({ "id": id, "destDir": downloads.to_string_lossy() });
+
+    let first = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&dir.join("media")),
+        "sync_media_save",
+        &args,
+    )
+    .expect("saved");
+    let second = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&dir.join("media")),
+        "sync_media_save",
+        &args,
+    )
+    .expect("saved again");
+    assert!(first["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("LifeLogr/chai.jpg"));
+    assert!(second["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("LifeLogr/chai (2).jpg"));
+    assert_eq!(
+        std::fs::read(downloads.join("LifeLogr/chai.jpg"))
+            .unwrap()
+            .len(),
+        2048
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }

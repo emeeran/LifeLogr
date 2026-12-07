@@ -92,6 +92,15 @@ async def encrypt_pending_attachments(db: AsyncSession, *, dry_run: bool) -> dic
         try:
             await asyncio.to_thread(_encrypt_in_place, full_path, media.storage_path)
             updated += 1
+            # file_size records the bytes on disk (what the upload path stores
+            # for encrypted items too); it was left at the plaintext size.
+            # The tables cap it at the media limit, which a near-limit file's
+            # ciphertext (header + per-chunk tags) can just exceed — keep the
+            # old value there rather than fail the whole commit.
+            if hasattr(media, "file_size"):
+                on_disk = (await asyncio.to_thread(full_path.stat)).st_size
+                if on_disk <= settings.MAX_MEDIA_SIZE_BYTES:
+                    media.file_size = on_disk
             thumb = (
                 MediaService._thumb_path_for(media)
                 if isinstance(media, (Media, NoteMedia))
@@ -107,6 +116,8 @@ async def encrypt_pending_attachments(db: AsyncSession, *, dry_run: bool) -> dic
                 "Media encryption migration failed for %s", media.storage_path, exc_info=True
             )
             errors.append(media.storage_path)
+    if updated:
+        await db.commit()
     if updated or stale_thumbs:
         logger.info(
             "Media encryption migration: encrypted %d file(s), purged %d stale thumb(s), %d error(s)",

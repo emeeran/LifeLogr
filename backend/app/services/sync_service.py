@@ -645,6 +645,7 @@ async def media_manifest(
     if after_id is not None:
         stmt = stmt.where(Media.id > after_id)
     rows = (await db.execute(stmt.order_by(Media.id).limit(limit))).all()
+    pullable = await asyncio.to_thread(_pullable_paths, [r.storage_path for r in rows])
     return {
         "items": [
             {
@@ -655,10 +656,33 @@ async def media_manifest(
                 "media_type": r.media_type,
             }
             for r in rows
+            if r.storage_path in pullable
         ],
         # Present only when the page is full, so the phone knows to ask again.
         "next_after_id": rows[-1].id if len(rows) == limit else None,
     }
+
+
+def _pullable_paths(storage_paths: list[str]) -> set[str]:
+    """The files a phone can actually pull and use.
+
+    Left out: files missing on disk (every pull would 404, forever) and files
+    encrypted at rest (``LLM1`` — media of encrypted items under
+    ``ENCRYPT_MEDIA``). Their key is derived from this desktop's SECRET_KEY,
+    so the phone would store ciphertext it can never display, and shipping
+    them decrypted over the LAN would undo the at-rest protection.
+    """
+    from app.services.media_crypto import probe_file
+
+    out: set[str] = set()
+    for rel in storage_paths:
+        path = settings.MEDIA_DIR / rel
+        try:
+            if path.is_file() and not probe_file(path)[0]:
+                out.add(rel)
+        except OSError:
+            logger.warning("sync: media manifest could not read %s", rel, exc_info=True)
+    return out
 
 
 # ---------------------------------------------------------------------------

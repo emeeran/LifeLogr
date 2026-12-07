@@ -250,6 +250,16 @@
     "path": "/sync/media/files"
   },
   {
+    "command": "sync_media_locate",
+    "method": "GET",
+    "path": "/sync/media/{id}/locate"
+  },
+  {
+    "command": "sync_media_save",
+    "method": "POST",
+    "path": "/sync/media/{id}/save"
+  },
+  {
     "command": "entries_decrypt",
     "method": "POST",
     "path": "/entries/{id}/decrypt"

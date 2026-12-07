@@ -98,9 +98,24 @@ export async function mediaPull(uuid: string): Promise<void> {
   await invoke('sync_media_pull', { uuid })
 }
 
-/** Budgeted bulk pull: pending files, smallest-first (default 50 MiB). */
-export async function mediaSyncFiles(maxBytes?: number): Promise<{ pulled: number; bytes: number }> {
+export interface MediaSyncResult {
+  pulled: number
+  bytes: number
+  /** Files skipped this run (each retried next time) and up to 3 reasons. */
+  failed: number
+  errors: string[]
+}
+
+/** Budgeted bulk pull: pending files, smallest-first (default 50 MiB). One
+ *  file that can't be pulled is skipped, not fatal. */
+export async function mediaSyncFiles(maxBytes?: number): Promise<MediaSyncResult> {
   return invoke('sync_media_sync_files', { maxBytes })
+}
+
+/** The viewer's Download on the phone: copy an attachment (pulling it from
+ *  the desktop first if needed) into Download/LifeLogr. Returns the path. */
+export async function mediaSave(id: number): Promise<{ path: string }> {
+  return invoke('sync_media_save', { id })
 }
 
 /** E7: decrypt an encrypted entry in place (body + mood, scrypt/PBKDF2). */

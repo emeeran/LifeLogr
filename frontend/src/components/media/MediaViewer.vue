@@ -28,6 +28,10 @@ import {
   Maximize2,
 } from 'lucide-vue-next'
 import { mediaApi } from '../../api/media'
+import { mediaSave } from '../../api/mobile/sync'
+import { useToastStore } from '../../stores/toast'
+import { errorMessage } from '../../utils/errorMessage'
+import { isMobile } from '../../utils/runtime'
 import { formatFileSize, isImageType } from '../../composables/useFormat'
 import { useModalFocus } from '../../composables/useModalFocus'
 import type { MediaResponse } from '../../types'
@@ -56,6 +60,31 @@ const dragging = ref(false)
 let dragStart = { x: 0, y: 0, px: 0, py: 0 }
 
 const current = computed(() => props.items[index.value])
+
+// ── Download on the phone ──
+// The Android webview has no download handler, so an <a download> to the
+// media:// protocol does nothing: the shell copies the file into
+// Download/LifeLogr instead.
+const saving = ref(false)
+const mobileMediaId = computed<number | null>(() => {
+  if (!props.single) return current.value?.id ?? null
+  const m = /\/(?:file|thumb)\/(\d+)/.exec(props.single.src)
+  return m ? Number(m[1]) : null
+})
+async function saveToPhone() {
+  const id = mobileMediaId.value
+  if (id == null || saving.value) return
+  const toast = useToastStore()
+  saving.value = true
+  try {
+    const { path } = await mediaSave(id)
+    toast.success(`Saved to ${path.replace(/^\/storage\/emulated\/0\//, '')}`)
+  } catch (e) {
+    toast.error(`Couldn't save: ${errorMessage(e)}`)
+  } finally {
+    saving.value = false
+  }
+}
 const fileUrl = computed(() =>
   props.single
     ? props.single.src
@@ -219,8 +248,19 @@ onUnmounted(() => {
           </button>
         </template>
 
+        <button
+          v-if="isMobile && (current || single)"
+          type="button"
+          title="Save to phone"
+          aria-label="Save to phone"
+          class="toolbar-btn"
+          :disabled="saving"
+          @click="saveToPhone"
+        >
+          <Download :size="16" />
+        </button>
         <a
-          v-if="current || single"
+          v-else-if="current || single"
           :href="fileUrl"
           :download="activeName"
           title="Download"
@@ -334,7 +374,17 @@ onUnmounted(() => {
         <p class="text-sm text-white/80 text-center max-w-md">
           {{ activeName }}
         </p>
+        <button
+          v-if="isMobile"
+          type="button"
+          class="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+          :disabled="saving"
+          @click="saveToPhone"
+        >
+          <Download :size="16" /> Save to phone
+        </button>
         <a
+          v-else
           :href="fileUrl"
           :download="activeName"
           class="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"

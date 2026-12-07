@@ -109,7 +109,15 @@ async function doMedia() {
   running.value = true
   try {
     const r = await mediaSyncFiles()
-    toast.success(`Downloaded ${r.pulled} media file(s)`)
+    if (r.failed) {
+      // Partial: say what landed and why the rest didn't (they retry next time).
+      toast.error(
+        `Downloaded ${r.pulled} media file(s); ${r.failed} couldn't be downloaded` +
+          (r.errors.length ? ` (${r.errors[0]})` : ''),
+      )
+    } else {
+      toast.success(`Downloaded ${r.pulled} media file(s)`)
+    }
     await refresh()
   } catch (e) {
     toast.error(`Media download failed: ${errorMessage(e)}`)

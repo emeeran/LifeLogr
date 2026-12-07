@@ -339,6 +339,22 @@ pub fn run() {
             app.manage(store);
             Ok(())
         })
+        // Attachment bytes for <img>/<audio>/<video> and the viewer
+        // (http://media.localhost/{file|thumb}/{id} in the Android webview).
+        .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            let range = request
+                .headers()
+                .get(tauri::http::header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            // Locating may pull from the desktop (blocking HTTP) — never on
+            // the webview's thread.
+            std::thread::spawn(move || {
+                responder.respond(serve_media(&app, &path, range.as_deref()))
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             entries_list,
             entries_get,
@@ -402,6 +418,8 @@ pub fn run() {
             applock_set,
             applock_verify,
             wipe_device_data,
+            sync_media_locate,
+            sync_media_save,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LifeLogr mobile");
@@ -686,6 +704,142 @@ async fn sync_media_sync_files(app: tauri::AppHandle, max_bytes: Option<i64>) ->
         json!({ "maxBytes": max_bytes }),
     )
     .await
+}
+
+#[tauri::command]
+async fn sync_media_locate(app: tauri::AppHandle, id: i64) -> R {
+    sync_command(app, "sync_media_locate", json!({ "id": id })).await
+}
+
+/// The viewer's Download: copy the attachment into the public
+/// `Download/LifeLogr` folder. Tauri's `download_dir()` on Android is the
+/// app's private external dir (invisible in most file managers), so the
+/// public path is used first; Android ≤ 10 needs a storage permission the
+/// app doesn't request, so a failure there falls back to the private dir
+/// (the returned path says where it went).
+#[tauri::command]
+async fn sync_media_save(app: tauri::AppHandle, id: i64) -> R {
+    let public = if cfg!(target_os = "android") {
+        Some("/storage/emulated/0/Download".to_string())
+    } else {
+        app.path()
+            .download_dir()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    };
+    let private = app
+        .path()
+        .download_dir()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let mut last_err = WireError::internal("no download folder available");
+    for dest in [public, private].into_iter().flatten() {
+        match sync_command(
+            app.clone(),
+            "sync_media_save",
+            json!({ "id": id, "destDir": dest }),
+        )
+        .await
+        {
+            Ok(v) => return Ok(v),
+            Err(e) if e.status == 500 => last_err = e, // write failed → try the next folder
+            Err(e) => return Err(e),                   // not found / validation: no point retrying
+        }
+    }
+    Err(last_err)
+}
+
+/// Answer one media:// request: locate (pulling on first use), then the
+/// whole file or the requested byte range (audio/video seeking).
+fn serve_media(
+    app: &tauri::AppHandle,
+    path: &str,
+    range: Option<&str>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let reply = |status: StatusCode, body: &str| {
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(body.as_bytes().to_vec())
+            .unwrap_or_default()
+    };
+    // /file/{id} and /thumb/{id}: the phone keeps no thumbnails, so both
+    // serve the file (the webview scales it).
+    let id = match path.trim_matches('/').split('/').collect::<Vec<_>>()[..] {
+        ["file" | "thumb", id] => id.parse::<i64>().ok(),
+        _ => None,
+    };
+    let Some(id) = id else {
+        return reply(StatusCode::NOT_FOUND, "unknown media path");
+    };
+    let found = match run_sync(app, "sync_media_locate", json!({ "id": id })) {
+        Ok(v) => v,
+        Err(e) => {
+            let status = StatusCode::from_u16(e.status as u16).unwrap_or(StatusCode::BAD_GATEWAY);
+            return reply(status, &e.detail);
+        }
+    };
+    let bytes = match std::fs::read(found["path"].as_str().unwrap_or_default()) {
+        Ok(b) => b,
+        Err(e) => return reply(StatusCode::NOT_FOUND, &format!("media read failed: {e}")),
+    };
+    let mime = found["mime"]
+        .as_str()
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let total = bytes.len();
+    if let Some((start, end)) = range.and_then(|r| parse_range(r, total)) {
+        return Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{total}"),
+            )
+            .body(bytes[start..=end].to_vec())
+            .unwrap_or_default();
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .body(bytes)
+        .unwrap_or_default()
+}
+
+/// `bytes=a-b` / `bytes=a-` / `bytes=-n` → an inclusive in-bounds range.
+fn parse_range(header: &str, total: usize) -> Option<(usize, usize)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    let (start, end) = match (a.trim(), b.trim()) {
+        ("", n) => {
+            let n: usize = n.parse().ok()?;
+            (total.saturating_sub(n), total - 1)
+        }
+        (s, "") => (s.parse().ok()?, total - 1),
+        (s, e) => (s.parse().ok()?, e.parse::<usize>().ok()?.min(total - 1)),
+    };
+    (start <= end && start < total).then_some((start, end))
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::parse_range;
+
+    #[test]
+    fn parses_the_range_forms_media_elements_send() {
+        assert_eq!(parse_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(parse_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=200-", 100), None);
+        assert_eq!(parse_range("items=0-1", 100), None);
+    }
 }
 
 #[tauri::command]

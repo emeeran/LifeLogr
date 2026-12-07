@@ -155,7 +155,13 @@ pub fn pull_file(
 }
 
 /// Budgeted pull: pending files, smallest-first, until `maxBytes` (default
-/// 50 MiB) is spent. Returns how many files landed.
+/// 50 MiB) is spent. Returns how many files landed and how many failed.
+///
+/// One bad file must not sink the batch: the queue is smallest-first, so an
+/// abort would retry the same file first every time and nothing behind it
+/// would ever download. A per-file failure (HTTP error, size or digest
+/// mismatch) is counted and skipped; only a transport failure — the desktop
+/// is unreachable, so every remaining pull would time out too — ends the run.
 pub fn sync_files(
     store: &Store,
     transport: &dyn SyncTransport,
@@ -182,19 +188,54 @@ pub fn sync_files(
     };
     let mut engine = Engine::open(store, transport)?;
     let mut pulled = 0u64;
+    let mut failed = 0u64;
+    let mut errors: Vec<String> = Vec::new();
     let mut spent = 0i64;
     for (uuid, size) in pending {
         if spent + size > max_bytes && pulled > 0 {
             break;
         }
-        pull_one(store, &mut engine, transport, dir, &uuid)?;
-        pulled += 1;
-        spent += size;
+        match pull_one(store, &mut engine, transport, dir, &uuid) {
+            Ok(()) => {
+                pulled += 1;
+                spent += size;
+            }
+            Err(PullError::Transport(e)) => {
+                // Nothing landed at all → surface it as the run's error;
+                // otherwise report the partial progress.
+                if pulled == 0 && failed == 0 {
+                    return Err(e);
+                }
+                errors.push(e.detail);
+                break;
+            }
+            Err(PullError::File(e)) => {
+                failed += 1;
+                if errors.len() < 3 {
+                    errors.push(e.detail);
+                }
+            }
+        }
         if spent >= max_bytes {
             break;
         }
     }
-    Ok(json!({ "pulled": pulled, "bytes": spent }))
+    Ok(json!({ "pulled": pulled, "bytes": spent, "failed": failed, "errors": errors }))
+}
+
+/// Why one pull failed: the link to the desktop (stop the batch) or this
+/// one file (skip it, keep going).
+enum PullError {
+    Transport(WireError),
+    File(WireError),
+}
+
+impl From<PullError> for WireError {
+    fn from(e: PullError) -> Self {
+        match e {
+            PullError::Transport(e) | PullError::File(e) => e,
+        }
+    }
 }
 
 /// Pull one file: HMAC-proof headers, size verification, storage under the
@@ -205,7 +246,8 @@ fn pull_one(
     transport: &dyn SyncTransport,
     media_dir: &std::path::Path,
     uuid: &str,
-) -> Result<(), WireError> {
+) -> Result<(), PullError> {
+    let file = PullError::File;
     let (storage_path, expected_size) = {
         let conn = store.conn();
         conn.query_row(
@@ -213,7 +255,7 @@ fn pull_one(
             [uuid],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
         )
-        .map_err(|_| WireError::not_found("media file not in the manifest"))
+        .map_err(|_| file(WireError::not_found("media file not in the manifest")))
     }?;
     let url = format!("{}/media/pull/{}", engine.base_url(), uuid);
     let headers = vec![
@@ -225,15 +267,23 @@ fn pull_one(
     ];
     let (status, _ctype, resp_headers, bytes) = transport
         .get_binary(&url, &headers)
-        .map_err(|e| WireError::internal(format!("sync transport: {e}")))?;
+        .map_err(|e| PullError::Transport(WireError::internal(format!("sync transport: {e}"))))?;
+    if status == 401 {
+        // Session expired / device revoked: every other pull would fail too.
+        return Err(PullError::Transport(WireError::internal(
+            "media pull refused (401) — reconnect to the desktop",
+        )));
+    }
     if !(200..300).contains(&status) {
-        return Err(WireError::internal(format!("media pull failed: {status}")));
+        return Err(file(WireError::internal(format!(
+            "media pull failed: {status}"
+        ))));
     }
     if expected_size > 0 && bytes.len() as i64 != expected_size {
-        return Err(WireError::conflict(format!(
+        return Err(file(WireError::conflict(format!(
             "media size mismatch: expected {expected_size}, got {}",
             bytes.len()
-        )));
+        ))));
     }
     // Integrity: the desktop sends the blob's sha256 (protocol §media).
     // A corrupted/injected body is refused, not stored as a good file.
@@ -243,9 +293,9 @@ fn pull_one(
     {
         let actual = crypto::sha256_hex(&bytes);
         if actual != expected_digest.to_ascii_lowercase() {
-            return Err(WireError::conflict(
+            return Err(file(WireError::conflict(
                 "media digest mismatch — the transfer was corrupted; retrying",
-            ));
+            )));
         }
     }
     // The storage_path is relative (desktop layout: <type>/<file>); never
@@ -256,17 +306,17 @@ fn pull_one(
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err(WireError::internal(
+        return Err(file(WireError::internal(
             "media storage_path escapes the media dir",
-        ));
+        )));
     }
     let dest = media_dir.join(rel);
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| WireError::internal(format!("media dir create failed: {e}")))?;
+            .map_err(|e| file(WireError::internal(format!("media dir create failed: {e}"))))?;
     }
     std::fs::write(&dest, &bytes)
-        .map_err(|e| WireError::internal(format!("media write failed: {e}")))?;
+        .map_err(|e| file(WireError::internal(format!("media write failed: {e}"))))?;
     {
         let conn = store.conn();
         conn.execute(
@@ -274,7 +324,193 @@ fn pull_one(
              updated_at = CURRENT_TIMESTAMP WHERE uuid = ?2",
             rusqlite::params![dest.to_string_lossy(), uuid],
         )
-        .map_err(WireError::from)?;
+        .map_err(|e| file(WireError::from(e)))?;
     }
     Ok(())
+}
+
+// ── Serving and saving (the shell's media:// protocol + "Download") ─────────
+
+/// The file behind a phone media row (`media.id`): a pulled copy, a file
+/// captured on this phone, or — first time it is opened — a fresh pull from
+/// the desktop. Returns `{ path, mime, filename }`.
+pub fn locate(
+    store: &Store,
+    transport: &dyn SyncTransport,
+    media_dir: Option<&std::path::Path>,
+    args: &Value,
+) -> Result<Value, WireError> {
+    let id = args
+        .get("id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| WireError::validation("id is required"))?;
+    let (uuid, storage_path, filename): (Option<String>, String, String) = store
+        .conn()
+        .query_row(
+            "SELECT uuid, storage_path, filename FROM media WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| WireError::not_found("media not found"))?;
+    let found = |p: std::path::PathBuf| {
+        json!({
+            "path": p.to_string_lossy(),
+            "mime": mime_for(&p),
+            "filename": filename,
+        })
+    };
+    if let Some(p) = local_copy(store, media_dir, uuid.as_deref(), &storage_path) {
+        return Ok(found(p));
+    }
+    // Not on the phone yet — fetch it now if the desktop listed it.
+    let uuid = uuid.ok_or_else(|| WireError::not_found("media file is not on this phone"))?;
+    let listed = store
+        .conn()
+        .query_row("SELECT 1 FROM media_files WHERE uuid = ?1", [&uuid], |_| {
+            Ok(())
+        })
+        .is_ok();
+    if !listed {
+        return Err(WireError::not_found(
+            "this attachment isn't available from the desktop — sync and try again",
+        ));
+    }
+    let dir = media_dir.ok_or_else(|| WireError::internal("no media directory configured"))?;
+    let mut engine = Engine::open(store, transport)?;
+    pull_one(store, &mut engine, transport, dir, &uuid)?;
+    local_copy(store, media_dir, Some(&uuid), &storage_path)
+        .map(found)
+        .ok_or_else(|| WireError::internal("media pulled but not found on disk"))
+}
+
+/// Copy a media file into `destDir/LifeLogr/` under its original name (made
+/// unique), for the viewer's Download. Returns `{ path }`.
+pub fn save(
+    store: &Store,
+    transport: &dyn SyncTransport,
+    media_dir: Option<&std::path::Path>,
+    args: &Value,
+) -> Result<Value, WireError> {
+    let dest_root = args
+        .get("destDir")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| WireError::validation("destDir is required"))?;
+    let found = locate(store, transport, media_dir, args)?;
+    let src = std::path::PathBuf::from(found["path"].as_str().unwrap_or_default());
+    let dest_dir = std::path::Path::new(dest_root).join("LifeLogr");
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| WireError::internal(format!("can't create {}: {e}", dest_dir.display())))?;
+    let name = safe_file_name(found["filename"].as_str().unwrap_or(""), &src);
+    let dest = unique_path(&dest_dir, &name);
+    std::fs::copy(&src, &dest)
+        .map_err(|e| WireError::internal(format!("can't save to {}: {e}", dest.display())))?;
+    Ok(json!({ "path": dest.to_string_lossy() }))
+}
+
+/// A pulled copy (media_files) or a phone-captured file, if one exists.
+fn local_copy(
+    store: &Store,
+    media_dir: Option<&std::path::Path>,
+    uuid: Option<&str>,
+    storage_path: &str,
+) -> Option<std::path::PathBuf> {
+    if let Some(uuid) = uuid {
+        let pulled: Option<String> = store
+            .conn()
+            .query_row(
+                "SELECT local_path FROM media_files WHERE uuid = ?1 AND status = 'ready'",
+                [uuid],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        if let Some(p) = pulled.map(std::path::PathBuf::from) {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let dir = media_dir?;
+    let rel = std::path::Path::new(storage_path);
+    if storage_path.is_empty()
+        || rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    // Phone captures are stored as `media/<type>/<file>` under the app dir;
+    // pulled files mirror the desktop's `<type>/<file>` under the media dir.
+    [dir.parent().map(|p| p.join(rel)), Some(dir.join(rel))]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
+}
+
+/// A bare file name: the row's original name, else the stored one.
+fn safe_file_name(original: &str, src: &std::path::Path) -> String {
+    let base = original
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('.');
+    if base.is_empty() {
+        src.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "attachment".into())
+    } else {
+        base.to_string()
+    }
+}
+
+/// `dir/name`, or `dir/stem (2).ext` … if that is taken.
+fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = std::path::Path::new(name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..1000)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|c| !c.exists())
+        .unwrap_or(first)
+}
+
+/// Content type from the extension (the webview keys image/audio/video
+/// handling off it).
+pub fn mime_for(path: &std::path::Path) -> &'static str {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "svg" => "image/svg+xml",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "wav" => "audio/wav",
+        "webm" => "video/webm",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain",
+        _ => "application/octet-stream",
+    }
 }

@@ -122,7 +122,7 @@ The phone half of `docs/plans/sync-protocol.md` lives in
 | `transport.rs` | the `SyncTransport` trait — the engine's only I/O seam (reqwest in the shell, the fake desktop in tests) |
 | `apply.rs` | uuid-keyed upserts in dependency order, desktop-int → local-id FK resolution, LWW skip, tombstone deletes |
 | `push.rs` | the outbox drain: field-group changes, `id_map` adoption, merge markers on conflict |
-| `media.rs` | manifest reconcile + lazy, budget-bounded file pulls |
+| `media.rs` | manifest reconcile + lazy, budget-bounded file pulls (a file that fails is skipped, not fatal); `locate`/`save` for the shell's media protocol and the viewer's Save to phone |
 | `mod.rs` | pairing/session lifecycle, the run cycle, the command dispatch (`sync::dispatch`) |
 
 Pairing flow (Settings → Sync on the phone): the desktop shows a 6-digit
@@ -140,6 +140,16 @@ Conventions:
   a transport) — the store commands stay transport-free and host-testable.
   Both registries are pinned against `route-manifest.json` by the contract
   test.
+- **Attachments are served by the shell's `media` URI protocol**
+  (`http://media.localhost/{file|thumb}/{id}` in the webview, with Range
+  support for A/V seeking). It resolves a phone media id through
+  `sync_media_locate`: a pulled copy, a phone-captured file, or a pull from
+  the desktop on first open. The phone keeps no thumbnails, so `/thumb`
+  serves the file. The viewer's Download calls `sync_media_save`, which
+  copies into the public `Download/LifeLogr` (falling back to the app's own
+  folder where Android ≤ 10 refuses without a storage permission).
+- The desktop's media manifest leaves out files missing on disk and files
+  encrypted at rest (`LLM1`): the phone has no key for those.
 - **Never hold the store lock across network I/O**: read state, drop the
   guard, call the transport, re-lock, apply. `Engine` follows this rule by
   construction.

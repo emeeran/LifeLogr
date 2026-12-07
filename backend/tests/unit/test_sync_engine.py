@@ -33,10 +33,15 @@ async def test_media_manifest_pages_by_id(db_session):
     from app.models.entry import Entry
     from app.models.media import Media
 
+    from app.core.config import settings
+
     entry = Entry(entry_date=date(2026, 1, 1), body="x")
     db_session.add(entry)
     await db_session.flush()
+    # Only files on disk are offered (a missing one would 404 forever).
+    (settings.MEDIA_DIR / "images").mkdir(parents=True, exist_ok=True)
     for i in range(3):
+        (settings.MEDIA_DIR / f"images/{i}.png").write_bytes(b"x")
         db_session.add(
             Media(
                 entry_id=entry.id,
@@ -57,6 +62,16 @@ async def test_media_manifest_pages_by_id(db_session):
     )
     assert [i["storage_path"] for i in second["items"]] == ["images/2.png"]
     assert second["next_after_id"] is None
+
+    # A skipped row at a page boundary must not stall or skip paging: the
+    # cursor follows the rows read, not the items offered.
+    (settings.MEDIA_DIR / "images/1.png").unlink()
+    first = await sync_service.media_manifest(db_session, limit=2)
+    assert [i["storage_path"] for i in first["items"]] == ["images/0.png"]
+    second = await sync_service.media_manifest(
+        db_session, after_id=first["next_after_id"], limit=2
+    )
+    assert [i["storage_path"] for i in second["items"]] == ["images/2.png"]
 
 
 async def test_pair_init_reuses_active_loopback_window_for_lan(db_session):

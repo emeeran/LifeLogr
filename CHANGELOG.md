@@ -9,6 +9,25 @@ offline at any time.
 
 ---
 
+## [0.24.2] — 2026-12-07
+
+### Fixed
+- **Photos and other attachments now open on Android.** The phone never
+  served attachment files to the app, so images, recordings and the viewer
+  all failed — even for files sync had already downloaded. Attachments now
+  load from the phone, and one that isn't on the phone yet is fetched from
+  the desktop the first time you open it. Audio and video can be scrubbed.
+- **Save to phone.** On Android the viewer's Download button did nothing; it
+  now saves the file into **Download/LifeLogr**.
+- **Sync → Download no longer stalls on one bad file.** A file that couldn't
+  be downloaded stopped the whole batch, and because it was retried first
+  every time, nothing after it ever arrived. Such files are now skipped (and
+  retried next time), and the message says how many failed and why.
+- The desktop no longer offers the phone files it can't use: attachments
+  missing from its disk, and attachments it stores encrypted.
+- Encrypting existing attachments (Settings) now records each file's new
+  size, which the phone used to reject as a mismatch.
+
 ## [0.24.1] — 2026-12-07
 
 ### Changed
