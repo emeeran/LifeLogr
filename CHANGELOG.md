@@ -9,6 +9,24 @@ offline at any time.
 
 ---
 
+## [0.25.0] — 2026-12-07
+
+### Added
+- **Take a photo straight into a journal entry or note.** A new camera button opens a
+  live webcam preview on desktop and web (shutter, retake, 3-second self-timer, camera
+  switch) and the system camera app on Android. The photo is embedded inline like any
+  uploaded image.
+- **Settings → Tags, a tag manager.** See every tag with its entry and note counts,
+  filter and sort them, and add, rename, merge or delete tags, or delete all unused ones
+  at once. Renames, merges and deletes keep the `#hashtags` in note text in step, so a
+  change no longer undoes itself the next time a note is edited.
+
+### Fixed
+- Nested tags (e.g. from a Diarium import) now appear in the journal tag picker and the
+  calendar/timeline tag filters; before, only top-level tags were listed.
+
+---
+
 ## [0.24.3] — 2026-12-07
 
 ### Changed

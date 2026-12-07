@@ -5,7 +5,7 @@ journaling and rich notes — with on-device OCR (Tesseract), hybrid search, end
 runs **locally by default** (Ollama) and can optionally use a cloud model of your
 choice. **Your journal lives on your machine.**
 
-`v0.24.3` · Built for **Ubuntu 24.04 LTS** (and similar modern Linux distros).
+`v0.25.0` · Built for **Ubuntu 24.04 LTS** (and similar modern Linux distros).
 [![License: MIT](https://img.shields.io/badge/License-MIT-informational.svg)](LICENSE)
 
 ![](assets/pic-1.jpg)
@@ -100,7 +100,7 @@ A native window; bundles everything (no install-time network needed). This is th
 **only** build that supports screen-snippet capture.
 
 ```bash
-sudo dpkg -i LifeLogr_0.24.3_amd64.deb
+sudo dpkg -i LifeLogr_0.25.0_amd64.deb
 sudo apt-get install -f        # pulls tesseract-ocr, gstreamer, webkit, etc.
 ```
 
@@ -112,7 +112,7 @@ Lighter; the backend serves the SPA and you use it in a browser tab. The Python
 virtualenv is built **on your machine at install time** (needs network).
 
 ```bash
-sudo dpkg -i lifelogr-web_0.24.3_amd64.deb
+sudo dpkg -i lifelogr-web_0.25.0_amd64.deb
 sudo apt-get install -f        # pulls python3 (≥3.11), tesseract-ocr
 ```
 
