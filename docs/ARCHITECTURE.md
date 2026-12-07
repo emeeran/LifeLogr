@@ -5,7 +5,7 @@
 > built and how to work in it**, not how to use it. For setup, step-by-step recipes,
 > and debugging workflows, see the [Developer Handbook](DEVELOPER_HANDBOOK.md).
 >
-> *Version 0.24.2 · last updated 2026-12-07*
+> *Version 0.24.3 · last updated 2026-12-07*
 
 ---
 
@@ -171,7 +171,7 @@ A Pydantic `BaseSettings` instance loaded from env / `.env`. Highlights:
 
 | Setting | Default | Notes |
 |---|---|---|
-| `APP_VERSION` | `0.24.2` | Keep in sync via `make bump`. API source of truth. |
+| `APP_VERSION` | `0.24.3` | Keep in sync via `make bump`. API source of truth. |
 | `APP_ENV` | `development` | `production` enables rate limiting + disables `/docs`. |
 | `SECRET_KEY` | `change-me-before-production` | AES key for encrypted credentials. **Must** be set for non-launcher runs. |
 | `DATA_DIR` | platform default (`~/.local/share/lifelogr` on Linux) | Overridable — see §8. |
@@ -646,8 +646,8 @@ the text fallback still work).
 
 `desktop/Makefile`: `build-frontend` (VITE_APP_VERSION injection) → `build-backend`
 (PyInstaller) → `build-sidecar` (copy to the target-triple path) → `build` (Tauri
-bundle). Outputs: **AppImage + deb** (Linux only — the Windows/macOS targets
-were removed in 0.16.0). Deb `Depends` pull `tesseract-ocr`, gstreamer
+bundle). Output: **deb** (Linux only — the Windows/macOS targets
+were removed in 0.16.0, the AppImage after 0.24.2). Deb `Depends` pull `tesseract-ocr`, gstreamer
 plugins, `libportaudio2`; `psmisc` is a `Recommends`.
 
 > The **web build** (`scripts/build-web-deb.sh`) is the *no-Tauri* path: it ships the
@@ -828,11 +828,10 @@ enforcement, and prefers port 18765.
 Rust builds are cached via `Swatinem/rust-cache@v2` (keyed on `desktop/src-tauri`).
 
 **`build.yml`** — release artifacts (gated by `ci.yml` via a reusable `tests` job):
-Linux AppImage + deb, plus `checksums.txt` of sha256 sums. If a GPG signing key is
+the Linux deb, plus `checksums.txt` of sha256 sums. If a GPG signing key is
 configured, a detached signature is uploaded too (otherwise the job notices and
 publishes checksums unsigned). A tag can't produce installers unless the full CI gate
-is green. An **`install-smoke`** job then installs the built `.deb` and runs the
-AppImage, smoke-testing the *packaged* sidecar via `scripts/sidecar-health-smoke.sh`
+is green. An **`install-smoke`** job then installs the built `.deb`, smoke-testing the *packaged* sidecar via `scripts/sidecar-health-smoke.sh`
 (`/health` contract, SIGTERM→SIGKILL shutdown, no orphaned process or listener).
 
 > `origin/main` is protected; direct push is rejected. Work on a `feature/`/`fix/` branch
@@ -962,7 +961,7 @@ cd frontend && npm run test       # vitest
 cd frontend && npx playwright test   # e2e (needs backend + vite running)
 
 # ── Build packages ──
-cd desktop && make build          # → AppImage + deb
+cd desktop && make build          # → deb
 ./scripts/build-web-deb.sh        # → dist/lifelogr-web_<ver>_amd64.deb
 
 # ── Release a new version ──

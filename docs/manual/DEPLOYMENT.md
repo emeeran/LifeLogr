@@ -288,7 +288,7 @@ server {
 
 ### Building
 
-#### Linux (AppImage + DEB)
+#### Linux (DEB)
 
 Linux is the only packaging target (Windows/macOS were removed in 0.16.0):
 
@@ -297,9 +297,8 @@ cd desktop
 make build
 ```
 
-Output:
-- `desktop/src-tauri/target/release/bundle/appimage/` — AppImage
-- `desktop/src-tauri/target/release/bundle/deb/` — Debian package
+Output: `desktop/src-tauri/target/release/bundle/deb/` — the Debian package
+(the only desktop release artifact; the AppImage was dropped after 0.24.2).
 
 ### Build Steps Explained
 
@@ -343,7 +342,7 @@ Two workflows:
   workflow, so **a tag can't produce installers unless the full gate is green**. It also
   signs `checksums.txt` with a detached GPG signature when a signing key is configured
   (otherwise it notices and publishes the checksums unsigned), then runs **install-smoke**
-  to install the `.deb` and launch the AppImage.
+  to install the `.deb` and smoke-test its packaged backend.
 
 **Triggers:**
 - Push a version tag: `git tag v1.0.0 && git push --tags`
@@ -354,10 +353,13 @@ Two workflows:
 | Job | Runner | Output |
 |-----|--------|--------|
 | `tests` | ubuntu-latest | Runs the `ci.yml` gate |
-| `build-linux` | ubuntu-24.04 | AppImage + .deb + `checksums.txt` (sha256), signed when a GPG key is set |
-| `install-smoke` | ubuntu-24.04 | Installs the `.deb` and AppImage; smoke-tests the packaged sidecar (`/health`, clean shutdown) via `scripts/sidecar-health-smoke.sh` |
+| `build-linux` | ubuntu-24.04 | .deb + `checksums.txt` (sha256), signed when a GPG key is set |
+| `install-smoke` | ubuntu-24.04 | Installs the `.deb`; smoke-tests the packaged sidecar (`/health`, clean shutdown) via `scripts/sidecar-health-smoke.sh` |
 
-Artifacts are uploaded to the GitHub release.
+Artifacts are uploaded to the GitHub release. The Android APK is not built in
+CI (the release signing key stays on the release machine): build and sign it
+locally and attach it to the same release — see
+[RELEASE_PROCESS.md](../RELEASE_PROCESS.md).
 
 ### Manual Build
 
@@ -365,7 +367,7 @@ From `desktop/`, the Makefile drives the same pipeline CI uses (frontend build,
 PyInstaller sidecar, Tauri bundle):
 
 ```bash
-cd desktop && make build    # AppImage + .deb into src-tauri/target/release/bundle/
+cd desktop && make build    # .deb into src-tauri/target/release/bundle/deb/
 ```
 
 ### Release Workflow

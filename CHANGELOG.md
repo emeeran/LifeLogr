@@ -9,6 +9,13 @@ offline at any time.
 
 ---
 
+## [0.24.3] — 2026-12-07
+
+### Changed
+- **Releases ship two installers: the desktop `.deb` and the Android APK.**
+  The Linux AppImage is no longer built or published; install the `.deb`
+  instead.
+
 ## [0.24.2] — 2026-12-07
 
 ### Fixed

@@ -30,11 +30,22 @@ never edits docs — after bumping, update the version strings in
    filters out `[Unreleased]`, so a section must be dated before users see it.
 4. `git checkout -b release/x.y.z` — `main` is protected; branch first.
    Conventional-commit messages, no AI co-author trailers.
-5. Build the artifacts: `cd desktop && make build` (AppImage + `.deb` — the
-   CI-tested path). `scripts/build-web-deb.sh` builds the web `.deb`, which is
+5. Build the artifacts: `cd desktop && make build` (the `.deb` — the
+   CI-tested path; it is the only desktop artifact, the AppImage was dropped
+   after 0.24.2). `scripts/build-web-deb.sh` builds the web `.deb`, which is
    **community-supported and has no CI coverage**; treat it as best-effort.
 6. Tag only after the full CI gate is green — `build.yml` will not produce
    installers from a red build, and a tag can't be re-pointed cheaply.
+7. Attach the Android APK. CI doesn't build it: the release signing key
+   (`mobile/src-tauri/lifelogr-release.keystore`, gitignored) stays on the
+   release machine, and every APK must be signed with it or phones can't
+   update in place. Build with `tauri android build --apk --target aarch64`
+   from `mobile/src-tauri`, then `zipalign -p 4` + `apksigner sign` with that
+   key, and upload it as `LifeLogr-x.y.z-arm64.apk` alongside the `.deb`.
+   Add its sha256 to the release notes and to `checksums.txt`.
+
+A release ships exactly two installers: the desktop `.deb` and the Android
+APK.
 
 ## Known open items (inherited from the audit)
 

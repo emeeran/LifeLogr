@@ -17,7 +17,7 @@
 #
 # The GUI window itself cannot run headless; the sidecar IS the /health server,
 # so this is the packaged-app smoke. Used by the install-smoke job in
-# .github/workflows/build.yml for both the .deb and the AppImage artifacts.
+# .github/workflows/build.yml for the .deb artifact.
 set -euo pipefail
 
 BIN="${1:?usage: sidecar-health-smoke.sh <path-to-lifelogr-backend> [port]}"

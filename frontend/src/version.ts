@@ -2,7 +2,7 @@
  * The app version, injected at build time via the VITE_APP_VERSION env var.
  *
  * This is the single source of truth for the bundled frontend: it always
- * matches the .deb / AppImage version because the build pipeline passes the
+ * matches the .deb version because the build pipeline passes the
  * version from `desktop/src-tauri/Cargo.toml` in. We avoid a stale hardcoded
  * fallback (which previously showed "0.2.0" forever) and we don't depend on
  * the backend `/settings` round-trip having completed before rendering.

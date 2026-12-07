@@ -27,7 +27,7 @@ jobs:
   tests:
     uses: ./.github/workflows/ci.yml
 
-  # ── Linux Desktop (AppImage + deb) ──
+  # ── Linux Desktop (.deb) ──
   build-linux:
     needs: [tests]
     # Pinned: the deb targets Ubuntu 24.04 and the snip feature needs
@@ -94,7 +94,7 @@ jobs:
           curl -sf http://127.0.0.1:18765/health | grep -q ok
           kill $PID 2>/dev/null || true
 
-      - name: Build Tauri (AppImage + deb)
+      - name: Build Tauri (.deb)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -118,7 +118,7 @@ jobs:
       - name: Generate sha256 checksums
         run: |
           cd desktop/src-tauri/target/release/bundle
-          find . -type f \( -name '*.deb' -o -name '*.AppImage' \) \
+          find deb -maxdepth 1 -type f -name '*.deb' \
             -exec sha256sum {} \; | sed 's|\./||' > "$GITHUB_WORKSPACE/checksums.txt"
           cat "$GITHUB_WORKSPACE/checksums.txt"
 
@@ -182,7 +182,7 @@ jobs:
       # lifelogr, tagged with the version and `latest`, pushing the same
       # checksum treatment (cosign sign / digest export) for the image.
 
-  # ── Install smoke (deb + AppImage) ──
+  # ── Install smoke (.deb) ──
   # A green build only proves the bundlers ran; this proves the artifacts a
   # user downloads actually install and boot. It runs in the distro the deb
   # targets (ubuntu:24.04) rather than on the runner, so dpkg behaves like it
@@ -240,19 +240,3 @@ jobs:
 
       - name: Smoke the .deb — packaged sidecar /health + clean shutdown
         run: timeout 240 bash scripts/sidecar-health-smoke.sh /usr/bin/lifelogr-backend 18765
-
-      - name: Smoke the AppImage — packaged sidecar /health + clean shutdown
-        run: |
-          APPIMAGE="$(find packages -type f -name '*.AppImage' | head -n1)"
-          [ -n "$APPIMAGE" ] || { echo "no .AppImage found in the linux-packages artifact" >&2; exit 1; }
-          # Containers have no FUSE, so extract instead of mounting
-          # (--appimage-extract needs no FUSE). Running the AppImage itself
-          # would launch the GUI (no display here), but the sidecar bundled in
-          # squashfs-root/usr/bin is the exact binary the deb test ran, so
-          # launch it directly with the same smoke.
-          chmod +x "$APPIMAGE"
-          "$APPIMAGE" --appimage-extract >/dev/null
-          BIN="$(find squashfs-root -type f -name 'lifelogr-backend' | head -n1)"
-          [ -n "$BIN" ] || { echo "no lifelogr-backend inside the extracted AppImage" >&2; exit 1; }
-          timeout 240 bash scripts/sidecar-health-smoke.sh "$BIN" 18765
-

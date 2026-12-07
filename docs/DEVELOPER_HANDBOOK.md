@@ -653,7 +653,7 @@ Practical notes:
 ### Local build
 
 ```bash
-# Desktop .deb + AppImage (needs libpipewire-0.3-dev for snip)
+# Desktop .deb (needs libpipewire-0.3-dev for snip)
 cd desktop && make build
 
 # Web .deb (backend serves the SPA)

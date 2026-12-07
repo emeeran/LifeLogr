@@ -2,7 +2,7 @@
 
 # Linux-only app: one triple, no platform detection.
 TRIPLE  := x86_64-unknown-linux-gnu
-TARGETS := appimage,deb
+TARGETS := deb
 
 # Tauri resolves `externalBin` ("lifelogr-backend") relative to the src-tauri/
 # directory root, appending the target triple. The sidecar MUST live at
