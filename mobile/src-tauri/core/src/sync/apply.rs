@@ -633,8 +633,9 @@ pub fn apply_tombstones(conn: &Connection, tombstones: &[Value]) -> Result<u64, 
         };
         // Side effects the desktop's own delete/purge paths run — mirrored
         // so the phone's store stays consistent after a purge.
-        if spec.name == "media" {
-            // Unlink the pulled local file + its bookkeeping row.
+        if spec.name == "media" || spec.name == "note_media" {
+            // Unlink the local file (pulled, or a phone capture) + its
+            // bookkeeping row.
             let local: Option<String> = conn
                 .query_row(
                     "SELECT local_path FROM media_files WHERE uuid = ?1",

@@ -20,6 +20,7 @@ pub mod crypto;
 pub mod media;
 pub mod push;
 pub mod transport;
+pub mod upload;
 
 use crate::util;
 use serde_json::{json, Value};
@@ -53,6 +54,8 @@ pub fn dispatch(
         "sync_media_sync_files" => media::sync_files(store, transport, media_dir, args),
         "sync_media_locate" => media::locate(store, transport, media_dir, args),
         "sync_media_save" => media::save(store, transport, media_dir, args),
+        "media_upload" => upload::media_upload(store, media_dir, args),
+        "notes_media_upload" => upload::notes_media_upload(store, media_dir, args),
         "entries_decrypt" => entries_decrypt(store, args),
         "notes_decrypt" => notes_decrypt(store, args),
         "entries_encrypt" => encrypt_item(store, "entries", args, true),
@@ -85,6 +88,8 @@ pub const COMMANDS: &[&str] = &[
     "sync_media_sync_files",
     "sync_media_locate",
     "sync_media_save",
+    "media_upload",
+    "notes_media_upload",
     "entries_decrypt",
     "notes_decrypt",
     "entries_encrypt",
@@ -426,6 +431,9 @@ fn run_now(
         bootstrap(store, &mut engine)?
     };
     let pushed = push::drain(store, &mut engine)?;
+    // Phone captures go up after the drain: their entry/note must already
+    // exist on the desktop.
+    let media_pushed = upload::push_pending(store, &mut engine)?;
     let media_items = media::reconcile_manifest(store, &mut engine)?;
 
     let conn = store.conn();
@@ -456,12 +464,13 @@ fn run_now(
         "run",
         "",
         pulled,
-        &format!("pushed {pushed}, media {media_items}"),
+        &format!("pushed {pushed}, media {media_items}, photos sent {media_pushed}"),
     )?;
     drop(conn);
     Ok(json!({
         "pulled": pulled,
         "pushed": pushed,
+        "media_pushed": media_pushed,
         "tombstones": tombstones,
         "media": media_items,
     }))

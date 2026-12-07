@@ -202,7 +202,13 @@ describe('mobile router — FormData handling', () => {
     await expect(req('/media', { method: 'POST', body: form })).resolves.toBeDefined()
     expect(invokeMock).toHaveBeenCalledWith(
       'media_upload',
-      expect.objectContaining({ entryId: 7, filename: 'a.png', mime: 'image/png' }),
+      expect.objectContaining({
+        entryId: 7,
+        filename: 'a.png',
+        mime: 'image/png',
+        // Base64 across IPC, not a number array.
+        dataB64: btoa(String.fromCharCode(1, 2, 3)),
+      }),
     )
   })
 
@@ -235,7 +241,7 @@ describe('mobile router — FormData handling', () => {
     ).resolves.toBeDefined()
     expect(invokeMock).toHaveBeenCalledWith(
       'notes_media_upload',
-      expect.objectContaining({ noteId: 9, filename: 'n.png' }),
+      expect.objectContaining({ noteId: 9, filename: 'n.png', dataB64: 'BA==' }),
     )
   })
 })

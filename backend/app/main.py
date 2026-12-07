@@ -167,12 +167,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             logger.info("Shutdown step %s took %.2fs", name, time.monotonic() - started)
 
     from app.core.database import engine
+    from app.services.camera_service import camera
     from app.services.enrichment_service import cancel_pending_tasks
     from app.services.ollama_service import close_shared_client
     from app.services.scheduler_service import SchedulerService
     from app.services.weather_service import cancel_pending as cancel_weather
 
     for _name, _factory in (
+        ("camera", camera.stop),
         ("scheduler", SchedulerService.shutdown),
         ("enrichment", cancel_pending_tasks),
         ("weather", cancel_weather),
@@ -450,6 +452,8 @@ _STRICT_ORIGIN_DELETE_PREFIXES = (
 _STRICT_ORIGIN_POST_PREFIXES = (
     "/api/v1/settings",
     "/api/v1/ai/providers",
+    # Turning the webcam on: only the app itself may, not another local page.
+    "/api/v1/camera",
 )
 
 
@@ -668,6 +672,7 @@ from app.routers.notes import router as notes_router  # noqa: E402
 from app.routers.onedrive import router as onedrive_router  # noqa: E402
 from app.routers.prompts import router as prompts_router  # noqa: E402
 from app.routers.recordings import router as recordings_router  # noqa: E402
+from app.routers.camera import router as camera_router  # noqa: E402
 from app.routers.search import router as search_router  # noqa: E402
 from app.routers.settings import router as settings_router  # noqa: E402
 from app.routers.context import router as context_router  # noqa: E402
@@ -682,6 +687,7 @@ app.include_router(notes_router)
 app.include_router(tags_router)
 app.include_router(media_router)
 app.include_router(recordings_router)
+app.include_router(camera_router)
 app.include_router(backup_router)
 app.include_router(google_drive_router)
 app.include_router(jobs_router)

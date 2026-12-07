@@ -268,6 +268,10 @@ PRD M1: the app is genuinely usable offline. No sync yet.
 - [ ] **D2** Photo picker / camera / video capture intents →
   `media_upload`/`notes_media_upload`/`recordings_upload` (bytes path via
   `files.ts`); 25 MiB cap enforced client-side with a clear error.
+  *2026-12-07: photos/files done — `media_upload` / `notes_media_upload`
+  store on the phone (`media_files` status `upload`→`local`) and push via
+  `/sync/media/push` (entry_uuid or note_uuid); bodies embed the portable
+  `/api/v1/media/u/<uuid>/file`. `recordings_upload` still open.*
 - [ ] **D3** Voice recording: foreground service
   (`foregroundServiceType="microphone"`), MediaRecorder AAC/m4a, survives
   screen lock.

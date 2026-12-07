@@ -51,6 +51,9 @@ export interface Capabilities {
   healthBanner: boolean
   /** Tag manager (merge / bulk cleanup / note #hashtag rewrite) — backend-only. */
   tagManager: boolean
+  /** "Take photo" captures through the backend (ffmpeg) instead of the
+   *  webview: WebKitGTK's getUserMedia stalls after the first frame. */
+  nativeCamera: boolean
 }
 
 const DESKTOP_CAPS: Capabilities = {
@@ -66,6 +69,7 @@ const DESKTOP_CAPS: Capabilities = {
   updateCheck: true,
   healthBanner: true,
   tagManager: true,
+  nativeCamera: true,
 }
 
 const MOBILE_CAPS: Capabilities = {
@@ -81,6 +85,7 @@ const MOBILE_CAPS: Capabilities = {
   updateCheck: false,
   healthBanner: false,
   tagManager: false,
+  nativeCamera: false,
 }
 
 export const caps: Capabilities =
@@ -89,7 +94,7 @@ export const caps: Capabilities =
     : runtime === 'desktop'
       ? DESKTOP_CAPS
       : // Web app: like desktop minus the native shell paths.
-        { ...DESKTOP_CAPS, shellPaths: false, healthBanner: false }
+        { ...DESKTOP_CAPS, shellPaths: false, healthBanner: false, nativeCamera: false }
 
 /** Media URL resolver: on mobile, media lives behind the Rust `media://`
  *  streaming protocol (P2); elsewhere it's backend HTTP endpoints. */

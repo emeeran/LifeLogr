@@ -72,7 +72,7 @@ The **uuid is the join key**; integer ids never cross the wire.
 | `GET /sync/changes?cursor=<ts>&entities=…` | yes | delta pull (below) |
 | `POST /sync/push` | yes | outbox drain (below) |
 | `POST /sync/media/pull` | yes | `{uuid, offset, length}` → chunk + sha256 (1 MiB, resumable) |
-| `POST /sync/media/push` | yes | `{uuid, meta, offset, chunk_b64, sha256}` |
+| `POST /sync/media/push` | yes | `{uuid, meta, offset, chunk_b64, chunk_sha256}` — `meta` (first chunk) names the parent by `entry_uuid` or `note_uuid` |
 | `POST /sync/media/manifest` | yes | `{after_id?, limit?}` → `{items, next_after_id}` — id-keyed pages of `{uuid, storage_path, size, media_type}`; the phone pages until `next_after_id` is null |
 | `GET /sync/bootstrap/manifest` | yes | first-sync counts per entity (D9) |
 | `GET /sync/bootstrap/{entity}?offset=&limit=` | yes | paginated logical dump |

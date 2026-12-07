@@ -1,4 +1,5 @@
 import { request, textRequest, UPLOAD_TIMEOUT_MS, API_ORIGIN } from './client'
+import { urlOr } from '../utils/runtime'
 import type { JobStartResponse } from './backup'
 import type {
   NoteResponse,
@@ -222,7 +223,11 @@ export const notesApi = {
   },
 
   mediaFileUrl(noteId: number, mediaId: number): string {
-    return `${API_ORIGIN}/api/v1/notes/${noteId}/media/${mediaId}/file`
+    // Mobile: the Rust media:// protocol's /note/{id} route.
+    return urlOr(
+      `http://media.localhost/note/${mediaId}`,
+      `${API_ORIGIN}/api/v1/notes/${noteId}/media/${mediaId}/file`,
+    )
   },
 
   // ── Notes import / export ──

@@ -3,8 +3,15 @@
  * CameraCapture: live webcam preview → snapshot → review → emit a JPEG File.
  *
  * Mounted with `v-if` while open (see composables/useCameraCapture.ts); the
- * camera stream is stopped on unmount so the webcam light goes off as soon as
- * the dialog closes. Phones never mount this: they use the system camera app.
+ * camera is released on unmount so the webcam light goes off as soon as the
+ * dialog closes. Phones never mount this: they use the system camera app.
+ *
+ * Two sources, one UI:
+ * - desktop (`caps.nativeCamera`): the backend runs the webcam
+ *   (api/camera.ts); the preview is its MJPEG stream in an <img> and the
+ *   photo is its newest frame. WebKitGTK's getUserMedia delivers one frame
+ *   and then stalls, which showed as a frozen still.
+ * - web: getUserMedia into a <video>; the photo is drawn from it.
  *
  * Keys: Space/Enter takes the photo (or confirms the review), Esc closes.
  */
@@ -12,6 +19,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Camera, RefreshCw, SwitchCamera, Timer, X, Check, ImageUp, Loader } from 'lucide-vue-next'
 import { useModalFocus } from '../../composables/useModalFocus'
 import { photoFilename } from '../../composables/useCameraCapture'
+import { cameraApi } from '../../api/camera'
+import { caps } from '../../utils/runtime'
+import { errorMessage } from '../../utils/errorMessage'
 
 const emit = defineEmits<{
   captured: [file: File]
@@ -20,17 +30,25 @@ const emit = defineEmits<{
   fallback: []
 }>()
 
+interface Device {
+  id: string
+  label: string
+}
+
+const native = caps.nativeCamera
 type Phase = 'starting' | 'live' | 'countdown' | 'review' | 'error'
 const phase = ref<Phase>('starting')
 const errorText = ref('')
 const video = ref<HTMLVideoElement | null>(null)
-const devices = ref<MediaDeviceInfo[]>([])
+const streamSrc = ref<string | null>(null)
+const devices = ref<Device[]>([])
 const deviceIndex = ref(0)
 const selfTimer = ref(false)
 const countdown = ref(0)
 const reviewUrl = ref<string | null>(null)
 const busy = ref(false)
 let stream: MediaStream | null = null
+let nativeToken: string | null = null
 let reviewBlob: Blob | null = null
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 let unmounted = false
@@ -40,9 +58,19 @@ function bindContainer(el: unknown) {
   modal.container.value = (el as HTMLElement | null) ?? null
 }
 
-function stopStream() {
+/** Release the camera. `releaseNative` is false while switching devices
+ *  (the backend swaps them itself on the next start). */
+function stopStream(releaseNative = true) {
   stream?.getTracks().forEach((t) => t.stop())
   stream = null
+  // Dropping the <img> src closes the MJPEG connection.
+  streamSrc.value = null
+  if (native && nativeToken && releaseNative) {
+    cameraApi.stop().catch((e: unknown) => {
+      console.warn('[CameraCapture] camera stop failed:', e)
+    })
+  }
+  if (releaseNative) nativeToken = null
 }
 
 function describeError(e: unknown): string {
@@ -56,39 +84,58 @@ function describeError(e: unknown): string {
   return 'The camera could not be started.'
 }
 
+async function startNative(deviceId?: string) {
+  const session = await cameraApi.start(deviceId)
+  if (unmounted) {
+    await cameraApi.stop()
+    return
+  }
+  nativeToken = session.token
+  devices.value = session.devices.map((d) => ({ id: d.id, label: d.name }))
+  const i = devices.value.findIndex((d) => d.id === session.device.id)
+  deviceIndex.value = i >= 0 ? i : 0
+  streamSrc.value = cameraApi.streamUrl(session.token)
+}
+
+async function startWebview(deviceId?: string) {
+  const s = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+  })
+  if (unmounted) {
+    s.getTracks().forEach((t) => t.stop())
+    return
+  }
+  stream = s
+  if (video.value) {
+    video.value.srcObject = s
+    await video.value.play().catch((e: unknown) => {
+      console.warn('[CameraCapture] video.play() failed:', e)
+    })
+  }
+  // Labels/ids are only populated once permission was granted.
+  if (!devices.value.length) {
+    const all = await navigator.mediaDevices.enumerateDevices()
+    devices.value = all
+      .filter((d) => d.kind === 'videoinput')
+      .map((d) => ({ id: d.deviceId, label: d.label }))
+    const current = s.getVideoTracks()[0]?.getSettings().deviceId
+    const i = devices.value.findIndex((d) => d.id === current)
+    deviceIndex.value = i >= 0 ? i : 0
+  }
+}
+
 async function start(deviceId?: string) {
-  stopStream()
+  stopStream(!native || !deviceId)
   phase.value = 'starting'
   try {
-    const s = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: deviceId
-        ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-        : { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
-    if (unmounted) {
-      s.getTracks().forEach((t) => t.stop())
-      return
-    }
-    stream = s
-    if (video.value) {
-      video.value.srcObject = s
-      await video.value.play().catch((e: unknown) => {
-        console.warn('[CameraCapture] video.play() failed:', e)
-      })
-    }
-    phase.value = 'live'
-    // Labels/ids are only populated once permission was granted.
-    if (!devices.value.length) {
-      const all = await navigator.mediaDevices.enumerateDevices()
-      devices.value = all.filter((d) => d.kind === 'videoinput')
-      const current = s.getVideoTracks()[0]?.getSettings().deviceId
-      const i = devices.value.findIndex((d) => d.deviceId === current)
-      deviceIndex.value = i >= 0 ? i : 0
-    }
+    await (native ? startNative(deviceId) : startWebview(deviceId))
+    if (!unmounted) phase.value = 'live'
   } catch (e: unknown) {
-    console.warn('[CameraCapture] getUserMedia failed:', e)
-    errorText.value = describeError(e)
+    console.warn('[CameraCapture] camera start failed:', e)
+    errorText.value = native ? errorMessage(e) : describeError(e)
     phase.value = 'error'
   }
 }
@@ -96,43 +143,52 @@ async function start(deviceId?: string) {
 function switchCamera() {
   if (devices.value.length < 2) return
   deviceIndex.value = (deviceIndex.value + 1) % devices.value.length
-  void start(devices.value[deviceIndex.value].deviceId)
+  void start(devices.value[deviceIndex.value].id)
 }
 
 const currentLabel = computed(() => devices.value[deviceIndex.value]?.label || '')
 
-function snap() {
-  const v = video.value
-  if (!v || !v.videoWidth) return
-  const canvas = document.createElement('canvas')
-  canvas.width = v.videoWidth
-  canvas.height = v.videoHeight
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
+function showReview(blob: Blob) {
+  reviewBlob = blob
+  if (reviewUrl.value) URL.revokeObjectURL(reviewUrl.value)
+  reviewUrl.value = URL.createObjectURL(blob)
+  phase.value = 'review'
+}
+
+function captureFailed(e?: unknown) {
+  if (e) console.warn('[CameraCapture] capture failed:', e)
+  errorText.value = 'The photo could not be captured.'
+  phase.value = 'error'
+}
+
+async function snap() {
   busy.value = true
-  canvas.toBlob(
-    (blob) => {
-      busy.value = false
-      if (!blob) {
-        errorText.value = 'The photo could not be captured.'
-        phase.value = 'error'
-        return
-      }
-      reviewBlob = blob
-      if (reviewUrl.value) URL.revokeObjectURL(reviewUrl.value)
-      reviewUrl.value = URL.createObjectURL(blob)
-      phase.value = 'review'
-    },
-    'image/jpeg',
-    0.92,
-  )
+  try {
+    if (native) {
+      if (!nativeToken) return
+      showReview(await cameraApi.snapshot(nativeToken))
+      return
+    }
+    const v = video.value
+    if (!v || !v.videoWidth) return
+    const canvas = document.createElement('canvas')
+    canvas.width = v.videoWidth
+    canvas.height = v.videoHeight
+    canvas.getContext('2d')?.drawImage(v, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.92))
+    if (blob) showReview(blob)
+    else captureFailed()
+  } catch (e: unknown) {
+    captureFailed(e)
+  } finally {
+    busy.value = false
+  }
 }
 
 function shoot() {
-  if (phase.value !== 'live') return
+  if (phase.value !== 'live' || busy.value) return
   if (!selfTimer.value) {
-    snap()
+    void snap()
     return
   }
   phase.value = 'countdown'
@@ -142,7 +198,7 @@ function shoot() {
     if (countdown.value <= 0) {
       clearCountdown()
       phase.value = 'live'
-      snap()
+      void snap()
     }
   }, 1000)
 }
@@ -156,8 +212,9 @@ function retake() {
   if (reviewUrl.value) URL.revokeObjectURL(reviewUrl.value)
   reviewUrl.value = null
   reviewBlob = null
-  phase.value = stream ? 'live' : 'starting'
-  if (!stream) void start(devices.value[deviceIndex.value]?.deviceId)
+  const running = native ? !!nativeToken : !!stream
+  phase.value = running ? 'live' : 'starting'
+  if (!running) void start(devices.value[deviceIndex.value]?.id)
 }
 
 function usePhoto() {
@@ -226,6 +283,7 @@ onUnmounted(() => {
 
       <div class="relative bg-black aspect-video flex items-center justify-center">
         <video
+          v-if="!native"
           v-show="phase === 'live' || phase === 'countdown' || phase === 'starting'"
           ref="video"
           class="w-full h-full object-contain"
@@ -233,6 +291,12 @@ onUnmounted(() => {
           muted
           playsinline
           aria-label="Camera preview"
+        />
+        <img
+          v-else-if="streamSrc && (phase === 'live' || phase === 'countdown')"
+          :src="streamSrc"
+          alt="Camera preview"
+          class="w-full h-full object-contain"
         />
         <img
           v-if="phase === 'review' && reviewUrl"
@@ -262,7 +326,7 @@ onUnmounted(() => {
           <div class="flex gap-2">
             <button
               class="px-3 py-1.5 rounded bg-white/10 text-white text-[12px] hover:bg-white/20 cursor-pointer inline-flex items-center gap-1.5"
-              @click="start(devices[deviceIndex]?.deviceId)"
+              @click="start(devices[deviceIndex]?.id)"
             >
               <RefreshCw :size="12" /> Try again
             </button>

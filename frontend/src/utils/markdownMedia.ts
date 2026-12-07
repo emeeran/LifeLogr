@@ -185,7 +185,12 @@ export function applyMediaSize(
   // The preview renders downsized media from `/api/v1/media/<id>/thumb`
   // (BLANK-4); the body token is always the `/file` URL, so match — and
   // rewrite — through the file URL the thumb was derived from.
-  const bodyBare = bare.replace(/\/thumb$/, '/file')
+  // Phone photos sit in the body as /api/v1/media/u/<uuid>/file but render
+  // from an absolute (desktop) or media.localhost (phone) src.
+  const portable = /\/(?:api\/v1\/media\/)?u\/([0-9a-f]{32})(?:\/(?:file|thumb))?$/i.exec(bare)
+  const bodyBare = portable
+    ? `/api/v1/media/u/${portable[1]}/file`
+    : bare.replace(/\/thumb$/, '/file')
   const sized = (tail: string | undefined) =>
     withSizeParams(`${bodyBare}${tail ?? ''}`, w, h)
   let changed = false

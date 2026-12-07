@@ -99,6 +99,7 @@ import { noteSavePayload } from '../../utils/noteEditorDiff'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
 import { useUiStore } from '../../stores/ui'
+import { portableMediaUrl } from '../../utils/markdown'
 import type {
   NoteResponse,
   NoteFolderResponse,
@@ -545,7 +546,8 @@ const { embedFile, handleDroppedPaths: embedDroppedPaths } =
     upload: (file) => notesApi.uploadMedia(props.note.id, file),
     uploadFromPath: (path) =>
       notesApi.uploadMediaFromPath(props.note.id, path),
-    fileUrl: (media) => notesApi.mediaFileUrl(props.note.id, media.id),
+    fileUrl: (media) =>
+      portableMediaUrl(media.uuid) ?? notesApi.mediaFileUrl(props.note.id, media.id),
     runOcr,
     // Notes only flip to preview for image embeds; the journal flips on any
     // embed — genuine drift between the editors, preserved per editor.

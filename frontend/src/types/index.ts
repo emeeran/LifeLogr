@@ -245,6 +245,8 @@ export interface NoteEncryptionStatusResponse {
 
 export interface NoteMediaResponse {
   id: number
+  /** Sync uuid — set by the phone's local store (desktop responses omit it). */
+  uuid?: string
   note_id: number
   filename: string
   media_type: string
@@ -255,6 +257,8 @@ export interface NoteMediaResponse {
 
 export interface MediaResponse {
   id: number
+  /** Sync uuid — set by the phone's local store (desktop responses omit it). */
+  uuid?: string
   entry_id: number
   filename: string
   media_type: string

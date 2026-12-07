@@ -9,6 +9,22 @@ offline at any time.
 
 ---
 
+## [0.25.1] — 2026-12-08
+
+### Fixed
+- **Phone: photos taken in an entry or note are inserted again.** The capture used to fail
+  with "command media upload not found". Photos are now stored on the phone, shown
+  immediately, and sent to the desktop on the next sync, for journal entries and for
+  notes.
+- **Desktop: the Take-a-photo preview is live.** It used to freeze on the first frame and
+  so behaved like an automatic capture. The webcam is now read by the local backend
+  (`ffmpeg`, now a `.deb` dependency), and the shutter takes the current frame.
+
+### Changed
+- The Android app icon's tile is now dark teal.
+
+---
+
 ## [0.25.0] — 2026-12-07
 
 ### Added

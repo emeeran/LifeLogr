@@ -192,3 +192,17 @@ describe('applyMediaSize', () => {
     expect(m?.[1]).toBe(url)
   })
 })
+
+describe('applyMediaSize — portable phone photos', () => {
+  const uuid = 'cd'.repeat(16)
+  const body = `![p](/api/v1/media/u/${uuid}/file)`
+  it.each([
+    `http://127.0.0.1:18765/api/v1/media/u/${uuid}/thumb?w=1&h=1`,
+    `http://media.localhost/u/${uuid}?w=1&h=1`,
+  ])('resizes the body token from the rendered src %s', (src) => {
+    expect(applyMediaSize(body, src, 400, 300)).toBe(
+      `![p](/api/v1/media/u/${uuid}/file?w=400&h=300)`,
+    )
+  })
+})
+

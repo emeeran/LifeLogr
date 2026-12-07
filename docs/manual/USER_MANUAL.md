@@ -4,7 +4,7 @@
 > Your data stays on your machine. AI runs locally via Ollama by default; OCR via
 > Tesseract. Cloud AI and cloud backup are strictly opt-in.
 
-*Version 0.25.0*
+*Version 0.25.1*
 
 ---
 
@@ -48,7 +48,7 @@
 ### Install the desktop app (Tauri)
 A native window with everything bundled. **Required if you want screen-snipping.**
 ```bash
-sudo dpkg -i LifeLogr_0.25.0_amd64.deb
+sudo dpkg -i LifeLogr_0.25.1_amd64.deb
 sudo apt-get install -f
 ```
 Launch **LifeLogr** from your app menu.
@@ -57,7 +57,7 @@ Launch **LifeLogr** from your app menu.
 Lighter; the backend serves the app and you use it in a browser tab. The Python
 virtualenv is built on your machine during install (needs network).
 ```bash
-sudo dpkg -i lifelogr-web_0.25.0_amd64.deb
+sudo dpkg -i lifelogr-web_0.25.1_amd64.deb
 sudo apt-get install -f
 ```
 Launch **LifeLogr** from your app menu (or run `lifelogr`). It opens a browser tab on
@@ -283,15 +283,19 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 ### Take a photo (Journal & Notes)
 - Click the **📷 camera** button: in the Journal it sits in the bottom bar next to the
   paperclip; in Notes it's in the Formatting toolbar (and in the phone's format strip).
-- **Desktop & web:** a camera window opens with a live webcam preview. Press the shutter
+- **Desktop & web:** a camera window opens with a live webcam preview (on the desktop
+  app the webcam is read by the local backend through `ffmpeg`, which the `.deb`
+  installs). Press the shutter
   (or **Space**), check the shot, then **Insert photo** or **Retake**. The **3s** toggle
   adds a self-timer; **Switch camera** appears when more than one webcam is connected.
   If the webcam can't be opened, choose **From file** to pick an existing photo.
-- **Phone:** the system camera app opens; the photo you keep is inserted.
+- **Phone:** the system camera app opens; the photo you keep is inserted. It is stored
+  on the phone and shows right away; the next sync sends it to the desktop, where it
+  appears in the same entry or note.
 - The photo is embedded inline like any uploaded image (OCR included). A new journal
   entry is saved first; in an **encrypted** entry the photo becomes an attachment.
-- Nothing leaves your device: frames stay in the app, and the webcam turns off as soon
-  as the window closes.
+- Nothing leaves your devices: frames stay in memory, and the webcam turns off as soon
+  as the window closes (or after 20 seconds with no preview open).
 
 ### Web-clip (both builds)
 - Click the **🌐 globe** button and enter a URL.

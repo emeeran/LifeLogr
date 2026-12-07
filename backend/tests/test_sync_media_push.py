@@ -406,3 +406,85 @@ async def test_push_ocr_skips_oversize_dimensions(
     assert result["status"] == "stored"
     assert "ocr_text" not in result
     assert not calls, "the pixel-budget guard must skip Tesseract entirely"
+
+
+async def _seed_note(db_session: AsyncSession, note_uuid: str) -> int:
+    from app.models.note import Note
+
+    note = Note(title="phone note", body="b", uuid=note_uuid, created_at=_BASE, updated_at=_BASE)
+    db_session.add(note)
+    await db_session.flush()
+    return note.id
+
+
+def _note_meta(note_uuid: str, data: bytes) -> dict:
+    meta = _meta("", data)
+    del meta["entry_uuid"]
+    meta["note_uuid"] = note_uuid
+    return meta
+
+
+async def test_push_stores_note_media_with_the_phone_uuid(db_session: AsyncSession) -> None:
+    """A photo taken in a phone note lands as NoteMedia carrying the phone's
+    uuid (so the body's /api/v1/media/u/<uuid>/file resolves), and a retry
+    answers duplicate instead of storing it twice."""
+    from app.models.note_media import NoteMedia
+
+    note_uuid = secrets.token_hex(16)
+    media_uuid = secrets.token_hex(16)
+    note_id = await _seed_note(db_session, note_uuid)
+    data = _png_bytes()
+
+    stored = await sync_service.media_push(
+        db_session, _chunk_payload(media_uuid, 0, data, _note_meta(note_uuid, data))
+    )
+    assert stored["status"] == "stored"
+    row = (
+        await db_session.execute(select(NoteMedia).where(NoteMedia.uuid == media_uuid))
+    ).scalar_one()
+    assert row.note_id == note_id
+    assert stored["id"] == row.id
+    again = await sync_service.media_push(
+        db_session, _chunk_payload(media_uuid, 0, data, _note_meta(note_uuid, data))
+    )
+    assert again == {"status": "duplicate", "id": row.id}
+
+
+async def test_push_requires_a_synced_note(db_session: AsyncSession) -> None:
+    media_uuid = secrets.token_hex(16)
+    data = _png_bytes()
+    with pytest.raises(sync_service.SyncError) as exc:
+        await sync_service.media_push(
+            db_session,
+            _chunk_payload(media_uuid, 0, data, _note_meta(secrets.token_hex(16), data)),
+        )
+    assert exc.value.status == 409
+    assert "push the note first" in exc.value.detail
+
+
+async def test_media_by_uuid_route_serves_entry_and_note_media(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """/api/v1/media/u/<uuid>/file (the form phone bodies embed) serves both
+    entry and note media; unknown uuids are 404."""
+    entry_uuid, note_uuid = secrets.token_hex(16), secrets.token_hex(16)
+    await _seed_entry(db_session, entry_uuid)
+    await _seed_note(db_session, note_uuid)
+    data = _png_bytes()
+    e_media, n_media = secrets.token_hex(16), secrets.token_hex(16)
+    await sync_service.media_push(
+        db_session, _chunk_payload(e_media, 0, data, _meta(entry_uuid, data))
+    )
+    await sync_service.media_push(
+        db_session, _chunk_payload(n_media, 0, data, _note_meta(note_uuid, data))
+    )
+    await db_session.commit()
+
+    for media_uuid in (e_media, n_media):
+        r = await client.get(f"/api/v1/media/u/{media_uuid}/file")
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith("image/")
+        assert len(r.content) > 0
+        t = await client.get(f"/api/v1/media/u/{media_uuid}/thumb")
+        assert t.status_code == 200
+    assert (await client.get(f"/api/v1/media/u/{secrets.token_hex(16)}/file")).status_code == 404

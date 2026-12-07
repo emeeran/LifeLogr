@@ -445,7 +445,7 @@ CREATE TABLE IF NOT EXISTS media_files (
     size         INTEGER NOT NULL,
     storage_path TEXT NOT NULL,             -- desktop-relative layout: <type>/<uuid>.<ext>
     media_type   TEXT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'missing',  -- missing|ready
+    status       TEXT NOT NULL DEFAULT 'missing',  -- missing|ready (pulled) · upload|local (phone capture: queued|sent)
     local_path   TEXT,
     updated_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

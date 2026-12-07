@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderMarkdown } from './markdown'
+import { portableMediaUrl, renderMarkdown } from './markdown'
 
 describe('renderMarkdown() — the shared pipeline', () => {
   it('renders GFM-style markdown (gfm + breaks are on)', () => {
@@ -64,3 +64,21 @@ describe('renderMarkdown() — the shared pipeline', () => {
     expect(html).toContain('src="/api/v1/notes/1/media/2/file"')
   })
 })
+
+describe('portable (phone-captured) media URLs', () => {
+  const uuid = 'ab'.repeat(16)
+
+  it('portableMediaUrl builds the uuid form, and rejects anything else', () => {
+    expect(portableMediaUrl(uuid)).toBe(`/api/v1/media/u/${uuid}/file`)
+    expect(portableMediaUrl(undefined)).toBeNull()
+    expect(portableMediaUrl('../etc')).toBeNull()
+  })
+
+  it('renders through the backend thumb on desktop/web, keeping the size query', () => {
+    const html = renderMarkdown(`![p](/api/v1/media/u/${uuid}/file?w=480&h=320)`)
+    expect(html).toContain(`/api/v1/media/u/${uuid}/thumb?w=480&amp;h=320"`)
+    const wide = renderMarkdown(`![p](/api/v1/media/u/${uuid}/file?w=900&h=600)`)
+    expect(wide).toContain(`/api/v1/media/u/${uuid}/file?w=900`)
+  })
+})
+

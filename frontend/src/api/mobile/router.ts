@@ -13,7 +13,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { ApiError, type RequestOptions } from '../client'
 import { notAvailableOnMobile, toApiError } from './errors'
-import { formDataToUpload } from './files'
+import { bytesToBase64, formDataToUpload } from './files'
 
 // ---------------------------------------------------------------------------
 // Handlers — media + recordings (P2: uploads arrive as bytes via files.ts)
@@ -28,7 +28,7 @@ const uploadMedia: Handler = async ({ body, query }) => {
     entryId: num(query.get('entry_id') ?? fields.entry_id ?? '0'),
     filename: file.filename,
     mime: file.mime,
-    bytes: file.bytes,
+    dataB64: bytesToBase64(file.bytes),
     caption: fields.caption ?? null,
   })
 }
@@ -78,7 +78,7 @@ const uploadNoteMedia: Handler = async ({ params, body }) => {
     noteId: num(params.id),
     filename: file.filename,
     mime: file.mime,
-    bytes: file.bytes,
+    dataB64: bytesToBase64(file.bytes),
   })
 }
 

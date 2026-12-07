@@ -31,6 +31,18 @@ export async function formDataToUpload(
   return { files, fields }
 }
 
+/** Base64 for the IPC boundary: a JSON number array would be ~4× the
+ *  bytes for a phone photo. Chunked so String.fromCharCode never gets
+ *  more arguments than the engine allows. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let bin = ''
+  const step = 0x8000
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step))
+  }
+  return btoa(bin)
+}
+
 /** Rehydrate a binary command response as a Blob (P2: media/file reads). */
 export function bytesToBlob(bytes: Uint8Array, mime: string): Blob {
   return new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime })

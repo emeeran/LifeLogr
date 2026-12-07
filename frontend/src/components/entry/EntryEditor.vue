@@ -111,6 +111,7 @@ import EntryRecordings from '../recordings/EntryRecordings.vue'
 import FloatingPlayback from '../recordings/FloatingPlayback.vue'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
+import { portableMediaUrl } from '../../utils/markdown'
 
 const toast = useToastStore()
 
@@ -1149,7 +1150,7 @@ const { embedFile: embedMediaFile, handleDroppedPaths: embedDroppedPaths } =
     applyText: applyToSelection,
     upload: (file) => mediaApi.upload(ui.editingEntryId!, file),
     uploadFromPath: (path) => mediaApi.uploadFromPath(ui.editingEntryId!, path),
-    fileUrl: (media) => mediaApi.fileUrl(media.id),
+    fileUrl: (media) => portableMediaUrl(media.uuid) ?? mediaApi.fileUrl(media.id),
     runOcr: runEntryOcr,
     // The journal flips to preview on any embed (image, audio, video, link).
     showPreview: () => {

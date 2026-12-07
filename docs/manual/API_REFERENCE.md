@@ -19,21 +19,22 @@ Base URL: `http://localhost:8000/api/v1`
 4. [Tags](#tags)
 5. [Templates](#templates)
 6. [Media](#media)
-7. [Recordings](#recordings)
-8. [Video Notes](#video-notes)
-9. [Search](#search)
-10. [AI](#ai)
-11. [AI Providers](#ai-providers)
-12. [Prompts](#prompts)
-13. [Encryption](#encryption)
-14. [Export](#export)
-15. [Backup & Cloud Providers](#backup--cloud-providers)
-16. [Sync](#sync)
-17. [Context](#context)
-18. [Jobs](#jobs)
-19. [System](#system)
-20. [Settings](#settings)
-21. [Error Responses](#error-responses)
+7. [Camera](#camera)
+8. [Recordings](#recordings)
+9. [Video Notes](#video-notes)
+10. [Search](#search)
+11. [AI](#ai)
+12. [AI Providers](#ai-providers)
+13. [Prompts](#prompts)
+14. [Encryption](#encryption)
+15. [Export](#export)
+16. [Backup & Cloud Providers](#backup--cloud-providers)
+17. [Sync](#sync)
+18. [Context](#context)
+19. [Jobs](#jobs)
+20. [System](#system)
+21. [Settings](#settings)
+22. [Error Responses](#error-responses)
 
 ---
 
@@ -248,6 +249,8 @@ Tags are **shared** across entries and notes.
 | `GET` | `/media/{media_id}` | Media metadata |
 | `GET` | `/media/{media_id}/file` | Download the binary |
 | `GET` | `/media/{media_id}/thumb` | Cached thumbnail (≤640 px WebP; encrypted items are served decrypted from an encrypted `.webp.llm1` sibling). The UI uses this for the lightbox ≤ 2× viewport and rewrites markdown `/file` images to it |
+| `GET` | `/media/u/{uuid}/file` | Entry **or note** media by its sync uuid (range support). Photos taken on the phone are embedded in bodies as this path, because the phone can't know the desktop's ids when it writes the body |
+| `GET` | `/media/u/{uuid}/thumb` | Thumbnail by uuid (note media has no thumbnail; serves the file) |
 | `POST` | `/media/{media_id}/ocr` | OCR an image (`?lang=eng`) |
 | `DELETE` | `/media/{media_id}` | Delete media (cleans up the file) |
 
@@ -283,6 +286,23 @@ language). The note-image endpoint `POST /notes/{note_id}/media/{media_id}/ocr` 
 identically. Images are stored as WebP; OCR runs locally via **Tesseract** (never leaves
 the device). Returns HTTP 400 for an unsupported language code, or HTTP 500 with an
 install hint if Tesseract or the requested language pack is missing.
+
+---
+
+## Camera
+
+Desktop webcam capture for **Take a photo**. WebKitGTK's `getUserMedia`
+preview freezes after a frame or two, so the backend runs `ffmpeg` (V4L2 →
+MJPEG) and the SPA shows the stream in an `<img>`. Frames stay in memory; only
+the inserted photo is uploaded (through `/media` or `/notes/{id}/media`).
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/camera/devices` | V4L2 capture devices → `[{id, name}]` |
+| `POST` | `/camera/start` | Form `device?` → `{token, device, devices}`; strict-origin guarded. `503` if no camera, `ffmpeg` is missing, or the device is busy |
+| `GET` | `/camera/stream?token=` | Live preview, `multipart/x-mixed-replace` MJPEG |
+| `GET` | `/camera/snapshot?token=` | The newest frame, `image/jpeg` |
+| `POST` | `/camera/stop` | Stop capture (also stops by itself after 20 s with no viewer) |
 
 ---
 
@@ -561,6 +581,7 @@ readable crosses the LAN:
 | `POST` | `/sync/changes` | Delta pull since a cursor — body (inside the envelope): `{ "cursor", "entity" }` |
 | `POST` | `/sync/push` | Apply phone-side changes (`{ "changes": [...] }`) → `{ "results" }` |
 | `POST` | `/sync/media/manifest` | Manifest of media blobs to pull |
+| `POST` | `/sync/media/push` | Phone → desktop chunked upload of a phone capture: `{uuid, offset, chunk_b64, chunk_sha256, meta?}`; the first chunk's `meta` carries `entry_uuid` **or** `note_uuid`, `size`, `sha256`, `filename`, `mime`, `caption?`. → `partial` / `stored` / `duplicate` (with the desktop `id`). `409` if the parent entry/note isn't on the desktop yet (the phone retries after its next outbox drain) |
 | `POST` | `/sync/bootstrap/manifest` | Per-entity row counts + the starting cursor |
 | `POST` | `/sync/bootstrap/{entity}` | Full rows for one entity (offset/limit paged) |
 | `POST` | `/sync/secret/media` | The media encryption key, sealed |

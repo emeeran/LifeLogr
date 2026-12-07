@@ -65,8 +65,9 @@ PAIRING_WINDOW_MINUTES = 60
 async def _sync_note_tags(db: AsyncSession, note_id: int, tag_ids: list[int]) -> None:
     """Replace a note's tag associations (the notes save path's rule)."""
     await db.execute(
-        text("DELETE FROM note_tags WHERE note_id = :nid AND tag_id NOT IN :tids")
-        .bindparams(bindparam("tids", expanding=True)),
+        text("DELETE FROM note_tags WHERE note_id = :nid AND tag_id NOT IN :tids").bindparams(
+            bindparam("tids", expanding=True)
+        ),
         {"nid": note_id, "tids": tag_ids or [-1]},
     )
     for tid in tag_ids:
@@ -105,9 +106,7 @@ class SyncError(Exception):
 
 def derive_pairing_secret(code: str, salt_hex: str) -> bytes:
     """P = PBKDF2-HMAC-SHA256(code, salt, 600k) — 32 bytes, both sides compute."""
-    return hashlib.pbkdf2_hmac(
-        "sha256", code.encode(), bytes.fromhex(salt_hex), PBKDF2_ITERATIONS
-    )
+    return hashlib.pbkdf2_hmac("sha256", code.encode(), bytes.fromhex(salt_hex), PBKDF2_ITERATIONS)
 
 
 def proof_of(secret: bytes, message: str) -> str:
@@ -314,9 +313,13 @@ async def pair_confirm(db: AsyncSession, pairing_id: str, code: str, proof: str)
     return {"device_id": device.id, "kdf_confirmation": proof_of(secret, "confirmed")}
 
 
-async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, proof: str) -> dict[str, Any]:
+async def session_open(
+    db: AsyncSession, device_id: int, client_nonce_b64: str, proof: str
+) -> dict[str, Any]:
     _sweep_expired()
-    device = (await db.execute(select(SyncDevice).where(SyncDevice.id == device_id))).scalar_one_or_none()
+    device = (
+        await db.execute(select(SyncDevice).where(SyncDevice.id == device_id))
+    ).scalar_one_or_none()
     if device is None or device.revoked_at is not None:
         raise SyncError(401, "unknown or revoked device")
     secret = bytes.fromhex(device.pairing_verifier)
@@ -341,15 +344,11 @@ async def session_open(db: AsyncSession, device_id: int, client_nonce_b64: str, 
     return {
         "session_id": session_id,
         "server_nonce": base64.b64encode(server_nonce).decode(),
-        "expires_at": (
-            datetime.now(UTC) + timedelta(minutes=SESSION_TTL_MINUTES)
-        ).isoformat(),
+        "expires_at": (datetime.now(UTC) + timedelta(minutes=SESSION_TTL_MINUTES)).isoformat(),
     }
 
 
-async def validate_session(
-    db: AsyncSession, session_id: str
-) -> tuple[dict[str, Any], SyncDevice]:
+async def validate_session(db: AsyncSession, session_id: str) -> tuple[dict[str, Any], SyncDevice]:
     """Cheap pre-body session check (401 before any request body is read).
 
     ``open_session_envelope`` still enforces the counter/replay guard once
@@ -360,7 +359,9 @@ async def validate_session(
     if sess is None or time.monotonic() > sess["expires"]:
         _sessions.pop(session_id, None)
         raise SyncError(401, "session expired — reopen")
-    device = (await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))).scalar_one()
+    device = (
+        await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))
+    ).scalar_one()
     if device.revoked_at is not None:
         _sessions.pop(session_id, None)
         raise SyncError(401, "device revoked")
@@ -380,7 +381,9 @@ async def open_session_envelope(
     if sess is None or time.monotonic() > sess["expires"]:
         _sessions.pop(session_id, None)
         raise SyncError(401, "session expired — reopen")
-    device = (await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))).scalar_one()
+    device = (
+        await db.execute(select(SyncDevice).where(SyncDevice.id == sess["device_id"]))
+    ).scalar_one()
     if device.revoked_at is not None:
         _sessions.pop(session_id, None)
         raise SyncError(401, "device revoked")
@@ -411,7 +414,9 @@ def seal_response(session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 async def revoke_device(db: AsyncSession, device_id: int) -> None:
-    device = (await db.execute(select(SyncDevice).where(SyncDevice.id == device_id))).scalar_one_or_none()
+    device = (
+        await db.execute(select(SyncDevice).where(SyncDevice.id == device_id))
+    ).scalar_one_or_none()
     if device is None:
         raise SyncError(404, "unknown device")
     device.revoked_at = datetime.now(UTC).replace(tzinfo=None)
@@ -529,12 +534,15 @@ def _keyset_condition(entity: str, keys: tuple[str, ...]) -> str:
     terms = []
     for i, col in enumerate(keys):
         equals = " AND ".join(f"{entity}.{keys[j]} = :k{j}" for j in range(i))
-        terms.append(f"({equals} AND {entity}.{col} > :k{i})" if equals else f"({entity}.{col} > :k{i})")
+        terms.append(
+            f"({equals} AND {entity}.{col} > :k{i})" if equals else f"({entity}.{col} > :k{i})"
+        )
     return f"({entity}.updated_at > :cur) OR ({entity}.updated_at = :cur AND {' OR '.join(terms)})"
 
 
-async def changes(db: AsyncSession, cursor: str, entity: str,
-                   tombstone_cursor: str = "") -> dict[str, Any]:
+async def changes(
+    db: AsyncSession, cursor: str, entity: str, tombstone_cursor: str = ""
+) -> dict[str, Any]:
     """All rows of `entity` after the cursor's (updated_at, key) + tombstones.
 
     Keyset pagination: order by ``(updated_at, tiebreaker)`` and resume
@@ -544,8 +552,12 @@ async def changes(db: AsyncSession, cursor: str, entity: str,
     max was never sent, permanently stranding it phone-side.
     """
     if entity in _RETIRED_ENTITIES:
-        return {"cursor": cursor, "items": [], "tombstones": [],
-                "tombstone_cursor": tombstone_cursor}
+        return {
+            "cursor": cursor,
+            "items": [],
+            "tombstones": [],
+            "tombstone_cursor": tombstone_cursor,
+        }
     model = _SYNC_TABLES.get(entity)
     if model is None:
         raise SyncError(400, f"unknown entity: {entity}")
@@ -565,14 +577,18 @@ async def changes(db: AsyncSession, cursor: str, entity: str,
     last_updated: str | None = None
     if entity in _RAW_PULL_TABLES:
         rows = (
-            await db.execute(
-                text(
-                    f"SELECT * FROM {entity} WHERE {entity}.uuid IS NOT NULL AND {condition} "
-                    f"ORDER BY {', '.join(order_cols)} LIMIT :lim"
-                ),  # noqa: S608 — entity/condition come from the whitelist above
-                {**params, "lim": _PAGE_SIZE},
+            (
+                await db.execute(
+                    text(
+                        f"SELECT * FROM {entity} WHERE {entity}.uuid IS NOT NULL AND {condition} "
+                        f"ORDER BY {', '.join(order_cols)} LIMIT :lim"
+                    ),  # noqa: S608 — entity/condition come from the whitelist above
+                    {**params, "lim": _PAGE_SIZE},
+                )
             )
-        ).mappings().all()
+            .mappings()
+            .all()
+        )
         # Raw values need none of the ORM type conversion: the junction has
         # only int/string columns and DATETIME comes back as the ISO text the
         # envelope wants anyway.
@@ -603,18 +619,18 @@ async def changes(db: AsyncSession, cursor: str, entity: str,
     # a raw column compare would strand the boundary row forever).
     tomb_cur = max(cursor, tombstone_cursor)
     tomb = (
-        await db.execute(
-            select(SyncTombstone)
-            .where(
-                text(
-                    "strftime('%Y-%m-%d %H:%M:%S', sync_tombstones.deleted_at) > :cur"
-                )
+        (
+            await db.execute(
+                select(SyncTombstone)
+                .where(text("strftime('%Y-%m-%d %H:%M:%S', sync_tombstones.deleted_at) > :cur"))
+                .order_by(SyncTombstone.deleted_at)
+                .limit(_TOMBSTONE_CAP)
+                .params({"cur": tomb_cur})
             )
-            .order_by(SyncTombstone.deleted_at)
-            .limit(_TOMBSTONE_CAP)
-            .params({"cur": tomb_cur})
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     tomb_items = [
         {"entity": t.entity, "uuid": t.uuid, "deleted_at": t.deleted_at.isoformat(sep=" ")}
         for t in tomb
@@ -627,8 +643,12 @@ async def changes(db: AsyncSession, cursor: str, entity: str,
     if items and last_updated:
         page_cursor = f"{last_updated}|" + ",".join(str(items[-1][k]) for k in keys)
     tomb_new = max((t["deleted_at"] for t in tomb_items), default="")
-    return {"cursor": str(page_cursor), "items": items, "tombstones": tomb_items,
-            "tombstone_cursor": str(tomb_new)}
+    return {
+        "cursor": str(page_cursor),
+        "items": items,
+        "tombstones": tomb_items,
+        "tombstone_cursor": str(tomb_new),
+    }
 
 
 async def media_manifest(
@@ -773,9 +793,13 @@ async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any
 
     # Idempotency gate first: a finished push answers duplicate, whatever
     # the phone sends afterwards (retry storms after a lost response).
-    existing = (
-        (await db.execute(select(Media).where(Media.uuid == media_uuid))).scalar_one_or_none()
-    )
+    existing: Any = (
+        await db.execute(select(Media).where(Media.uuid == media_uuid))
+    ).scalar_one_or_none()
+    if existing is None:
+        existing = (
+            await db.execute(select(NoteMedia).where(NoteMedia.uuid == media_uuid))
+        ).scalar_one_or_none()
     if existing is not None:
         result: dict[str, Any] = {"status": "duplicate", "id": existing.id}
         # A lost finalize response must not lose the OCR text: recompute it
@@ -796,13 +820,15 @@ async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any
         meta = payload.get("meta")
         if not isinstance(meta, dict):
             raise SyncError(400, "first chunk must carry the file meta")
-        entry_uuid = str(meta.get("entry_uuid", "")).lower()
+        # A photo belongs to a journal entry (entry_uuid) or a note (note_uuid).
+        entry_uuid = str(meta.get("entry_uuid", "") or "").lower()
+        note_uuid = str(meta.get("note_uuid", "") or "").lower()
         size = meta.get("size")
         file_sha = str(meta.get("sha256", ""))
         filename = str(meta.get("filename", ""))
         mime = str(meta.get("mime", ""))
-        if not _is_hex(entry_uuid, 32):
-            raise SyncError(400, "meta.entry_uuid must be 32 hex chars")
+        if not (_is_hex(entry_uuid, 32) or _is_hex(note_uuid, 32)):
+            raise SyncError(400, "meta.entry_uuid or meta.note_uuid must be 32 hex chars")
         if not isinstance(size, int) or size <= 0:
             raise SyncError(400, "meta.size must be a positive integer")
         # Cap the ANNOUNCED size up front: otherwise a phone can make the
@@ -810,7 +836,9 @@ async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any
         # pipeline's own cap ever runs (review: oversized pushes fill
         # staging storage).
         if size > settings.MAX_MEDIA_SIZE_BYTES:
-            raise SyncError(413, f"announced size exceeds the media cap ({settings.MAX_MEDIA_SIZE_BYTES} bytes)")
+            raise SyncError(
+                413, f"announced size exceeds the media cap ({settings.MAX_MEDIA_SIZE_BYTES} bytes)"
+            )
         if not _is_hex(file_sha, 64):
             raise SyncError(400, "meta.sha256 must be a 64-char hex digest")
         if not filename or not mime:
@@ -822,7 +850,8 @@ async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any
         meta_path.write_text(
             json.dumps(
                 {
-                    "entry_uuid": entry_uuid,
+                    "entry_uuid": entry_uuid if _is_hex(entry_uuid, 32) else "",
+                    "note_uuid": "" if _is_hex(entry_uuid, 32) else note_uuid,
                     "filename": filename,
                     "mime": mime,
                     "size": size,
@@ -853,26 +882,50 @@ async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any
     if hashlib.sha256(data).hexdigest() != str(meta["sha256"]):
         _discard_push_staging(part_path, meta_path)
         raise SyncError(409, "whole-file sha256 mismatch — restart the push")
-    entry = (
-        (await db.execute(select(Entry).where(Entry.uuid == str(meta["entry_uuid"]))))
-        .scalar_one_or_none()
-    )
-    if entry is None:
-        _discard_push_staging(part_path, meta_path)
-        raise SyncError(409, "entry not found on the desktop — push the entry first")
-
     from app.core.exceptions import MediaSizeError
+    from app.models.note import Note
     from app.services.media_service import MediaService
+    from app.services.note_media_service import NoteMediaService
 
-    try:
-        media = await MediaService(db).upload(
-            entry.id,
-            str(meta["filename"]),
-            str(meta["mime"]),
-            data,
-            caption=meta.get("caption"),
-            sync_uuid=media_uuid,
+    parent_id: int | None
+    if meta.get("note_uuid"):
+        parent_id = (
+            await db.execute(select(Note.id).where(Note.uuid == str(meta["note_uuid"])))
+        ).scalar_one_or_none()
+        parent_label = "note"
+    else:
+        parent_id = (
+            await db.execute(select(Entry.id).where(Entry.uuid == str(meta["entry_uuid"])))
+        ).scalar_one_or_none()
+        parent_label = "entry"
+    if parent_id is None:
+        # Clear staging: the phone restarts this push from offset 0 once the
+        # parent has reached the desktop (next outbox drain).
+        _discard_push_staging(part_path, meta_path)
+        raise SyncError(
+            409, f"{parent_label} not found on the desktop — push the {parent_label} first"
         )
+
+    media: Any
+    try:
+        if parent_label == "note":
+            media = await NoteMediaService(db).upload(
+                parent_id,
+                str(meta["filename"]),
+                str(meta["mime"]),
+                data,
+                caption=meta.get("caption"),
+                sync_uuid=media_uuid,
+            )
+        else:
+            media = await MediaService(db).upload(
+                parent_id,
+                str(meta["filename"]),
+                str(meta["mime"]),
+                data,
+                caption=meta.get("caption"),
+                sync_uuid=media_uuid,
+            )
     except (MediaSizeError, ValueError) as exc:
         # Validation (bad signature, disallowed MIME, oversize): a permanent
         # rejection — clear staging so the phone doesn't retry into the
@@ -886,7 +939,7 @@ async def media_push(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any
         raise SyncError(500, f"upload failed, retry the finalize: {exc}") from exc
 
     _discard_push_staging(part_path, meta_path)
-    logger.info("sync: stored pushed media %s on entry %s", media_uuid, entry.id)
+    logger.info("sync: stored pushed media %s on %s %s", media_uuid, parent_label, parent_id)
 
     ocr_text: str | None = None
     if media.media_type == "image" and meta.get("ocr_lang"):
@@ -975,16 +1028,24 @@ _FIELD_GROUPS = {
         # decrypt commands push ciphertext bodies + these flags so both
         # rows converge (the at-rest formats are identical).
         "flags": (
-            "is_pinned", "is_deleted", "deleted_at",
-            "is_encrypted", "encrypted_at", "encryption_salt",
+            "is_pinned",
+            "is_deleted",
+            "deleted_at",
+            "is_encrypted",
+            "encrypted_at",
+            "encryption_salt",
         ),
     },
     "notes": {
         "content": ("body",),
         "meta": ("title",),
         "flags": (
-            "is_pinned", "is_deleted", "deleted_at",
-            "is_encrypted", "encrypted_at", "encryption_salt",
+            "is_pinned",
+            "is_deleted",
+            "deleted_at",
+            "is_encrypted",
+            "encrypted_at",
+            "encryption_salt",
         ),
     },
 }
@@ -1019,9 +1080,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         unique = list(uuids)
         for start in range(0, len(unique), 400):
             chunk = unique[start : start + 400]
-            rows = (
-                (await db.execute(select(model).where(model.uuid.in_(chunk)))).scalars().all()
-            )
+            rows = (await db.execute(select(model).where(model.uuid.in_(chunk)))).scalars().all()
             for row in rows:
                 key = (entity, row.uuid)
                 pre_batch_updated[key] = row.updated_at
@@ -1068,7 +1127,11 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
 
         desktop_updated = pre_batch_updated.get((entity, uuid_))
         base_updated = base
-        if desktop_updated is not None and base_updated and str(desktop_updated) > str(base_updated):
+        if (
+            desktop_updated is not None
+            and base_updated
+            and str(desktop_updated) > str(base_updated)
+        ):
             # Both sides changed the same field group → conflict marker (§3):
             # desktop wins the field, phone's version is preserved in the
             # marker for the Sync-activity resolution UI (never silent loss).
@@ -1141,9 +1204,7 @@ async def bootstrap_manifest(db: AsyncSession) -> dict[str, Any]:
         counts[entity] = (
             await db.execute(select(func.count()).select_from(model).where(model.uuid.is_not(None)))
         ).scalar()
-    cursor = str(
-        (await db.execute(text("SELECT MAX(updated_at) FROM entries"))).scalar() or ""
-    )
+    cursor = str((await db.execute(text("SELECT MAX(updated_at) FROM entries"))).scalar() or "")
     return {"entities": counts, "cursor": cursor}
 
 
@@ -1169,9 +1230,7 @@ async def bootstrap_entity(
     stmt = select(model).where(text(f"{entity}.uuid IS NOT NULL"))
     if after_id is not None:
         if len(keys) == 1:
-            stmt = stmt.where(text(f"{entity}.{keys[0]} > :after_id")).params(
-                after_id=after_id
-            )
+            stmt = stmt.where(text(f"{entity}.{keys[0]} > :after_id")).params(after_id=after_id)
         else:
             pair = str(after_id).split(",")
             if len(pair) == 2 and all(p.isdigit() for p in pair):
@@ -1182,7 +1241,9 @@ async def bootstrap_entity(
                     )
                 ).params(k0=int(pair[0]), k1=int(pair[1]))
         offset = 0
-    stmt = stmt.order_by(*(text(f"{entity}.{k}") for k in keys)).offset(offset).limit(min(limit, 500))
+    stmt = (
+        stmt.order_by(*(text(f"{entity}.{k}") for k in keys)).offset(offset).limit(min(limit, 500))
+    )
     rows = (await db.execute(stmt)).scalars().all()
     items = []
     next_after_id = None

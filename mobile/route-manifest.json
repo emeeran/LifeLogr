@@ -260,6 +260,16 @@
     "path": "/sync/media/{id}/save"
   },
   {
+    "command": "media_upload",
+    "method": "POST",
+    "path": "/media"
+  },
+  {
+    "command": "notes_media_upload",
+    "method": "POST",
+    "path": "/notes/{id}/media"
+  },
+  {
     "command": "entries_decrypt",
     "method": "POST",
     "path": "/entries/{id}/decrypt"

@@ -14,6 +14,8 @@
  */
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import { API_ORIGIN } from '../api/client'
+import { isMobile } from './runtime'
 
 /**
  * Entry media has a cached ≤640 px thumbnail endpoint. Preview images are
@@ -23,8 +25,25 @@ import DOMPurify from 'dompurify'
  * larger rendering, so the full source is what they get. Sizes at or below 640
  * still use the thumbnail (that is what new inserts get).
  */
+/** `/api/v1/media/u/<uuid>/file` — the body form for photos taken on the
+ *  phone. Neither device knows the other's integer ids when it writes the
+ *  body, so the shared sync uuid is the address; the desktop backend and
+ *  the phone's media:// protocol both resolve it. */
+export function portableMediaUrl(uuid: string | null | undefined): string | null {
+  return uuid && /^[0-9a-f]{32}$/i.test(uuid) ? `/api/v1/media/u/${uuid.toLowerCase()}/file` : null
+}
+
+const PORTABLE_RE = /^\/api\/v1\/media\/u\/([0-9a-f]{32})\/(?:file|thumb)(\?.*)?$/i
+
 function previewImageSrc(href: string): string {
   const requested = /[?&]w=(\d+)/.exec(href)
+  const portable = PORTABLE_RE.exec(href)
+  if (portable) {
+    const [, uuid, query = ''] = portable
+    if (isMobile) return `http://media.localhost/u/${uuid}${query}`
+    const kind = requested && Number(requested[1]) > 640 ? 'file' : 'thumb'
+    return `${API_ORIGIN}/api/v1/media/u/${uuid}/${kind}${query}`
+  }
   if (requested && Number(requested[1]) > 640) return href
   // Keep the query: the resize composable reads the wrapper's encoded size
   // from the DOM src, and applyMediaSize resolves the body's /file token

@@ -420,6 +420,8 @@ pub fn run() {
             wipe_device_data,
             sync_media_locate,
             sync_media_save,
+            media_upload,
+            notes_media_upload,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LifeLogr mobile");
@@ -651,6 +653,44 @@ async fn sync_pair(
     .await
 }
 
+/// Phone capture into an entry (Phase D2): stored on the phone, pushed to
+/// the desktop on the next sync. `dataB64` is the file, base64 (a JSON
+/// number array would be ~4× the bytes over IPC).
+#[tauri::command]
+async fn media_upload(
+    app: tauri::AppHandle,
+    entry_id: i64,
+    filename: String,
+    mime: String,
+    data_b64: String,
+    caption: Option<String>,
+) -> R {
+    sync_command(
+        app,
+        "media_upload",
+        json!({ "entryId": entry_id, "filename": filename, "mime": mime,
+                "dataB64": data_b64, "caption": caption }),
+    )
+    .await
+}
+
+/// Phone capture into a note — see `media_upload`.
+#[tauri::command]
+async fn notes_media_upload(
+    app: tauri::AppHandle,
+    note_id: i64,
+    filename: String,
+    mime: String,
+    data_b64: String,
+) -> R {
+    sync_command(
+        app,
+        "notes_media_upload",
+        json!({ "noteId": note_id, "filename": filename, "mime": mime, "dataB64": data_b64 }),
+    )
+    .await
+}
+
 #[tauri::command]
 async fn sync_run_now(app: tauri::AppHandle) -> R {
     sync_command(app, "sync_run_now", json!({})).await
@@ -764,16 +804,25 @@ fn serve_media(
             .body(body.as_bytes().to_vec())
             .unwrap_or_default()
     };
-    // /file/{id} and /thumb/{id}: the phone keeps no thumbnails, so both
-    // serve the file (the webview scales it).
-    let id = match path.trim_matches('/').split('/').collect::<Vec<_>>()[..] {
-        ["file" | "thumb", id] => id.parse::<i64>().ok(),
+    // /file/{id} and /thumb/{id}: entry media (the phone keeps no
+    // thumbnails, so both serve the file and the webview scales it).
+    // /note/{id}: note media. /u/{uuid}: either, by the sync uuid that
+    // bodies embed as /api/v1/media/u/<uuid>/file.
+    let args = match path.trim_matches('/').split('/').collect::<Vec<_>>()[..] {
+        ["file" | "thumb", id] => id.parse::<i64>().ok().map(|id| json!({ "id": id })),
+        ["note", id] => id
+            .parse::<i64>()
+            .ok()
+            .map(|id| json!({ "noteMediaId": id })),
+        ["u", uuid] if uuid.len() == 32 && uuid.chars().all(|c| c.is_ascii_hexdigit()) => {
+            Some(json!({ "uuid": uuid }))
+        }
         _ => None,
     };
-    let Some(id) = id else {
+    let Some(args) = args else {
         return reply(StatusCode::NOT_FOUND, "unknown media path");
     };
-    let found = match run_sync(app, "sync_media_locate", json!({ "id": id })) {
+    let found = match run_sync(app, "sync_media_locate", args) {
         Ok(v) => v,
         Err(e) => {
             let status = StatusCode::from_u16(e.status as u16).unwrap_or(StatusCode::BAD_GATEWAY);

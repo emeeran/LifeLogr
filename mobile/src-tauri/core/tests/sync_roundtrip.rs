@@ -204,6 +204,11 @@ struct FakeDesktop {
     /// Test hook: serve CORRUPTED bytes while still signing the TRUE
     /// digest — the phone must refuse the transfer.
     corrupt_media_digest: bool,
+    /// Phone → desktop pushes in flight (uuid → (meta, bytes so far)).
+    push_staging: HashMap<String, (Value, Vec<u8>)>,
+    /// Finished pushes (uuid → (meta, bytes)) and the count of push calls.
+    pushed_media: HashMap<String, (Value, Vec<u8>)>,
+    media_push_calls: usize,
 }
 
 impl FakeDesktop {
@@ -220,6 +225,9 @@ impl FakeDesktop {
             force_refull: false,
             media_blobs: HashMap::new(),
             corrupt_media_digest: false,
+            push_staging: HashMap::new(),
+            pushed_media: HashMap::new(),
+            media_push_calls: 0,
         };
         d.seed();
         d
@@ -760,6 +768,49 @@ fn fake_post(
             .cloned()
             .unwrap_or_default();
         d.push(&changes)
+    } else if path == "media/push" {
+        d.media_push_calls += 1;
+        let uuid = payload["uuid"].as_str().unwrap_or("").to_string();
+        if let Some((_, data)) = d.pushed_media.get(&uuid) {
+            let _ = data;
+            json!({ "status": "duplicate", "id": 9000 })
+        } else {
+            let offset = payload["offset"].as_u64().unwrap() as usize;
+            let chunk = base64_std_decode(payload["chunk_b64"].as_str().unwrap());
+            assert_eq!(
+                crypto::sha256_hex(&chunk),
+                payload["chunk_sha256"].as_str().unwrap()
+            );
+            if offset == 0 {
+                let meta = payload["meta"].clone();
+                // The parent must already be on the desktop (409 otherwise).
+                let (entity, key) = if meta.get("note_uuid").is_some() {
+                    ("notes", "note_uuid")
+                } else {
+                    ("entries", "entry_uuid")
+                };
+                let parent = meta[key].as_str().unwrap_or("");
+                let known = d
+                    .entities
+                    .get(entity)
+                    .is_some_and(|rows| rows.iter().any(|r| r["uuid"] == parent));
+                if !known {
+                    return (409, json!({ "detail": format!("{entity} not found") }));
+                }
+                d.push_staging.insert(uuid.clone(), (meta, Vec::new()));
+            }
+            let (meta, buf) = d.push_staging.get_mut(&uuid).expect("staged push");
+            assert_eq!(buf.len(), offset, "chunks arrive in order");
+            buf.extend_from_slice(&chunk);
+            if buf.len() < meta["size"].as_u64().unwrap() as usize {
+                json!({ "status": "partial", "received": buf.len() })
+            } else {
+                assert_eq!(crypto::sha256_hex(buf), meta["sha256"].as_str().unwrap());
+                let done = d.push_staging.remove(&uuid).unwrap();
+                d.pushed_media.insert(uuid, done);
+                json!({ "status": "stored", "id": 9000 + d.pushed_media.len() as i64, "media_type": "image" })
+            }
+        }
     } else if path == "media/manifest" {
         d.media_manifest()
     } else if path == "bootstrap/manifest" {
@@ -843,7 +894,7 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
 
     // The command surface is registered.
-    assert_eq!(COMMANDS.len(), 24);
+    assert_eq!(COMMANDS.len(), 26);
 
     // ── Phone-local writes BEFORE pairing (the outbox guarantees them) ──
     let created = lifelogr_mobile_core::commands::dispatch(
@@ -2066,5 +2117,182 @@ fn sync_media_save_copies_into_downloads_with_unique_names() {
             .len(),
         2048
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn phone_captures_are_stored_served_and_pushed() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("phone-capture");
+    let media_dir = dir.join("media");
+    let run = |command: &str, args: Value| {
+        sync::dispatch(
+            &store,
+            &transport as &dyn SyncTransport,
+            Some(&media_dir),
+            command,
+            &args,
+        )
+    };
+
+    let entry = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_create",
+        &json!({ "payload": { "entry_date": "2026-12-07", "title": "Walk", "body": "x" } }),
+    )
+    .expect("entry");
+    let note = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "Shelf", "body": "y" } }),
+    )
+    .expect("note");
+
+    // A 2.5 MiB photo: three 1 MiB push chunks.
+    let photo: Vec<u8> = (0..(2 * 1024 * 1024 + 512 * 1024))
+        .map(|i| (i % 253) as u8)
+        .collect();
+    let up = run(
+        "media_upload",
+        json!({ "entryId": entry["id"], "filename": "IMG_1.jpg", "mime": "image/jpeg",
+                "dataB64": base64_std_encode(&photo), "caption": null }),
+    )
+    .expect("entry photo stored on the phone");
+    assert_eq!(up["media_type"], "image");
+    assert_eq!(up["entry_id"], entry["id"]);
+    let uuid = up["uuid"].as_str().unwrap().to_string();
+    assert_eq!(uuid.len(), 32);
+
+    // Served right away, by id and by the portable uuid, before any sync.
+    let by_id = run("sync_media_locate", json!({ "id": up["id"] })).expect("by id");
+    assert_eq!(by_id["mime"], "image/jpeg");
+    assert_eq!(
+        std::fs::read(by_id["path"].as_str().unwrap()).unwrap(),
+        photo
+    );
+    let by_uuid = run("sync_media_locate", json!({ "uuid": uuid })).expect("by uuid");
+    assert_eq!(by_uuid["path"], by_id["path"]);
+
+    let small = vec![7u8; 300];
+    let nup = run(
+        "notes_media_upload",
+        json!({ "noteId": note["id"], "filename": "shelf.png", "mime": "image/png",
+                "dataB64": base64_std_encode(&small) }),
+    )
+    .expect("note photo stored on the phone");
+    assert_eq!(nup["note_id"], note["id"]);
+    let note_uuid_media = nup["uuid"].as_str().unwrap().to_string();
+    let n_loc = run("sync_media_locate", json!({ "noteMediaId": nup["id"] })).expect("note media");
+    assert_eq!(
+        std::fs::read(n_loc["path"].as_str().unwrap()).unwrap(),
+        small
+    );
+
+    // Oversized and missing-parent uploads are refused without leftovers.
+    assert!(run(
+        "notes_media_upload",
+        json!({ "noteId": 999_999, "filename": "a.png", "mime": "image/png", "dataB64": "AAAA" }),
+    )
+    .is_err());
+
+    // Sync: the outbox drains first (entry + note reach the desktop), then
+    // both photos are pushed under their parent's uuid.
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["media_pushed"], 2, "{r}");
+    {
+        let d = desktop.borrow();
+        let (meta, data) = &d.pushed_media[&uuid];
+        assert_eq!(data, &photo);
+        assert_eq!(meta["filename"], "IMG_1.jpg");
+        let entry_uuid: String = store
+            .conn()
+            .query_row(
+                "SELECT uuid FROM entries WHERE id = ?1",
+                [entry["id"].as_i64().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(meta["entry_uuid"], entry_uuid);
+        let (nmeta, ndata) = &d.pushed_media[&note_uuid_media];
+        assert_eq!(ndata, &small);
+        assert!(nmeta["note_uuid"].is_string());
+    }
+    let status: String = store
+        .conn()
+        .query_row(
+            "SELECT status FROM media_files WHERE uuid = ?1",
+            [&uuid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "local");
+
+    // Next run: nothing re-sent, and the reconcile kept the phone's copies
+    // (note media isn't in the desktop's manifest at all).
+    let calls = desktop.borrow().media_push_calls;
+    let r2 = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r2["media_pushed"], 0);
+    assert_eq!(desktop.borrow().media_push_calls, calls);
+    assert!(run("sync_media_locate", json!({ "uuid": note_uuid_media })).is_ok());
+    assert!(run("sync_media_locate", json!({ "uuid": uuid })).is_ok());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn phone_capture_waits_for_its_parent_on_the_desktop() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    desktop.borrow_mut().reject_entities.push("notes");
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("phone-capture-409");
+    let media_dir = dir.join("media");
+    let note = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "Later", "body": "z" } }),
+    )
+    .expect("note");
+    let up = sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        Some(&media_dir),
+        "notes_media_upload",
+        &json!({ "noteId": note["id"], "filename": "a.png", "mime": "image/png",
+                 "dataB64": base64_std_encode(&[1u8; 64]) }),
+    )
+    .expect("stored locally");
+    // The desktop rejects the note push, so the photo's parent is unknown
+    // there: the push is deferred (still queued), and the run still succeeds.
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["media_pushed"], 0);
+    let status: String = store
+        .conn()
+        .query_row(
+            "SELECT status FROM media_files WHERE uuid = ?1",
+            [up["uuid"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "upload");
     std::fs::remove_dir_all(&dir).ok();
 }

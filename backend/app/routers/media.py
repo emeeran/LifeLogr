@@ -197,6 +197,63 @@ async def ocr_media(
     return {"text": text.strip()}
 
 
+async def _media_by_uuid(db: AsyncSession, media_uuid: str) -> tuple[str, int, int | None]:
+    """Resolve a sync uuid to ("entry", media_id, None) or ("note", id, note_id)."""
+    from sqlalchemy import select
+
+    from app.models.media import Media
+    from app.models.note_media import NoteMedia
+
+    key = media_uuid.lower()
+    entry_media = (await db.execute(select(Media.id).where(Media.uuid == key))).scalar_one_or_none()
+    if entry_media is not None:
+        return "entry", int(entry_media), None
+    row = (
+        await db.execute(select(NoteMedia.id, NoteMedia.note_id).where(NoteMedia.uuid == key))
+    ).first()
+    if row is not None:
+        return "note", int(row[0]), int(row[1])
+    raise HTTPException(status_code=404, detail="Media not found")
+
+
+@router.get("/u/{media_uuid}/file")
+async def download_media_by_uuid(
+    media_uuid: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Serve entry or note media by its sync uuid.
+
+    Photos taken on the phone are embedded as ``/api/v1/media/u/<uuid>/file``
+    because the phone can't know the desktop's integer id when it writes the
+    body; the uuid is the identity both devices share.
+    """
+    kind, media_id, note_id = await _media_by_uuid(db, media_uuid)
+    if kind == "entry":
+        return await download_media(media_id, request, db)
+    from app.services.note_media_service import NoteMediaService
+
+    assert note_id is not None  # "note" rows always carry their note id
+    path, content_type, filename = await NoteMediaService(db).get_file_path(media_id, note_id)
+    storage_path = path.relative_to(settings.MEDIA_DIR).as_posix()
+    return await media_file_response(
+        path, storage_path, content_type, filename, request.headers.get("range")
+    )
+
+
+@router.get("/u/{media_uuid}/thumb")
+async def media_thumb_by_uuid(
+    media_uuid: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Thumbnail by sync uuid (note media has no thumbnail: serves the file)."""
+    kind, media_id, _note_id = await _media_by_uuid(db, media_uuid)
+    if kind == "entry":
+        return await get_media_thumbnail(media_id, db)
+    return await download_media_by_uuid(media_uuid, request, db)
+
+
 @router.get("/{media_id}/file")
 async def download_media(
     media_id: int,

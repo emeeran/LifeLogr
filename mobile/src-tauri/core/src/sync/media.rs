@@ -60,7 +60,9 @@ pub(crate) fn reconcile_manifest(store: &Store, engine: &mut Engine) -> Result<u
                  ON CONFLICT(uuid) DO UPDATE SET \
                    size = excluded.size, media_type = excluded.media_type, \
                    storage_path = excluded.storage_path, \
-                   status = CASE WHEN media_files.storage_path != excluded.storage_path \
+                   status = CASE WHEN media_files.status IN ('upload', 'local') \
+                                 THEN media_files.status \
+                                 WHEN media_files.storage_path != excluded.storage_path \
                                  THEN 'missing' ELSE media_files.status END",
                 rusqlite::params![uuid, size, storage_path, media_type],
             )
@@ -85,7 +87,8 @@ pub(crate) fn reconcile_manifest(store: &Store, engine: &mut Engine) -> Result<u
 
 fn prune_gone(conn: &rusqlite::Connection, listed: &[String]) -> Result<(), WireError> {
     let mut stmt = conn
-        .prepare("SELECT uuid FROM media_files")
+        // Phone originals (upload/local) are not the desktop's to prune.
+        .prepare("SELECT uuid FROM media_files WHERE status NOT IN ('upload', 'local')")
         .map_err(WireError::from)?;
     let stored: Vec<String> = stmt
         .query_map([], |r| r.get(0))
@@ -340,18 +343,42 @@ pub fn locate(
     media_dir: Option<&std::path::Path>,
     args: &Value,
 ) -> Result<Value, WireError> {
-    let id = args
-        .get("id")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| WireError::validation("id is required"))?;
-    let (uuid, storage_path, filename): (Option<String>, String, String) = store
-        .conn()
-        .query_row(
-            "SELECT uuid, storage_path, filename FROM media WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .map_err(|_| WireError::not_found("media not found"))?;
+    // `{id}` = entry media; `{noteMediaId}` = note media; `{uuid}` = either
+    // (the portable /api/v1/media/u/<uuid>/file form bodies embed).
+    let row = |sql: &str, key: rusqlite::types::Value| {
+        store
+            .conn()
+            .query_row(sql, [key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .ok()
+    };
+    let found_row: Option<(Option<String>, String, String)> =
+        if let Some(id) = args.get("id").and_then(Value::as_i64) {
+            row(
+                "SELECT uuid, storage_path, filename FROM media WHERE id = ?1",
+                id.into(),
+            )
+        } else if let Some(id) = args.get("noteMediaId").and_then(Value::as_i64) {
+            row(
+                "SELECT uuid, storage_path, filename FROM note_media WHERE id = ?1",
+                id.into(),
+            )
+        } else if let Some(u) = args.get("uuid").and_then(Value::as_str) {
+            let u = u.to_ascii_lowercase();
+            row(
+                "SELECT uuid, storage_path, filename FROM media WHERE uuid = ?1",
+                u.clone().into(),
+            )
+            .or_else(|| {
+                row(
+                    "SELECT uuid, storage_path, filename FROM note_media WHERE uuid = ?1",
+                    u.into(),
+                )
+            })
+        } else {
+            return Err(WireError::validation("id, noteMediaId or uuid is required"));
+        };
+    let (uuid, storage_path, filename) =
+        found_row.ok_or_else(|| WireError::not_found("media not found"))?;
     let found = |p: std::path::PathBuf| {
         json!({
             "path": p.to_string_lossy(),
@@ -419,7 +446,8 @@ fn local_copy(
         let pulled: Option<String> = store
             .conn()
             .query_row(
-                "SELECT local_path FROM media_files WHERE uuid = ?1 AND status = 'ready'",
+                "SELECT local_path FROM media_files \
+                 WHERE uuid = ?1 AND status IN ('ready', 'upload', 'local')",
                 [uuid],
                 |r| r.get(0),
             )

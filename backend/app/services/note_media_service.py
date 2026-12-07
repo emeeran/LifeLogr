@@ -89,6 +89,7 @@ class NoteMediaService:
         file_size: int,
         rel_path: str,
         caption: str | None,
+        sync_uuid: str | None = None,
     ) -> NoteMedia:
         media = NoteMedia(
             note_id=note_id,
@@ -98,6 +99,10 @@ class NoteMediaService:
             storage_path=rel_path,
             caption=caption,
         )
+        # A phone push pins the row's sync identity, so the photo embedded on
+        # the phone as /api/v1/media/u/<uuid>/file resolves here too.
+        if sync_uuid:
+            media.uuid = sync_uuid
         self.db.add(media)
         await self.db.commit()
         await self.db.refresh(media)
@@ -110,6 +115,7 @@ class NoteMediaService:
         content_type: str,
         file_data: bytes,
         caption: str | None = None,
+        sync_uuid: str | None = None,
     ) -> NoteMedia:
         """Store file on disk under MEDIA_DIR/notes/ and create a NoteMedia record."""
         ensure_within_media_cap(len(file_data))
@@ -142,7 +148,7 @@ class NoteMediaService:
         await asyncio.to_thread(full_path.write_bytes, final_data)
 
         return await self._create_media(
-            note_id, safe_name, media_type, file_size, rel_path, caption
+            note_id, safe_name, media_type, file_size, rel_path, caption, sync_uuid
         )
 
     async def upload_file(
