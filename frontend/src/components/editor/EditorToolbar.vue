@@ -25,6 +25,7 @@ import {
   Link,
   Image as ImageIcon,
   ImagePlus,
+  Camera,
   Video,
   Music,
   Undo2,
@@ -213,6 +214,14 @@ const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22, 24]
           @click="fire('embedImage')"
         >
           <ImagePlus :size="13" />
+        </button>
+        <button
+          class="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"
+          title="Take photo"
+          aria-label="Take photo"
+          @click="fire('takePhoto')"
+        >
+          <Camera :size="13" />
         </button>
         <button
           class="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"

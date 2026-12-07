@@ -1457,17 +1457,16 @@ fn main() {
                 }
             });
 
-            // Permission policy: deny by default. Only device-info requests
-            // (the getUserMedia class used by the voice recorder) may be
-            // granted. Geolocation, notifications, pointer lock, DRM media
-            // keys and everything else are denied — a local journaling app
-            // has no use for them, and untrusted content (e.g. an imported
-            // journal) must never silently obtain these capabilities.
-            //
-            // Residual: the pinned webkit2gtk bindings expose no per-device
-            // API, so an audio-vs-camera distinction is not possible here; a
-            // compromised webview could still request the camera through this
-            // one channel. WebRTC is kept off, so no peer connections exist.
+            // Permission policy: deny by default. Granted: device-info
+            // requests (device enumeration) and video-only getUserMedia
+            // requests (the "Take photo" camera in the editors, opened only
+            // from an explicit click). Microphone requests stay denied (voice
+            // memos are captured by the backend), as do geolocation,
+            // notifications, pointer lock, DRM media keys and everything else:
+            // a local journaling app has no use for them, and untrusted
+            // content (e.g. an imported journal) must never silently obtain
+            // these capabilities. WebRTC is kept off, so no peer connections
+            // exist and camera frames never leave the webview.
             #[cfg(target_os = "linux")]
             {
                 let webview_window = app
@@ -1475,9 +1474,10 @@ fn main() {
                     .ok_or_else(|| "Main webview window not found".to_string())?;
                 webview_window
                     .with_webview(|webview| {
-                        use webkit2gtk::glib::ObjectExt;
+                        use webkit2gtk::glib::{Cast, ObjectExt};
                         use webkit2gtk::{
-                            PermissionRequest, PermissionRequestExt, SettingsExt, WebViewExt,
+                            PermissionRequest, PermissionRequestExt, SettingsExt,
+                            UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebViewExt,
                         };
                         let ctx = webview.inner();
 
@@ -1492,7 +1492,14 @@ fn main() {
 
                         ctx.connect_permission_request(
                             |_: &webkit2gtk::WebView, req: &PermissionRequest| {
-                                if req.is::<webkit2gtk::DeviceInfoPermissionRequest>() {
+                                let camera_only = req
+                                    .downcast_ref::<UserMediaPermissionRequest>()
+                                    .is_some_and(|m| {
+                                        m.is_for_video_device() && !m.is_for_audio_device()
+                                    });
+                                if req.is::<webkit2gtk::DeviceInfoPermissionRequest>()
+                                    || camera_only
+                                {
                                     req.allow();
                                 } else {
                                     req.deny();

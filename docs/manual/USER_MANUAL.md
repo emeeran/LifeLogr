@@ -4,7 +4,7 @@
 > Your data stays on your machine. AI runs locally via Ollama by default; OCR via
 > Tesseract. Cloud AI and cloud backup are strictly opt-in.
 
-*Version 0.24.3*
+*Version 0.25.0*
 
 ---
 
@@ -48,7 +48,7 @@
 ### Install the desktop app (Tauri)
 A native window with everything bundled. **Required if you want screen-snipping.**
 ```bash
-sudo dpkg -i LifeLogr_0.24.3_amd64.deb
+sudo dpkg -i LifeLogr_0.25.0_amd64.deb
 sudo apt-get install -f
 ```
 Launch **LifeLogr** from your app menu.
@@ -57,7 +57,7 @@ Launch **LifeLogr** from your app menu.
 Lighter; the backend serves the app and you use it in a browser tab. The Python
 virtualenv is built on your machine during install (needs network).
 ```bash
-sudo dpkg -i lifelogr-web_0.24.3_amd64.deb
+sudo dpkg -i lifelogr-web_0.25.0_amd64.deb
 sudo apt-get install -f
 ```
 Launch **LifeLogr** from your app menu (or run `lifelogr`). It opens a browser tab on
@@ -280,6 +280,19 @@ Capture content into an entry or note, embed it as a picture, and read its text 
   `📷 OCR` block.
 - Non-image files (audio, video, PDFs, …) are still stored as side-panel attachments.
 
+### Take a photo (Journal & Notes)
+- Click the **📷 camera** button: in the Journal it sits in the bottom bar next to the
+  paperclip; in Notes it's in the Formatting toolbar (and in the phone's format strip).
+- **Desktop & web:** a camera window opens with a live webcam preview. Press the shutter
+  (or **Space**), check the shot, then **Insert photo** or **Retake**. The **3s** toggle
+  adds a self-timer; **Switch camera** appears when more than one webcam is connected.
+  If the webcam can't be opened, choose **From file** to pick an existing photo.
+- **Phone:** the system camera app opens; the photo you keep is inserted.
+- The photo is embedded inline like any uploaded image (OCR included). A new journal
+  entry is saved first; in an **encrypted** entry the photo becomes an attachment.
+- Nothing leaves your device: frames stay in the app, and the webcam turns off as soon
+  as the window closes.
+
 ### Web-clip (both builds)
 - Click the **🌐 globe** button and enter a URL.
 - LifeLogr fetches the page **server-side** and inserts its main text as markdown.
@@ -327,20 +340,31 @@ Templates pre-fill new entries with structured markdown.
 
 ## 9. Tags
 
-**Tags live in your text.** Type a `#hashtag` anywhere in an entry or note body and it
-becomes a tag — there's no separate tag panel to maintain. As you type `#`, an
-**autocomplete** picker suggests your existing tags; pick one or keep typing to create a
-new tag. Tags are extracted from the body on save, so adding, renaming, or removing a
-`#tag` in the text is all it takes.
+Journal entries and notes share one set of tags, but you add them differently:
 
-- **Assign** — just write `#tag` in the body, in either the Journal or Notes editor.
-  Matching `#tokens` are turned into tags automatically.
-- **Filter** — click tag pills to narrow the calendar/timeline and the search palette.
-- **Manage** — rename or delete a tag from the tag tree; changes propagate to every
-  entry/note that uses it.
+- **Journal entries:** use the **tag row** at the bottom of the editor. Type to pick an
+  existing tag or press Enter to create one. A `#word` in an entry's text is plain text.
+- **Notes:** tags live in the text. Write `#tag` anywhere in the body; as you type `#`,
+  an **autocomplete** picker suggests existing tags. Removing the `#tag` removes the tag.
+- **Filter:** pick a tag in the calendar or timeline filter menu to narrow the view.
 
-> Tags are derived server-side from the `#tokens` in the body (`hashtag.py`), so the
-> tag ids sent by the editor are ignored on save — edit the text to change tags.
+### Managing tags (Settings → Tags, desktop & web)
+- See **every tag**, nested ones included, with how many **journal entries** (📖) and
+  **notes** (🗒) use it. Filter by name and sort **A–Z** or by **Most used**.
+- **Add** a tag ahead of time.
+- **Rename** (✏️): updates every entry and note. In notes the text changes too, so
+  `#trip` becomes `#journey`. Tags used in notes can't contain spaces. Renaming onto
+  an existing name offers a merge instead.
+- **Merge** (⤚): folds one tag into another. Everything tagged with the first gets the
+  second (no duplicates), notes' `#first` becomes `#second`, and the first tag is deleted.
+- **Delete** (🗑): removes the tag everywhere; the entries and notes themselves are kept.
+  In notes, `#tag` becomes the plain word `tag`, so the tag doesn't come back the next
+  time you edit the note.
+- **Delete unused:** removes every tag no entry or note uses. Items in the trash count
+  as using their tags, so restoring them never loses a tag.
+
+> Encrypted notes can't be rewritten while locked: their tag links follow a rename or
+> merge, but the `#word` inside the encrypted text stays as it was.
 
 ---
 

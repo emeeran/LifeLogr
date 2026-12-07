@@ -25,9 +25,10 @@ vi.mock('../../api/entries', () => ({
 vi.mock('../../api/tags', () => ({
   tagsApi: {
     list: vi.fn(async () => []),
-    tree: vi.fn(async () => [
+    listAll: vi.fn(async () => [
       { id: 1, name: 'beach', parent_id: null, children: [], entry_count: 2 },
     ]),
+    tree: vi.fn(async () => []),
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),

@@ -44,6 +44,7 @@ import {
   Trash2,
   Tag,
   Paperclip,
+  Camera,
   LayoutTemplate,
   Loader,
   CalendarClock,
@@ -104,6 +105,8 @@ import {
   provideRecordings,
 } from '../../composables/useRecordings'
 import FloatingRecorder from '../recordings/FloatingRecorder.vue'
+import CameraCapture from '../media/CameraCapture.vue'
+import { useCameraCapture } from '../../composables/useCameraCapture'
 import EntryRecordings from '../recordings/EntryRecordings.vue'
 import FloatingPlayback from '../recordings/FloatingPlayback.vue'
 import { errorMessage } from '../../utils/errorMessage'
@@ -1217,6 +1220,11 @@ async function onDropFiles(e: DragEvent) {
   await onFilesSelected(accepted)
 }
 
+// ── Take photo: same path as a picked image (saves a new entry first; an
+//    encrypted entry gets it as an attachment instead of an inline embed). ──
+const camera = useCameraCapture((file) => onFilesSelected([file]))
+const { cameraOpen } = camera
+
 // ── Tauri native drag-drop (paths) + clipboard paste ──
 // WebKitGTK doesn't deliver HTML5 file drops, so the desktop build receives
 // paths via Tauri's onDragDropEvent (useTauriDragDrop) and imports them via
@@ -1846,6 +1854,14 @@ async function applySuggestedTag(name: string) {
             }}</span>
           </div>
         </button>
+        <button
+          class="p-1 rounded cursor-pointer transition-colors text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+          title="Take photo"
+          aria-label="Take photo"
+          @click="camera.takePhoto()"
+        >
+          <Camera :size="13" />
+        </button>
         <!-- Context sidebar (local photos + ICS calendar): only rendered when
              opted in, so off ⇒ no entry point and no filesystem traffic. -->
         <button
@@ -2043,6 +2059,13 @@ async function applySuggestedTag(name: string) {
       <Loader v-else-if="voiceUploading" :size="16" class="animate-spin" />
       <Mic v-else :size="18" />
     </button>
+
+    <CameraCapture
+      v-if="cameraOpen"
+      @captured="camera.onCaptured"
+      @fallback="camera.onFallback"
+      @close="cameraOpen = false"
+    />
 
     <!-- Floating voice recorder + playback player -->
     <FloatingRecorder v-if="!focusMode" />

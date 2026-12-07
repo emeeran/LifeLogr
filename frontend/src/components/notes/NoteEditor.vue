@@ -25,6 +25,7 @@ import {
   Quote,
   Link2,
   ImagePlus,
+  Camera,
   Undo2,
   Redo2,
   Code,
@@ -60,6 +61,8 @@ import EditorContextMenu from '../editor/EditorContextMenu.vue'
 import EncryptionBadge from '../common/EncryptionBadge.vue'
 import SnipOverlay from './SnipOverlay.vue'
 import WebClipModal from './WebClipModal.vue'
+import CameraCapture from '../media/CameraCapture.vue'
+import { useCameraCapture } from '../../composables/useCameraCapture'
 import NotePageTabs from './NotePageTabs.vue'
 import NoteTagPicker from './NoteTagPicker.vue'
 import NoteOutline from './NoteOutline.vue'
@@ -553,6 +556,10 @@ const { embedFile, handleDroppedPaths: embedDroppedPaths } =
     focusEditor: () => textarea.value?.focus(),
   })
 
+// ── Take photo: webcam modal on desktop/web, system camera app on the phone ──
+const camera = useCameraCapture((file) => embedFile(file))
+const { cameraOpen } = camera
+
 // ── Tauri native drag-drop (image import from file paths) ────────────────────
 const { isDragging: tauriDragging, register: registerTauriDrop } =
   useTauriDragDrop()
@@ -1042,6 +1049,7 @@ function cutSelection() {
 /** Route a toolbar action: embed uploads are notes-local; everything else is core. */
 function onToolbarAction(name: string) {
   if (name === 'embedImage') return triggerInsert('image')
+  if (name === 'takePhoto') return camera.takePhoto()
   if (name === 'embedAudio') return triggerInsert('audio')
   if (name === 'embedVideo') return triggerInsert('video')
   if (name === 'clipSnip') {
@@ -1577,6 +1585,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
       <button aria-label="Quote" @mousedown.prevent @click="core.actions.quote()"><Quote :size="18" /></button>
       <button aria-label="Code" @mousedown.prevent @click="core.actions.code()"><Code :size="18" /></button>
       <button aria-label="Insert image" @mousedown.prevent @click="triggerInsert('image')"><ImagePlus :size="18" /></button>
+      <button aria-label="Take photo" @mousedown.prevent @click="camera.takePhoto()"><Camera :size="18" /></button>
       <button
         aria-label="Undo"
         :disabled="!core.undoStack.value.length"
@@ -1678,6 +1687,12 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
 
     <!-- Web-page clip URL prompt -->
     <WebClipModal v-if="showWebClip" @clip="startWebClip" @cancel="showWebClip = false" />
+    <CameraCapture
+      v-if="cameraOpen"
+      @captured="camera.onCaptured"
+      @fallback="camera.onFallback"
+      @close="cameraOpen = false"
+    />
 
     <!-- Crash-recovery prompt: a stored draft differs from the saved note -->
     <ConfirmDialog

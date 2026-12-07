@@ -16,6 +16,14 @@ class TagUpdate(BaseModel):
     model_config = ConfigDict(json_schema_extra={"example": {"name": "asia"}})
 
 
+class TagMerge(BaseModel):
+    target_id: int = Field(description="Tag that absorbs the source tag's entries and notes")
+
+
+class TagCleanupResult(BaseModel):
+    deleted: int
+
+
 class TagBrief(BaseModel):
     id: int
     name: str
@@ -34,6 +42,8 @@ class TagResponse(BaseModel):
     parent_id: int | None
     children: list[TagBrief]
     entry_count: int
+    # Notes linked through their #hashtags (non-deleted notes only).
+    note_count: int = 0
     is_tracker: bool = False
 
     model_config = ConfigDict(from_attributes=True)

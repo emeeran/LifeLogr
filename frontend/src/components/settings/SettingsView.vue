@@ -2,7 +2,7 @@
 import { ref, computed, nextTick, defineAsyncComponent, provide, watch } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../stores/ui'
-import { isMobile } from '../../utils/runtime'
+import { caps, isMobile } from '../../utils/runtime'
 import SyncPanel from '../layout/mobile/SyncPanel.vue'
 import SecurityPanel from '../layout/mobile/SecurityPanel.vue'
 import {
@@ -17,10 +17,12 @@ import {
   Search,
   Shield,
   Smartphone,
+  Tags,
 } from 'lucide-vue-next'
 import AppearanceTab from './tabs/AppearanceTab.vue'
 import AITab from './tabs/AITab.vue'
 import DataTab from './tabs/DataTab.vue'
+import TagsTab from './tabs/TagsTab.vue'
 import SyncTab from './tabs/SyncTab.vue'
 import PrivacyTab from './tabs/PrivacyTab.vue'
 import AboutTab from './tabs/AboutTab.vue'
@@ -36,6 +38,7 @@ const TAB_IDS = [
   'appearance',
   'ai',
   'data',
+  'tags',
   'sync',
   'privacy',
   'dedication',
@@ -69,6 +72,8 @@ const tabs = [
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'ai', label: 'AI', icon: Brain },
   { id: 'data', label: 'Data', icon: Database },
+  // The tag manager needs the backend (merge, cleanup, note #hashtag rewrite).
+  ...(caps.tagManager ? [{ id: 'tags', label: 'Tags', icon: Tags }] : []),
   { id: 'sync', label: 'Sync', icon: Smartphone },
   { id: 'privacy', label: 'Privacy', icon: Shield },
   { id: 'dedication', label: 'Dedication', icon: Heart },
@@ -228,6 +233,17 @@ const index: SearchEntry[] = [
     label: 'Themes & Insights',
     keywords: ['themes', 'insights', 'patterns'],
   },
+
+  // ── Tags (backend-only, so absent on the phone) ──
+  ...(caps.tagManager
+    ? [
+        {
+          tab: 'tags',
+          label: 'Tags',
+          keywords: ['tags', 'tag', 'hashtag', 'rename tag', 'merge tags', 'unused tags', 'labels'],
+        },
+      ]
+    : []),
 
   // ── Data ──
   {
@@ -648,6 +664,7 @@ const showSyncPanel = isMobile
           :requested-pill="dataPillRequest"
           @toast="showToast"
         />
+        <TagsTab v-if="activeTab === 'tags' && caps.tagManager" @toast="showToast" />
         <SyncTab
           v-if="activeTab === 'sync' && !isMobile"
           @toast="showToast"

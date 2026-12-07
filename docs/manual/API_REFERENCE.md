@@ -207,11 +207,15 @@ loop as a job and returns `202 { "job_id", "kind" }`. **Response (synchronous):*
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/tags` | Create a tag (optional `parent_id` for hierarchy) |
-| `GET` | `/tags` | List tags |
+| `GET` | `/tags` | List root tags (`?parent_id=` for children, `?flat=true` for every tag) |
 | `GET` | `/tags/tree` | Hierarchical tree with `children` |
 | `GET` | `/tags/{tag_id}` | Get a tag |
-| `PATCH` | `/tags/{tag_id}` | Rename a tag |
-| `DELETE` | `/tags/{tag_id}` | Delete a tag |
+| `PATCH` | `/tags/{tag_id}` | Rename a tag; rewrites `#old` → `#new` in note bodies (409 on a name clash) |
+| `POST` | `/tags/{tag_id}/merge` | Merge into `{"target_id": n}`: moves entry/note links, rewrites note `#hashtags`, deletes the source |
+| `DELETE` | `/tags/unused` | Delete tags with no entry/note links and no children → `{"deleted": n}` |
+| `DELETE` | `/tags/{tag_id}` | Delete a tag; its `#` is dropped from note bodies |
+
+Every `TagResponse` carries `entry_count` and `note_count` (non-deleted items).
 
 Tags are **shared** across entries and notes.
 

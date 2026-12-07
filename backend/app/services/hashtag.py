@@ -31,6 +31,23 @@ def extract_hashtags(body: str | None) -> list[str]:
     return out
 
 
+def is_hashtag_name(name: str) -> bool:
+    """True when ``name`` survives a round trip through ``#name`` in a body."""
+    return re.fullmatch(r"[\w-]+", name) is not None
+
+
+def replace_hashtag(body: str, old: str, new: str | None) -> str:
+    """Rewrite every ``#old`` token in ``body`` to ``#new``.
+
+    Only whole tokens match (``#old`` but not ``#older`` or ``foo#old``), with
+    the same boundary rules as :data:`_HASHTAG_RE`. ``new=None`` drops the
+    ``#`` and leaves the bare word, which unlinks the tag but keeps the text.
+    """
+    pattern = re.compile(r"(?<![\w-])#" + re.escape(old) + r"(?![\w-])")
+    replacement = old if new is None else f"#{new}"
+    return pattern.sub(lambda _m: replacement, body)
+
+
 async def resolve_tag_ids(db: AsyncSession, names: list[str]) -> list[int]:
     """Resolve tag names to ids, creating any that don't already exist.
 

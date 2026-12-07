@@ -11,10 +11,13 @@ export const useTagsStore = defineStore('tags', () => {
   const error = ref<string | null>(null)
 
 
+  // Flat, not just roots: nested tags (e.g. from a Diarium import) must show
+  // in the editor's tag picker and the timeline/calendar filters too. The
+  // phone's store ignores the query and already returns every tag.
   async function fetchTree() {
     loading.value = true
     try {
-      tags.value = await tagsApi.tree()
+      tags.value = await tagsApi.listAll()
       error.value = null
     } catch (e: unknown) {
       failStoreError(error, 'Failed to load tags', e)
@@ -54,6 +57,28 @@ export const useTagsStore = defineStore('tags', () => {
     }
   }
 
+  async function mergeTag(id: number, targetId: number) {
+    try {
+      const tag = await tagsApi.merge(id, targetId)
+      await fetchTree()
+      return tag
+    } catch (e: unknown) {
+      failStoreError(error, 'Failed to merge tags', e)
+      throw e
+    }
+  }
+
+  async function deleteUnused() {
+    try {
+      const { deleted } = await tagsApi.deleteUnused()
+      await fetchTree()
+      return deleted
+    } catch (e: unknown) {
+      failStoreError(error, 'Failed to delete unused tags', e)
+      throw e
+    }
+  }
+
   async function deleteTag(id: number) {
     try {
       await tagsApi.delete(id)
@@ -72,6 +97,8 @@ export const useTagsStore = defineStore('tags', () => {
     fetchTree,
     createTag,
     updateTag,
+    mergeTag,
+    deleteUnused,
     deleteTag,
   }
 })

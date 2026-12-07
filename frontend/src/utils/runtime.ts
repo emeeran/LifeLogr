@@ -49,6 +49,8 @@ export interface Capabilities {
   updateCheck: boolean
   /** The desktop's sidecar health banner. */
   healthBanner: boolean
+  /** Tag manager (merge / bulk cleanup / note #hashtag rewrite) — backend-only. */
+  tagManager: boolean
 }
 
 const DESKTOP_CAPS: Capabilities = {
@@ -63,6 +65,7 @@ const DESKTOP_CAPS: Capabilities = {
   appLock: false,
   updateCheck: true,
   healthBanner: true,
+  tagManager: true,
 }
 
 const MOBILE_CAPS: Capabilities = {
@@ -77,6 +80,7 @@ const MOBILE_CAPS: Capabilities = {
   appLock: true,
   updateCheck: false,
   healthBanner: false,
+  tagManager: false,
 }
 
 export const caps: Capabilities =

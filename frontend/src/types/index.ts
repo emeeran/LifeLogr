@@ -13,6 +13,8 @@ export interface TagResponse {
   parent_id: number | null
   children: TagBrief[]
   entry_count: number
+  /** Notes linked via #hashtags (desktop/web backend; absent on mobile). */
+  note_count?: number
 }
 
 export interface TagCreate {

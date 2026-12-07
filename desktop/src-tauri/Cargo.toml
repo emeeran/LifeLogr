@@ -51,7 +51,9 @@ snip = ["dep:xcap"]
 snip-wayland = ["dep:ashpd", "dep:url"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
+# v2_8: UserMediaPermissionRequest::is_for_{audio,video}_device, so the camera
+# can be granted without also granting the microphone.
+webkit2gtk = { version = "2.0", features = ["v2_8"] }
 
 [profile.release]
 lto = true
