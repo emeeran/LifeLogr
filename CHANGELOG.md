@@ -9,6 +9,39 @@ offline at any time.
 
 ---
 
+## [0.24.0] — 2026-12-07
+
+### Added
+- **Note links and backlinks.** Type `[[` to link to another note (with
+  autocomplete); click a link to open it, or to create the note if it doesn't
+  exist yet. A "Linked from" panel under each note lists the notes that link
+  to it.
+- **Quick switcher.** Press **Ctrl+P** in Notes to jump to any note by title
+  or content, or create one from what you typed.
+- **Side-by-side preview and outline.** Notes switch between Edit,
+  Side-by-side and Preview, with an outline panel that jumps to headings.
+  Checklist boxes can be ticked directly in the preview.
+- **Notes autosave**, using the same interval as the journal. Turn it off in
+  Settings → Editor.
+- **List view for notes** with previews, dates, notebooks and tags, sortable
+  by last edited, created or title.
+
+### Changed
+- **One menu for every action.** Right-click (or the "⋯" button) on a
+  notebook, note or page tab for new, rename, colour, move, pin and delete.
+  Notebooks can now be renamed.
+- **Notes on Android:** preview rows, notebook chips (including Unfiled),
+  long-press action sheets, notebook management, a formatting strip above the
+  keyboard, and the back gesture closes the open note.
+- Notes no longer need to be in a notebook.
+
+### Fixed
+- Choosing "None" as a note or notebook colour now clears it.
+- A note opened straight into preview no longer appears blank for a moment.
+- "New note" no longer drops unsaved edits to the current note.
+- The Android app no longer shows AI, export, OCR and web-clip controls it
+  can't use.
+
 ## [0.23.0] — 2026-12-06
 
 ### Removed
