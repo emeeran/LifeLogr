@@ -9,6 +9,16 @@ offline at any time.
 
 ---
 
+## [0.24.1] — 2026-12-07
+
+### Changed
+- **A calmer note editor on Android.** The editor is now just the title and
+  your text under one slim bar. While you type, the title folds away and the
+  formatting bar appears above the keyboard; it hides again when you stop.
+  Pin, lock and **Add page** moved into the **⋯** menu, page tabs only appear
+  once a note has more than one page, and **Linked from** shows in the
+  preview. Text is larger (17px) with more line spacing and wider margins.
+
 ## [0.24.0] — 2026-12-07
 
 ### Added
