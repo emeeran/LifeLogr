@@ -3,7 +3,7 @@
  * MediaGrid — inline attachment grid shown inside an entry editor.
  *
  * Enhancements:
- *  • Video thumbnails show their first frame + a play badge.
+ *  • Video tiles show a poster thumbnail (VideoThumb) + a play badge.
  *  • Audio tiles get a waveform glyph.
  *  • Hover overlay reveals filename + size + type.
  *  • Delete button always reachable (was hover-only, hard on touch).
@@ -12,6 +12,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { mediaApi } from '../../api/media'
 import { FileText, Music, Trash2, Play } from 'lucide-vue-next'
 import MediaViewer from './MediaViewer.vue'
+import VideoThumb from './VideoThumb.vue'
 import { formatFileSize, isImageType } from '../../composables/useFormat'
 import { useConfirm } from '../../composables/useConfirm'
 import { errorMessage } from '../../utils/errorMessage'
@@ -139,20 +140,11 @@ function openViewer(idx: number) {
           class="group relative rounded-lg border border-border/60 overflow-hidden cursor-pointer bg-surface-hover aspect-square"
           @click="openViewer(items.indexOf(m))"
         >
-          <!-- Video -->
+          <!-- Video: poster thumbnail; a <video> only when there is no poster -->
           <template v-if="isVideo(m.media_type)">
-            <video
+            <VideoThumb
               :src="mediaApi.fileUrl(m.id)"
-              muted
-              preload="metadata"
-              class="w-full h-full object-cover"
-              @loadeddata="
-                (e) =>
-                  ((e.target as HTMLVideoElement).currentTime = Math.min(
-                    0.1,
-                    (e.target as HTMLVideoElement).duration || 0,
-                  ))
-              "
+              :poster-src="mediaApi.thumbUrl(m.id, 320)"
             />
             <div
               class="absolute inset-0 flex items-center justify-center bg-black/25"

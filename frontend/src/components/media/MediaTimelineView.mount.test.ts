@@ -81,10 +81,12 @@ describe('MediaTimelineView mount', () => {
 
     expect(wrapper.vm).toBeTruthy()
     expect(wrapper.text()).toContain('photo.jpg')
+    // Tiles are ≤ ~130px square: they ask for the small thumbnail variant.
+    expect(mediaApi.thumbUrl).toHaveBeenLastCalledWith(5, 320)
     wrapper.unmount()
   })
 
-  it('shows video tiles without mounting decoding <video> elements (LW-6.2)', async () => {
+  it('shows video tiles as the poster image, without mounting decoding <video> elements (LW-6.2)', async () => {
     const { mediaApi } = await import('../../api/media')
     vi.mocked(mediaApi.listAll).mockResolvedValue({
       items: [
@@ -112,10 +114,15 @@ describe('MediaTimelineView mount', () => {
     })
     await flushPromises()
 
-    // The tile renders (placeholder + play overlay + badge), but the actual
-    // frame-decoding element only mounts once VideoThumb's observer fires —
-    // which never happens without a real viewport.
+    // The tile renders (poster + play overlay + badge), and the actual
+    // frame-decoding element only mounts when there is no poster AND
+    // VideoThumb's observer fires — which never happens without a real
+    // viewport.
     expect(wrapper.text()).toContain('clip.mp4')
+    expect(mediaApi.thumbUrl).toHaveBeenLastCalledWith(5, 320)
+    const img = wrapper.find('img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('alt')).toBe('')
     expect(wrapper.find('video').exists()).toBe(false)
     wrapper.unmount()
   })

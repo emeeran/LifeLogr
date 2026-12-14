@@ -45,9 +45,7 @@ class _CommitGate:
         await self._real()
 
 
-async def _entry_with_media_file(
-    db_session: AsyncSession, storage_path: str
-) -> tuple[int, Path]:
+async def _entry_with_media_file(db_session: AsyncSession, storage_path: str) -> tuple[int, Path]:
     """An entry row plus a media row AND a real file on disk (test_entry_trash's
     style, but built directly so the commit can be gated without HTTP)."""
     entry = Entry(entry_date=date(2026, 5, 1), body="purge me")
@@ -69,12 +67,8 @@ async def _entry_with_media_file(
     return entry.id, path
 
 
-async def _soft_delete(
-    db_session: AsyncSession, entry_id: int, *, days_ago: int = 0
-) -> None:
-    entry = (
-        (await db_session.execute(select(Entry).where(Entry.id == entry_id))).scalar_one()
-    )
+async def _soft_delete(db_session: AsyncSession, entry_id: int, *, days_ago: int = 0) -> None:
+    entry = (await db_session.execute(select(Entry).where(Entry.id == entry_id))).scalar_one()
     entry.is_deleted = True
     entry.deleted_at = datetime.now(timezone.utc) - timedelta(days=days_ago)
     await db_session.commit()
@@ -133,9 +127,7 @@ class TestUnlinkOnlyAfterCommit:
 
     async def test_retention_sweep(self, db_session, monkeypatch) -> None:
         entry_id, path = await _entry_with_media_file(db_session, "purge-helper/sweep.png")
-        await _soft_delete(
-            db_session, entry_id, days_ago=settings.TRASH_RETENTION_DAYS + 1
-        )
+        await _soft_delete(db_session, entry_id, days_ago=settings.TRASH_RETENTION_DAYS + 1)
         gate = _CommitGate(db_session)
         monkeypatch.setattr(db_session, "commit", gate)
         gate.fail_next = True
@@ -190,3 +182,20 @@ class TestSharedPathOrdering:
             "rows die at the commit, files only afterwards, cache last"
         )
         assert not path.exists()
+
+
+async def test_entry_purge_unlinks_cached_thumbnails(db_session) -> None:
+    """Thumbnails/posters of every size and flavour go with the purged entry."""
+    from app.services.media_service import MediaService
+
+    entry_id, _path = await _entry_with_media_file(db_session, "purge-helper/thumbs.png")
+    media = (await db_session.execute(select(Media).where(Media.entry_id == entry_id))).scalar_one()
+    thumbs = MediaService.all_thumb_paths(media)
+    for thumb in thumbs:
+        thumb.parent.mkdir(parents=True, exist_ok=True)
+        thumb.write_bytes(b"webp")
+    await _soft_delete(db_session, entry_id)
+
+    await EntryService(db_session).purge(entry_id)
+
+    assert [t for t in thumbs if t.exists()] == []

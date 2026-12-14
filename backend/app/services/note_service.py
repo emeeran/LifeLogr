@@ -709,10 +709,14 @@ class NoteService:
         # Files are unlinked only AFTER the commit succeeds (the ordering rule
         # every purge path follows): a failed commit must never leave live
         # rows pointing at missing files. Failures log, never raise.
-        from app.services.media_service import unlink_media_file
+        from app.services.media_service import MediaService, unlink_media_file
 
         for media in media_list:
             unlink_media_file(settings.MEDIA_DIR / media.storage_path, context="note media")
+            # Cached previews too — a viewable copy of purged content must
+            # not outlive the attachment in MEDIA_DIR/thumbs.
+            for thumb_path in MediaService.all_thumb_paths(media):
+                unlink_media_file(thumb_path, context="note media thumbnail")
         for note_id in expired_ids:
             # Best-effort vector-cache drop (same as soft_delete; the cache
             # self-heals on any divergence, so a miss here is not fatal).
@@ -721,8 +725,6 @@ class NoteService:
 
                 get_note_semantic_cache().remove_entry(note_id)
             except Exception:
-                logger.warning(
-                    "Failed to drop note %d from semantic cache", note_id, exc_info=True
-                )
+                logger.warning("Failed to drop note %d from semantic cache", note_id, exc_info=True)
         logger.info("Purged %d expired trash notes", len(expired_ids))
         return len(expired_ids)

@@ -6,6 +6,13 @@ from __future__ import annotations
 # sqlite3 has issues with qualified column names (e.g. "entries.title").
 import sys
 
+# Frozen builds: give subprocesses (tesseract, ffmpeg, …) the system library
+# path back instead of the bundle's /tmp/_MEI… dir — see core/frozen_env.py.
+if getattr(sys, "frozen", False):
+    from app.core.frozen_env import restore_system_library_path
+
+    restore_system_library_path()
+
 try:
     import pysqlite3 as _pysqlite3  # type: ignore[import-untyped]
 

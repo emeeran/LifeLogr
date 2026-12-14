@@ -9,6 +9,48 @@ offline at any time.
 
 ---
 
+## [0.25.2] — 2026-12-12
+
+### Added
+- **Screen clipping in the journal.** The scissors button in the journal's formatting
+  toolbar (and Ctrl+Shift+S) now snips a screen region into an entry, as it already did
+  for notes.
+
+### Changed
+- **Screen clips are always OCR'd**, in notes and the journal, whatever the auto-OCR
+  setting. The recognised text is inserted as a quote with the clipped image embedded
+  below it. If OCR finds no text or fails, the image is still embedded.
+- **The snip crop view shows the captured screen at half size, centred** on a dimmed
+  backdrop, instead of stretched across the whole window.
+- **GNOME Wayland: a snip asks for the region only once.** When GNOME's own screenshot
+  UI handles the capture, its selection is used directly instead of opening LifeLogr's
+  crop view for a second selection.
+
+### Fixed
+- **Desktop: OCR works again in the installed app.** Tesseract crashed because it
+  inherited the bundled backend's private libraries, and the error was misreported as
+  "OCR language 'eng' isn't available". External tools now run with the system
+  libraries, and OCR errors show Tesseract's real message.
+- **Ctrl+Z right after opening an entry or note no longer empties it.** Undo now stops at
+  the text the item was opened with, instead of restoring an empty body that the next
+  autosave would keep.
+- **An AI provider key that no longer decrypts no longer floods the log.** When a saved
+  cloud key cannot be decrypted with this installation's key, every save of an entry or
+  note used to append a full traceback (about 4 KB) to the desktop log. It is now a
+  single line asking you to re-enter the key in Settings.
+
+### Performance
+- **Desktop: a smaller memory footprint.** Video tiles show a poster image instead of a
+  video element, which used to load the whole playback stack into the window for one
+  still. Grids and the timeline request a 320 px thumbnail, note previews use thumbnails
+  instead of full-size images, and the backend is installed as files instead of
+  unpacking itself into `/tmp` at every start.
+- **Large photos take less memory to attach and to read.** JPEGs are decoded at the size
+  they are shown at, at most two image jobs run at once, and OCR declines images over
+  30 megapixels (larger ones are scaled down first when possible).
+
+---
+
 ## [0.25.1] — 2026-12-08
 
 ### Fixed

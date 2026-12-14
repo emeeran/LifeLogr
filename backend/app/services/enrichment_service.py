@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.services.ollama_service import OllamaService
+from app.services.ollama_service import OllamaService, OllamaServiceError
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +253,10 @@ async def _store_embedding(
             )
         logger.info("Embedding stored for %s %d (%d dims)", label, owner_id, len(embedding_vec))
 
+    except OllamaServiceError as exc:
+        # Expected now and then (Ollama not running, a key to re-enter) and
+        # already actionable: one line, not a traceback per save.
+        logger.warning("Embedding skipped for %s %d: %s", label, owner_id, exc)
     except Exception:
         logger.exception("Embedding generation failed for %s %d", label, owner_id)
 
@@ -472,5 +476,8 @@ async def _analyze_entry(entry_id: int, text: str, ollama: OllamaService) -> Non
             await session.commit()
         logger.info("Analysis stored for entry %d", entry_id)
 
+    except OllamaServiceError as exc:
+        # See _store_embedding: an actionable failure is a one-line warning.
+        logger.warning("Analysis skipped for entry %d: %s", entry_id, exc)
     except Exception:
         logger.exception("Analysis failed for entry %d", entry_id)

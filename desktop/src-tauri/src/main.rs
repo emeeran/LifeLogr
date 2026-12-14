@@ -44,6 +44,11 @@ use tauri_plugin_shell::ShellExt;
 /// and client.ts's setBackendPort). The CSP allows any loopback port.
 static CHOSEN_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
+/// True when the last `capture_screen` image is already the user's region
+/// (GNOME's interactive screenshot UI did the selection), so the frontend
+/// must skip its own crop overlay instead of asking for a second selection.
+static LAST_CAPTURE_PRECROPPED: AtomicBool = AtomicBool::new(false);
+
 /// The backend port the app is actually using (fallback-aware).
 fn backend_port() -> u16 {
     CHOSEN_PORT.get().copied().unwrap_or_else(|| {
@@ -696,8 +701,9 @@ fn backend_busy_state(port: u16) -> Option<serde_json::Value> {
 /// Stop the sidecar precisely and boundedly.
 ///
 /// In a PyInstaller one-file build the bootloader and the Python process are
-/// different PIDs, and only the Python one runs FastAPI's lifespan teardown.
-/// The process that owns the listening socket is that process, so SIGTERM goes
+/// different PIDs, and only the Python one runs FastAPI's lifespan teardown
+/// (in the one-directory build the spawned process is that process). The
+/// process that owns the listening socket is the one to stop, so SIGTERM goes
 /// there first (PID-correct — never a name match); the spawned child handle is
 /// a fallback for builds where `lsof` is missing.
 /// True if `pid` still exists AND is still the sidecar (cmdline check, so a
@@ -959,20 +965,34 @@ fn stop_spawned_sidecar(app: &tauri::AppHandle, _port: u16, expected_pid: u32) {
 }
 
 /// Spawn the backend sidecar and its output-logging thread; remember the child
-/// handle so shutdown kills exactly what we spawned. Returns the spawned pid
-/// (the PyInstaller bootloader; the port-owning Python child forks from it).
+/// handle so shutdown kills exactly what we spawned. Returns the spawned pid:
+/// the launcher (a one-directory PyInstaller build runs in that process; a
+/// one-file build's bootloader forks the port-owning Python child from it).
 fn spawn_sidecar(
     app: &tauri::AppHandle,
     port: u16,
     data_dir: &std::path::Path,
 ) -> Result<u32, String> {
+    // The backend tree ships as a resource; the launcher starts it from there.
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|e| format!("Resource dir error: {e}"))?;
     let sidecar_command = app
         .shell()
         .sidecar("lifelogr-backend")
         .map_err(|e| format!("Failed to find sidecar binary: {e}"))?
         .args(["--host", "127.0.0.1", "--port", &port.to_string()])
         .env("DATA_DIR", data_dir.to_string_lossy().to_string())
-        .env("APP_ENV", "production");
+        .env("APP_ENV", "production")
+        // glibc keeps a malloc arena per thread; with the backend's worker
+        // threads that fragments the heap, and 6–9 MiB more stayed resident
+        // after a burst of edits and OCR. Two arenas: same latency, measured.
+        .env("MALLOC_ARENA_MAX", "2")
+        .env(
+            "LIFELOGR_RESOURCE_DIR",
+            resource_dir.to_string_lossy().to_string(),
+        );
 
     let (mut rx, child) = sidecar_command
         .spawn()
@@ -1181,6 +1201,7 @@ async fn attempt(
     match capture.await {
         Ok(png) => Some(png),
         Err(e) => {
+            warn!("Screen capture via {label} failed, trying the next route: {e}");
             failures.push(format!("{label}: {e}"));
             None
         }
@@ -1191,9 +1212,9 @@ async fn attempt(
 ///
 /// Non-interactive returns the whole screen, which feeds the existing crop
 /// overlay unchanged. Interactive is the fallback when the portal requires a
-/// grant: GNOME shows its own region UI, and the returned image is already
-/// cropped (the app's overlay then crops within it — mildly redundant but
-/// harmless, and better than failing).
+/// grant: GNOME shows its own region UI and the returned image is already
+/// cropped, so `LAST_CAPTURE_PRECROPPED` tells the frontend to skip its own
+/// overlay (otherwise the user is asked to select a region twice).
 #[cfg(all(feature = "snip-wayland", target_os = "linux"))]
 async fn portal_screenshot(interactive: bool) -> Result<Vec<u8>, String> {
     use ashpd::desktop::screenshot::Screenshot;
@@ -1263,6 +1284,8 @@ async fn capture_primary_monitor_png() -> Result<Vec<u8>, String> {
         )
         .await
         {
+            // The user already picked the region in GNOME's own UI.
+            LAST_CAPTURE_PRECROPPED.store(true, Ordering::SeqCst);
             return Ok(png);
         }
         // The GNOME helper's own error ("gnome-screenshot not available: …")
@@ -1314,6 +1337,7 @@ async fn capture_primary_monitor_png() -> Result<Vec<u8>, String> {
 #[cfg(feature = "snip")]
 #[tauri::command]
 async fn capture_screen(app: tauri::AppHandle) -> Result<Response, String> {
+    LAST_CAPTURE_PRECROPPED.store(false, Ordering::SeqCst);
     let main_win = app
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
@@ -1326,6 +1350,13 @@ async fn capture_screen(app: tauri::AppHandle) -> Result<Response, String> {
     let _ = main_win.show();
     let _ = main_win.set_focus();
     Ok(Response::new(png?))
+}
+
+/// Whether the last captured image was already cropped by the user (see
+/// `LAST_CAPTURE_PRECROPPED`).
+#[tauri::command]
+fn last_capture_precropped() -> bool {
+    LAST_CAPTURE_PRECROPPED.load(Ordering::SeqCst)
 }
 
 /// Stub used when built without the `snip` feature (no xcap / pipewire dev).
@@ -1346,7 +1377,7 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
-            // Ctrl+Shift+S (Cmd+Shift+S on macOS) triggers a note snip from
+            // Ctrl+Shift+S (Cmd+Shift+S on macOS) triggers a note/journal snip from
             // anywhere; the handler just emits an event the frontend listens
             // for so the crop overlay runs in the webview.
             ShortcutBuilder::new()
@@ -1361,6 +1392,7 @@ fn main() {
             check_deps,
             run_setup,
             capture_screen,
+            last_capture_precropped,
             exit_now,
             get_backend_port,
             save_url_as,

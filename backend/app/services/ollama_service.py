@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from cryptography.exceptions import InvalidTag
 
 from app.core import security
 from app.core.config import settings
@@ -125,6 +126,32 @@ class OllamaServiceError(Exception):
     """
 
 
+def _provider_api_key(provider: Any) -> str | None:
+    """The stored API key of a cloud provider, or ``None`` when it has none.
+
+    A key saved under another installation key (``.secret_key`` replaced, a
+    database copied from another data dir) fails AES-GCM authentication. That
+    is a configuration problem with one remedy — re-enter the key — not a
+    per-request fault, so it becomes an actionable :class:`OllamaServiceError`
+    instead of an ``InvalidTag`` (and its traceback) escaping on every save
+    that triggers enrichment.
+    """
+    if not provider.api_key_encrypted:
+        return None
+    try:
+        return security.decrypt(provider.api_key_encrypted)
+    except (InvalidTag, ValueError):
+        logger.error(
+            "The stored API key of AI provider %r cannot be decrypted with this "
+            "installation's key — re-enter it in Settings",
+            getattr(provider, "name", None),
+        )
+        raise OllamaServiceError(
+            "The stored API key for this AI provider cannot be decrypted. "
+            "Re-enter the key in Settings → AI."
+        ) from None
+
+
 # Cache for model availability check
 _last_status_check: datetime | None = None
 _cached_status: AIStatusResponse | None = None
@@ -218,9 +245,7 @@ class OllamaService:
         system = build_system_message(entry_context)
         provider = await get_active_provider()
         if provider is not None and provider.preset != "ollama":
-            api_key = (
-                security.decrypt(provider.api_key_encrypted) if provider.api_key_encrypted else None
-            )
+            api_key = _provider_api_key(provider)
             return await self._generate_openai(
                 provider.base_url,
                 api_key,
@@ -458,11 +483,7 @@ class OllamaService:
         """Perform the actual embedding HTTP call (see :meth:`embed`)."""
         try:
             if provider is not None and provider.preset != "ollama":
-                api_key = (
-                    security.decrypt(provider.api_key_encrypted)
-                    if provider.api_key_encrypted
-                    else None
-                )
+                api_key = _provider_api_key(provider)
                 return await self._embed_openai(
                     provider.base_url, api_key, provider.model, text, timeout=_embed_timeout()
                 )

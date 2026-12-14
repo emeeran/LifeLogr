@@ -65,29 +65,7 @@ export function useEditorHistory(
     redoStack.value = []
   }
 
-  function doUndo() {
-    if (!undoStack.value.length) return
-    const current = undoStack.value.pop()!
-    redoStack.value.push(current)
-    const prev = undoStack.value[undoStack.value.length - 1]
-    if (prev) {
-      body.value = prev.content
-      nextTick(() => {
-        if (textarea.value) {
-          textarea.value.selectionStart = textarea.value.selectionEnd =
-            prev.cursor
-        }
-      })
-    } else {
-      // Undid past the first snapshot — restore the empty/base state.
-      body.value = ''
-    }
-  }
-
-  function doRedo() {
-    if (!redoStack.value.length) return
-    const entry = redoStack.value.pop()!
-    undoStack.value = trimStack([...undoStack.value, entry])
+  function restore(entry: HistoryEntry) {
     body.value = entry.content
     nextTick(() => {
       if (textarea.value) {
@@ -95,6 +73,34 @@ export function useEditorHistory(
           entry.cursor
       }
     })
+  }
+
+  function doUndo() {
+    if (!undoStack.value.length) return
+    const current = undoStack.value[undoStack.value.length - 1]
+    if (current.content !== body.value) {
+      // An untracked change (e.g. Enter on an empty list item, which edits
+      // the body without pushHistory) sits on top of the newest snapshot:
+      // step back to that snapshot and keep it on the stack, so the base the
+      // entry was loaded with stays reachable.
+      redoStack.value.push({ content: body.value, cursor: current.cursor })
+      restore(current)
+      return
+    }
+    const prev = undoStack.value[undoStack.value.length - 2]
+    // Already at the first snapshot — e.g. undo pressed right after an entry
+    // was loaded. Nothing older exists, so this is a no-op rather than an
+    // empty body that the next autosave would persist.
+    if (!prev) return
+    redoStack.value.push(undoStack.value.pop()!)
+    restore(prev)
+  }
+
+  function doRedo() {
+    if (!redoStack.value.length) return
+    const entry = redoStack.value.pop()!
+    undoStack.value = trimStack([...undoStack.value, entry])
+    restore(entry)
   }
 
   function resetHistory() {

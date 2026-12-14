@@ -3,7 +3,10 @@
 PyInstaller spec for the LifeLogr FastAPI backend.
 
 Build: cd desktop && make build-backend
-Output: dist/lifelogr-backend (single binary)
+Output: dist/lifelogr-backend/ (one-directory build: a small launcher plus
+``_internal/``). The desktop deb ships this tree as a Tauri resource and
+Tauri's ``externalBin`` is ``scripts/lifelogr-backend.sh``, which starts it —
+see the launcher for why it is not a single file.
 """
 
 import sys
@@ -260,17 +263,30 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
+# One-directory build. The one-file build unpacked 76–90 MB into /tmp on
+# every launch — RAM-backed where /tmp is tmpfs — and kept the unpacked
+# libraries' pages in memory for the whole session. Installed as files, the
+# same pages are ordinary, evictable page cache and nothing is written at
+# start-up.
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='lifelogr-backend',
     debug=False,
     bootloader_ignore_signals=False,
-    strip=True,
+    strip=False,
     upx=False,
     console=sys.platform != 'win32',  # Hide cmd window on Windows
     argv_emulation=False,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=True,
+    upx=False,
+    name='lifelogr-backend',
 )

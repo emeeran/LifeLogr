@@ -1042,8 +1042,8 @@ async def reset_database(payload: ResetRequest, db: AsyncSession = Depends(get_d
         if isinstance(row, (Media, NoteMedia, VideoNote)):
             files.append(settings.MEDIA_DIR / row.storage_path)
         if isinstance(row, (Media, NoteMedia)):
-            files.append(MediaService._thumb_path_for(row))
-            files.append(MediaService._thumb_path_for(row, encrypted=True))
+            files.extend(MediaService.thumb_paths_for(row))
+            files.extend(MediaService.thumb_paths_for(row, encrypted=True))
         thumbnail_path = getattr(row, "thumbnail_path", None)
         if thumbnail_path:
             files.append(settings.MEDIA_DIR / thumbnail_path)
@@ -1699,7 +1699,9 @@ async def _run_entry_import(
                 (
                     str(_ed),
                     hashlib.sha256(
-                        ((_prefix or "") + "\x00" + (_mood or "") + "\x00" + str(_len or 0)).encode()
+                        (
+                            (_prefix or "") + "\x00" + (_mood or "") + "\x00" + str(_len or 0)
+                        ).encode()
                     ).hexdigest(),
                 )
             ] = _id
@@ -1775,7 +1777,9 @@ async def _run_entry_import(
             sig = (
                 str(ed),
                 hashlib.sha256(
-                    (body[:1000] + "\x00" + (entry.get("mood") or "") + "\x00" + str(len(body))).encode()
+                    (
+                        body[:1000] + "\x00" + (entry.get("mood") or "") + "\x00" + str(len(body))
+                    ).encode()
                 ).hexdigest(),
             )
 

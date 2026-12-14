@@ -84,14 +84,27 @@ describe('undo / redo history', () => {
     expect(core.redoStack.value).toHaveLength(0)
   })
 
-  it('undoing past the first snapshot restores the empty base state', () => {
+  it('undo at the first snapshot is a no-op: nothing older exists', () => {
     const { body, core } = setup('only')
     core.pushHistory()
     core.doUndo()
-    expect(body.value).toBe('')
-    // Nothing left to undo — a second undo is a safe no-op.
+    // Emptying the body here would be saved by the next autosave — an entry
+    // is lost to a stray Ctrl+Z right after it opens.
+    expect(body.value).toBe('only')
+    expect(core.undoStack.value).toHaveLength(1)
+    expect(core.redoStack.value).toHaveLength(0)
     core.doUndo()
-    expect(body.value).toBe('')
+    expect(body.value).toBe('only')
+  })
+
+  it('undo of an untracked change goes back to the first snapshot', () => {
+    const { body, core } = setup('base')
+    core.pushHistory()
+    body.value = 'base, edited without a push'
+    core.doUndo()
+    expect(body.value).toBe('base')
+    core.doRedo()
+    expect(body.value).toBe('base, edited without a push')
   })
 
   it('undo / redo restore the snapshot cursor into the textarea', async () => {
@@ -188,8 +201,14 @@ describe('undo / redo history', () => {
     expect(core.undoStack.value).toHaveLength(1)
     expect(core.undoStack.value[0].content).toBe('new document')
     expect(core.redoStack.value).toHaveLength(0)
+    // Undo cannot cross the entity boundary — and cannot empty the new
+    // document either: its first snapshot is where it was loaded.
     core.doUndo()
-    expect(body.value).toBe('')
+    expect(body.value).toBe('new document')
+    body.value = 'new document, edited'
+    core.pushHistory()
+    core.doUndo()
+    expect(body.value).toBe('new document')
   })
 })
 

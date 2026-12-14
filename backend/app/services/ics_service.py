@@ -117,18 +117,20 @@ def _parse_rrule(value: str) -> dict[str, Any] | None:
     INTERVAL and (weekly) BYDAY, plus UNTIL. Any other shape returns ``None``
     and the event imports as a one-time occurrence.
     """
-    parts = dict(
-        chunk.split("=", 1) for chunk in value.strip().split(";") if "=" in chunk
-    )
+    parts = dict(chunk.split("=", 1) for chunk in value.strip().split(";") if "=" in chunk)
     freq = parts.get("FREQ", "").upper()
-    unit = {"DAILY": "daily", "WEEKLY": "weekly", "MONTHLY": "monthly", "YEARLY": "yearly"}.get(freq)
+    unit = {"DAILY": "daily", "WEEKLY": "weekly", "MONTHLY": "monthly", "YEARLY": "yearly"}.get(
+        freq
+    )
     if unit is None:
         return None
     out: dict[str, Any] = {"freq": unit, "interval": max(1, int(parts.get("INTERVAL", "1") or 1))}
     if unit == "weekly" and parts.get("BYDAY"):
         days = {
             d
-            for d in (_BYDAY_TO_WEEKDAY.get(day.strip().upper()) for day in parts["BYDAY"].split(","))
+            for d in (
+                _BYDAY_TO_WEEKDAY.get(day.strip().upper()) for day in parts["BYDAY"].split(",")
+            )
             if d is not None
         }
         if days:

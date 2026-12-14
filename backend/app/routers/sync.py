@@ -36,7 +36,9 @@ def _sync_error(e: SyncError) -> HTTPException:
 
 
 @router.post("/pair/init")
-async def pair_init(payload: dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def pair_init(
+    payload: dict[str, Any], request: Request, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     """Open a pairing window bound to a desktop-generated code.
 
     Only the loopback caller (the desktop's own settings UI) ever receives
@@ -56,7 +58,9 @@ async def pair_init(payload: dict[str, Any], request: Request, db: AsyncSession 
 
 
 @router.post("/pair/confirm")
-async def pair_confirm(payload: dict[str, Any], db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def pair_confirm(
+    payload: dict[str, Any], db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     try:
         return await sync_service.pair_confirm(
             db,
@@ -83,7 +87,9 @@ async def pair_pending() -> dict[str, Any]:
 
 
 @router.post("/session/open")
-async def session_open(payload: dict[str, Any], db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def session_open(
+    payload: dict[str, Any], db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     try:
         return await sync_service.session_open(
             db,
@@ -105,22 +111,24 @@ async def _open_session_payload(
 ) -> tuple[str, dict[str, Any]]:
     body = await request.json()
     try:
-        payload, _device, _aad = await sync_service.open_session_envelope(
-            db, x_sync_session, body
-        )
+        payload, _device, _aad = await sync_service.open_session_envelope(db, x_sync_session, body)
     except SyncError as e:
         raise _sync_error(e) from e
     return x_sync_session, payload
 
 
 @router.post("/secret/media")
-async def secret_media(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def secret_media(
+    request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)
     return sync_service.seal_response(session_id, {"secret_key": sync_service.media_secret_key()})
 
 
 @router.post("/changes")
-async def changes(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def changes(
+    request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
         result = await sync_service.changes(
@@ -135,14 +143,18 @@ async def changes(request: Request, x_sync_session: str = Header(default=""), db
 
 
 @router.post("/push")
-async def push(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def push(
+    request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     results = await sync_service.push(db, payload.get("changes", []))
     return sync_service.seal_response(session_id, {"results": results})
 
 
 @router.post("/media/manifest")
-async def media_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def media_manifest(
+    request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     after_id = payload.get("after_id")
     page = await sync_service.media_manifest(
@@ -154,7 +166,9 @@ async def media_manifest(request: Request, x_sync_session: str = Header(default=
 
 
 @router.post("/media/push")
-async def media_push(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def media_push(
+    request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     """Phone → desktop chunked media upload (protocol §media transfer).
 
     Enveloped JSON (base64 chunks) rather than the raw-byte media-pull
@@ -179,7 +193,9 @@ async def media_push(request: Request, x_sync_session: str = Header(default=""),
     except ValueError as e:
         raise HTTPException(status_code=400, detail="request body is not JSON") from e
     try:
-        payload, _device, _aad = await sync_service.open_session_envelope(db, x_sync_session, envelope)
+        payload, _device, _aad = await sync_service.open_session_envelope(
+            db, x_sync_session, envelope
+        )
     except SyncError as e:
         raise _sync_error(e) from e
     try:
@@ -190,13 +206,20 @@ async def media_push(request: Request, x_sync_session: str = Header(default=""),
 
 
 @router.post("/bootstrap/manifest")
-async def bootstrap_manifest(request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def bootstrap_manifest(
+    request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
     session_id, _payload = await _open_session_payload(request, x_sync_session, db)
     return sync_service.seal_response(session_id, await sync_service.bootstrap_manifest(db))
 
 
 @router.post("/bootstrap/{entity}")
-async def bootstrap_entity(entity: str, request: Request, x_sync_session: str = Header(default=""), db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def bootstrap_entity(
+    entity: str,
+    request: Request,
+    x_sync_session: str = Header(default=""),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
     session_id, payload = await _open_session_payload(request, x_sync_session, db)
     try:
         result = await sync_service.bootstrap_entity(
@@ -257,9 +280,7 @@ async def media_pull(
     if not hmac_mod.compare_digest(x_sync_media_proof, expected):
         raise HTTPException(status_code=401, detail="media proof failed")
 
-    row = (
-        await db.execute(select(MediaModel).where(MediaModel.uuid == uuid))
-    ).scalar_one_or_none()
+    row = (await db.execute(select(MediaModel).where(MediaModel.uuid == uuid))).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail="media not found")
     # Every other media reader resolves against MEDIA_DIR (DATA_DIR/media) —

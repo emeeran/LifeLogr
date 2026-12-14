@@ -447,6 +447,13 @@ class EntryService:
                         row.entry_id,
                         exc_info=True,
                     )
+        # Cached thumbnails/posters of every size and both cache flavours —
+        # a viewable copy of purged content must not outlive the attachment.
+        from app.services.media_service import MediaService, unlink_media_file
+
+        for media in media_list:
+            for thumb_path in MediaService.all_thumb_paths(media):
+                unlink_media_file(thumb_path, context="media thumbnail")
         for entry_id in entry_ids:
             self._drop_from_semantic_cache(entry_id)
 

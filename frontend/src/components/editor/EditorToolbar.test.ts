@@ -142,4 +142,15 @@ describe('EditorToolbar', () => {
     expect(wrapper.find('button[aria-label^="Snip screen region"]').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it('journal: offers screen snip on desktop only', async () => {
+    const desktop = mountToolbar('journal', { isDesktop: true })
+    await desktop.find('button[aria-label^="Snip screen region"]').trigger('click')
+    expect(desktop.emitted('action')).toEqual([['clipSnip']])
+    desktop.unmount()
+
+    const mobile = mountToolbar('journal', { isDesktop: false })
+    expect(mobile.find('button[aria-label^="Snip screen region"]').exists()).toBe(false)
+    mobile.unmount()
+  })
 })

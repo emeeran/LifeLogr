@@ -54,7 +54,7 @@ withDefaults(
   focusMode?: boolean
   typewriterMode?: boolean
   ui: ReturnType<typeof useUiStore>
-  // notes-only: clipping tools (screen snip / web clip) are desktop-only.
+  // Screen snip (both editors) and web clip (notes) are desktop-only.
   isDesktop?: boolean
   /** notes-only: web clip needs the backend (hidden on mobile). */
   canClipWeb?: boolean
@@ -205,6 +205,15 @@ const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 22, 24]
         @click="fire('image')"
       >
         <ImageIcon :size="13" />
+      </button>
+      <button
+        v-if="mode === 'journal' && isDesktop"
+        class="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"
+        title="Snip screen region (Ctrl+Shift+S) → OCR"
+        aria-label="Snip screen region (Ctrl+Shift+S) → OCR"
+        @click="fire('clipSnip')"
+      >
+        <Scissors :size="13" />
       </button>
       <template v-if="mode === 'notes'">
         <button

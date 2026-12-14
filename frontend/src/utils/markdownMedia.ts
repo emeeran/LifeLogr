@@ -10,6 +10,15 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+/** OCR text as the plain-text blockquote both editors insert. */
+export function ocrBlockquote(text: string): string {
+  return text
+    .trim()
+    .split('\n')
+    .map((l) => `> ${l.trim()}`)
+    .join('\n')
+}
+
 /**
  * Insert OCR-extracted text directly below an embedded image's markdown token,
  * as a visible plain-text blockquote (journal date standard decision: no
@@ -24,11 +33,7 @@ export function insertOcrBelowImage(
   url: string,
   text: string,
 ): string {
-  const quoted = text
-    .trim()
-    .split('\n')
-    .map((l) => `> ${l.trim()}`)
-    .join('\n')
+  const quoted = ocrBlockquote(text)
   const tokenRe = new RegExp(`(!\\[[^\\]]*\\]\\(${escapeRe(url)}\\))`)
   const m = tokenRe.exec(body)
   if (!m) {

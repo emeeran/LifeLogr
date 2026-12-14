@@ -1,4 +1,3 @@
-
 """ORM model for entry templates."""
 
 from __future__ import annotations

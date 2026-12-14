@@ -49,14 +49,18 @@ export const mediaApi = {
     )
   },
 
-  /** Cached ≤640px WebP thumbnail — grids, timelines, and the viewer's
-   *  fit-to-screen display (the viewer fetches the full /file only once the
-   *  user zooms past ~2× viewport, or on download). On mobile: the Rust
-   *  media:// protocol's /thumb route. */
-  thumbUrl(id: number): string {
+  /** Cached WebP thumbnail whose longest side is ≤ `max` px (default and
+   *  max 640) — grids, timelines, and the viewer's fit-to-screen display (the
+   *  viewer fetches the full /file only once the user zooms past ~2×
+   *  viewport, or on download). Pass a small `max` for tiles: a 640 px
+   *  thumbnail shown at ~100 px still decodes a 640 px bitmap. For a VIDEO id
+   *  the backend answers with a poster frame (404 when it can't make one).
+   *  On mobile: the Rust media:// protocol's /thumb route, which serves the
+   *  file itself and ignores query strings — so `max` is dropped there. */
+  thumbUrl(id: number, max?: number): string {
     return urlOr(
       `http://media.localhost/thumb/${id}`,
-      `${API_ORIGIN}/api/v1/media/${id}/thumb`,
+      `${API_ORIGIN}/api/v1/media/${id}/thumb${max ? `?max=${max}` : ''}`,
     )
   },
 

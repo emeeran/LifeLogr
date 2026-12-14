@@ -8,10 +8,11 @@ import os
 from app.core.config import settings
 import re
 import shutil
+import subprocess
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, TypeVar
 from urllib.parse import quote
 
 from fastapi import UploadFile
@@ -20,6 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, MediaSizeError, NotFoundError, ValidationError
+from app.core.memory import trim_heap
 from app.models.entry import Entry
 from app.models.media import Media
 from app.models.note_media import NoteMedia
@@ -78,6 +80,38 @@ _MAX_IMAGE_DIMENSION = 2048
 
 # Max dimension for cached timeline thumbnails (see ``get_thumbnail``)
 _THUMB_MAX_DIMENSION = 640
+
+# Thumbnail sizes a client may ask for with ``?max=`` (longest side, px). Grid
+# tiles are 56–130 px square; a 640 px bitmap costs ~4× the decoded memory of
+# the 320 px one, and a page shows dozens at once.
+_THUMB_SIZES = (640, 320)
+
+# Heavy image jobs (upload conversion, thumbnail render, OCR) each decode a
+# full bitmap at once. Two at a time is plenty for one user and bounds the
+# peak when a folder of photos is dropped on the window.
+IMAGE_JOB_SLOTS: asyncio.Semaphore = asyncio.Semaphore(2)
+
+_T = TypeVar("_T")
+
+
+async def run_image_job(func: Callable[..., _T], /, *args: Any) -> _T:
+    """Run one heavy image job in a worker thread, two at a time at most.
+
+    Once the job's bitmap is freed, glibc keeps those pages for reuse, so a
+    batch of uploads or OCR jobs leaves tens of MiB resident for the rest of
+    the session. ``trim_heap`` hands them back after every job.
+    """
+    async with IMAGE_JOB_SLOTS:
+        try:
+            return await asyncio.to_thread(func, *args)
+        finally:
+            trim_heap()
+
+
+# Where ffmpeg seeks for a video's poster frame. t=0 is often a black
+# fade-in frame; short clips fall back to the first frame.
+_POSTER_SEEK_SECONDS = "0.5"
+_POSTER_TIMEOUT_SECONDS = 20
 
 # Chunk size for spooling an upload to disk (see ``spool_upload``).
 _SPOOL_CHUNK_BYTES = 1024 * 1024
@@ -262,6 +296,50 @@ _MEDIA_SECURITY_HEADERS = {
 }
 
 
+def _animated_image_mime(data: bytes) -> str | None:
+    """MIME type of a multi-frame image (animated GIF, WebP or APNG), else None.
+
+    Reads only headers and frame markers, not pixels. Anything Pillow can't
+    open counts as not animated, so the normal render (and its fallback)
+    handles it.
+    """
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            if not getattr(img, "is_animated", False):
+                return None
+            return Image.MIME.get(img.format or "", "application/octet-stream")
+    except Exception:
+        logger.warning("Animation probe failed; treating image as still", exc_info=True)
+        return None
+
+
+def thumb_size(size: int | None) -> int:
+    """``?max=`` → the cached size (default 640; the service rejects others)."""
+    return _THUMB_MAX_DIMENSION if size is None else size
+
+
+def thumb_response(source: Path | bytes, content_type: str) -> Response:
+    """Serve a thumbnail: a cache file, or decrypted bytes (never cached by the client).
+
+    Shared by every thumb route (entry, note, by-uuid) so they all carry
+    :data:`_MEDIA_SECURITY_HEADERS` (nosniff + CSP sandbox).
+    """
+    if isinstance(source, bytes):
+        return Response(
+            source,
+            media_type=content_type,
+            headers={"Cache-Control": "no-store", **_MEDIA_SECURITY_HEADERS},
+        )
+    return FileResponse(
+        path=str(source),
+        media_type=content_type,
+        content_disposition_type="inline",
+        headers=_MEDIA_SECURITY_HEADERS,
+    )
+
+
 async def media_file_response(
     path: Path,
     storage_path: str,
@@ -307,13 +385,21 @@ async def media_file_response(
                     if start >= plaintext_len or (end_s and end < start):
                         return Response(
                             status_code=416,
-                            headers={"Content-Range": f"bytes */{plaintext_len}", **disposition, **_MEDIA_SECURITY_HEADERS},
+                            headers={
+                                "Content-Range": f"bytes */{plaintext_len}",
+                                **disposition,
+                                **_MEDIA_SECURITY_HEADERS,
+                            },
                         )
                     length = min(end, plaintext_len - 1) - start + 1
                 if length <= 0:
                     return Response(
                         status_code=416,
-                        headers={"Content-Range": f"bytes */{plaintext_len}", **disposition, **_MEDIA_SECURITY_HEADERS},
+                        headers={
+                            "Content-Range": f"bytes */{plaintext_len}",
+                            **disposition,
+                            **_MEDIA_SECURITY_HEADERS,
+                        },
                     )
                 try:
                     data = await asyncio.to_thread(
@@ -382,6 +468,35 @@ _EXT_TO_MIME = {
     "csv": "text/csv",
     "md": "text/markdown",
 }
+
+
+def _is_image_type(media_type: str) -> bool:
+    """``image`` or any ``image/*`` MIME (older rows keep the full MIME)."""
+    return media_type == "image" or media_type.startswith("image/")
+
+
+def _is_video_type(media_type: str) -> bool:
+    return media_type == "video" or media_type.startswith("video/")
+
+
+def _open_bounded(source: io.BytesIO, max_dimension: int) -> Any:
+    """Open an image for a longest-side ≤ ``max_dimension`` render, decoding as few pixels as possible.
+
+    A JPEG is decoded at a reduced DCT scale (Pillow's ``draft``) whenever its
+    long side is more than twice the target: a 24 MP phone photo rendered as
+    a 640 px thumbnail then decodes at 750×500 instead of 6000×4000, which is
+    most of the difference between a ~180 MiB and a ~30 MiB peak per image.
+    Pillow only scales down while *both* sides stay ≥ the target, so the
+    short side's target is set to 1 px — a longest-side bound is what limits
+    the render, never the short side.
+    """
+    from PIL import Image
+
+    img: Any = Image.open(source)
+    if img.format in ("JPEG", "MPO"):
+        long_side_first = (max_dimension, 1) if img.width >= img.height else (1, max_dimension)
+        img.draft("RGB", long_side_first)
+    return img
 
 
 class MediaService:
@@ -527,9 +642,11 @@ class MediaService:
         file_size = size
         encrypt = entry.is_encrypted and settings.ENCRYPT_MEDIA
         if convert:
-            # Images must be re-encoded anyway, so read + compress off-loop.
+            # Images must be re-encoded anyway, so read + compress off-loop —
+            # two at a time at most, so a dropped folder of photos never
+            # decodes a dozen bitmaps at once.
             data = await asyncio.to_thread(src.read_bytes)
-            final_data, converted = await asyncio.to_thread(MediaService._compress_to_webp, data)
+            final_data, converted = await run_image_job(MediaService._compress_to_webp, data)
             if converted:
                 final_ext = ".webp"
             file_size = len(final_data)
@@ -586,7 +703,7 @@ class MediaService:
             return file_data, False
 
         try:
-            img: Any = Image.open(io.BytesIO(file_data))
+            img: Any = _open_bounded(io.BytesIO(file_data), _MAX_IMAGE_DIMENSION)
 
             # Strip EXIF orientation and convert to RGB if needed
             if hasattr(img, "transpose"):
@@ -666,95 +783,181 @@ class MediaService:
         return full_path, content_type, media.filename
 
     @staticmethod
-    def _thumb_path_for(media: Media | NoteMedia, *, encrypted: bool = False) -> Path:
-        name = f"{media.media_type}-{Path(media.storage_path).name}.webp"
+    def _thumb_path_for(
+        media: Media | NoteMedia, size: int = _THUMB_MAX_DIMENSION, *, encrypted: bool = False
+    ) -> Path:
+        name = f"{media.media_type}-{Path(media.storage_path).name}"
+        if size != _THUMB_MAX_DIMENSION:
+            name += f".w{size}"
+        name += ".webp"
         if encrypted:
             name += ".llm1"
         return settings.MEDIA_DIR / "thumbs" / name
 
-    async def get_thumbnail(self, media_id: int) -> tuple[Path | bytes, str]:
-        """Return (thumb_path_or_bytes, content_type) for an image, generating on demand.
+    @classmethod
+    def thumb_paths_for(cls, media: Media | NoteMedia, *, encrypted: bool = False) -> list[Path]:
+        """Every cached thumbnail of one attachment in one cache flavour.
+
+        Deletes and purges go through here, so the small variants can never be
+        orphaned — or, in the plaintext flavour, outlive the item's encryption.
+        """
+        return [cls._thumb_path_for(media, size, encrypted=encrypted) for size in _THUMB_SIZES]
+
+    @classmethod
+    def all_thumb_paths(cls, media: Media | NoteMedia) -> list[Path]:
+        """Every cached thumbnail of one attachment, both cache flavours.
+
+        What every delete/purge path must unlink (after its commit): the
+        plaintext WebP and the encrypted ``.llm1`` sibling, at every size.
+        """
+        return cls.thumb_paths_for(media) + cls.thumb_paths_for(media, encrypted=True)
+
+    async def get_thumbnail(
+        self, media_id: int, *, size: int = _THUMB_MAX_DIMENSION
+    ) -> tuple[Path | bytes, str]:
+        """Return (thumb_path_or_bytes, content_type) for an image or video, generating on demand."""
+        return await MediaService._thumbnail(await self.get(media_id), size)
+
+    @classmethod
+    async def _thumbnail(cls, media: Media | NoteMedia, size: int) -> tuple[Path | bytes, str]:
+        """(thumb_path_or_bytes, content_type) for one attachment's cached thumbnail.
 
         The first request renders a ≤640px WebP next to the original and caches
         it on disk; later requests serve the cached file. Timeline grids load
         dozens of images per page — serving full originals there decoded
-        gigabytes in WebKit and OOM-killed the machine (2026-10-27).
+        gigabytes in WebKit and OOM-killed the machine (2026-10-27). A smaller
+        ``size`` (one of ``_THUMB_SIZES``) is re-encoded from the cached default
+        thumb, never from the original.
 
-        For an encrypted source (or an encrypted parent entry) the cache is an
-        encrypted ``.webp.llm1`` sibling and this returns **decrypted bytes** —
-        a plaintext WebP of a sensitive image must never exist on disk
+        For a video the thumbnail is a poster frame: a tile then shows a still
+        without a ``<video>`` element, so the renderer never loads its media
+        stack (≈40 MiB of libraries per session) nor downloads the file.
+
+        For an encrypted source the cache is an encrypted ``.webp.llm1``
+        sibling and this returns **decrypted bytes** — a plaintext WebP of a
+        sensitive image must never exist on disk
         (docs/design/media-encryption.md §4).
         """
-        media = await self.get(media_id)
-        if media.media_type != "image":
-            raise NotFoundError(f"Media {media_id} is not an image")
+        if size not in _THUMB_SIZES:
+            raise ValidationError(f"Unsupported thumbnail size {size}")
         full_path = settings.MEDIA_DIR / media.storage_path
         if not full_path.is_file():
-            raise NotFoundError(f"Media file for {media_id} missing on disk")
+            raise NotFoundError(f"Media file for {media.id} missing on disk")
+        is_video = _is_video_type(media.media_type)
+        if not is_video and not _is_image_type(media.media_type):
+            raise NotFoundError(f"Media {media.id} is not an image or video")
+        content_type = cls._content_type_from_ext(media.storage_path, media.media_type)
 
         # Cache flavour follows the **blob**, not the parent flag: after the
         # migration every encrypted parent's blob is encrypted, and while a
         # legacy plaintext blob exists its plaintext thumb leaks nothing the
         # blob doesn't already. This keeps one query off the hot grid path.
         encrypted, _plain_len = await asyncio.to_thread(media_crypto.probe_file, full_path)
-        use_encrypted_cache = encrypted
+        default_path = cls._thumb_path_for(media, encrypted=encrypted)
 
-        thumb_path = self._thumb_path_for(media)
-        enc_path = self._thumb_path_for(media, encrypted=True)
-        content_type = self._content_type_from_ext(media.storage_path, media.media_type)
-
-        if not use_encrypted_cache:
-            if not thumb_path.is_file():
-                try:
-                    await asyncio.to_thread(self._write_thumbnail, full_path, thumb_path)
-                except Exception:
-                    # A corrupt/undecodable image must never 500 the timeline grid —
-                    # fall back to streaming the original instead.
-                    logger.warning(
-                        "Thumbnail generation failed for media %s", media_id, exc_info=True
-                    )
-                    return full_path, content_type
-            return thumb_path, "image/webp"
-
-        # Encrypted cache: serve decrypted bytes from the sibling if present.
-        enc_storage_path = self._rel_path(enc_path)
-        if not enc_path.is_file():
+        if not default_path.is_file():
             try:
-                source = await asyncio.to_thread(
-                    self._read_stored_bytes, full_path, media.storage_path
+                source = await asyncio.to_thread(full_path.read_bytes)
+                if encrypted:
+                    source = await asyncio.to_thread(
+                        media_crypto.decrypt_media, source, media.storage_path
+                    )
+                animated_mime = (
+                    None if is_video else await asyncio.to_thread(_animated_image_mime, source)
                 )
-                await asyncio.to_thread(
-                    MediaService._write_thumbnail_encrypted,
-                    source,
-                    enc_path,
-                    enc_storage_path,
-                )
-                # A stale plaintext WebP must not survive next to the cache.
-                thumb_path.unlink(missing_ok=True)
+                if animated_mime:
+                    # A WebP thumbnail keeps only the first frame, so an
+                    # animated GIF/WebP/APNG would freeze in every preview.
+                    # Serve the original (decrypted bytes when encrypted —
+                    # never a plaintext copy on disk) and cache nothing.
+                    return (source if encrypted else full_path), animated_mime
+                render = cls._render_video_poster if is_video else cls._render_thumbnail_bytes
+                await cls._ensure_thumb(default_path, source, render)
             except ConflictError:
                 raise
             except Exception:
-                logger.warning("Thumbnail generation failed for media %s", media_id, exc_info=True)
+                # A corrupt/undecodable image must never 500 the timeline grid —
+                # fall back to streaming the original instead.
+                logger.warning("Thumbnail generation failed for media %s", media.id, exc_info=True)
+                if is_video:
+                    # No poster (ffmpeg missing, or an undecodable clip): 404 rather than
+                    # stream a whole video to an <img> that cannot decode it.
+                    raise NotFoundError(f"No poster frame for media {media.id}") from None
+                if not encrypted:
+                    return full_path, content_type
                 # Fall back to the decrypted original rather than a blank tile.
                 try:
                     data = await asyncio.to_thread(
-                        self._read_stored_bytes, full_path, media.storage_path
+                        cls._read_stored_bytes, full_path, media.storage_path
                     )
                 except ValueError:
                     raise ConflictError(
                         "Attachment cannot be decrypted with this installation's key"
                     ) from None
                 return data, content_type
-        cached = await asyncio.to_thread(enc_path.read_bytes)
+            if encrypted:
+                # A stale plaintext WebP must not survive next to the cache.
+                cls._thumb_path_for(media).unlink(missing_ok=True)
+
+        if size != _THUMB_MAX_DIMENSION:
+            small_path = cls._thumb_path_for(media, size, encrypted=encrypted)
+            if not small_path.is_file():
+                try:
+                    base = await cls._read_thumb(default_path)
+                    await cls._ensure_thumb(
+                        small_path, base, lambda b: cls._render_thumbnail_bytes(b, size)
+                    )
+                except ConflictError:
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Small thumbnail %s failed for media %s; serving the default",
+                        size,
+                        media.id,
+                        exc_info=True,
+                    )
+            if small_path.is_file():
+                default_path = small_path
+
+        if not encrypted:
+            return default_path, "image/webp"
+        return await cls._read_thumb(default_path), "image/webp"
+
+    @classmethod
+    async def _ensure_thumb(
+        cls, thumb_path: Path, source: bytes, render: Callable[[bytes], bytes]
+    ) -> None:
+        """Render ``source`` into the cache file ``thumb_path``, atomically placed.
+
+        The ``.llm1`` flavour is encrypted with the thumb's **own** storage path
+        as AAD before it touches disk (design §4), so a rendered WebP of a
+        sensitive image is never written in plaintext.
+        """
+        rendered = await run_image_job(render, source)
+        if thumb_path.name.endswith(".llm1"):
+            rendered = await asyncio.to_thread(
+                media_crypto.encrypt_media, rendered, cls._rel_path(thumb_path)
+            )
+        await asyncio.to_thread(thumb_path.parent.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(cls._atomic_write, thumb_path, rendered)
+
+    @classmethod
+    async def _read_thumb(cls, thumb_path: Path) -> bytes:
+        """The WebP bytes of a cache file (decrypted for the ``.llm1`` flavour)."""
+        data = await asyncio.to_thread(thumb_path.read_bytes)
+        if not thumb_path.name.endswith(".llm1"):
+            return data
         try:
-            data = await asyncio.to_thread(media_crypto.decrypt_media, cached, enc_storage_path)
+            return await asyncio.to_thread(
+                media_crypto.decrypt_media, data, cls._rel_path(thumb_path)
+            )
         except ValueError:
             raise ConflictError(
                 "Attachment cannot be decrypted with this installation's key"
             ) from None
-        return data, "image/webp"
 
-    def _rel_path(self, path: Path) -> str:
+    @staticmethod
+    def _rel_path(path: Path) -> str:
         """Path relative to MEDIA_DIR — the AAD identity used at encryption time."""
         return str(path.relative_to(settings.MEDIA_DIR)).replace(os.sep, "/")
 
@@ -767,42 +970,87 @@ class MediaService:
         return data
 
     @staticmethod
-    def _write_thumbnail(full_path: Path, thumb_path: Path) -> None:
-        """Render a ≤640px WebP thumb from a plaintext file, atomically placed."""
-        thumb_path.parent.mkdir(parents=True, exist_ok=True)
-        rendered = MediaService._render_thumbnail_bytes(full_path.read_bytes())
-        MediaService._atomic_write(thumb_path, rendered)
-
-    @staticmethod
-    def _write_thumbnail_encrypted(
-        source_bytes: bytes, thumb_path: Path, thumb_storage_path: str
-    ) -> None:
-        """Render + encrypt a thumb from decrypted source bytes, atomically placed.
-
-        The rendered WebP is encrypted with the **thumb's own** storage path as
-        AAD before it touches disk (design §4's ``<hash>.webp.llm1`` sibling).
-        """
-        thumb_path.parent.mkdir(parents=True, exist_ok=True)
-        rendered = MediaService._render_thumbnail_bytes(source_bytes)
-        blob = media_crypto.encrypt_media(rendered, thumb_storage_path)
-        MediaService._atomic_write(thumb_path, blob)
-
-    @staticmethod
-    def _render_thumbnail_bytes(source_bytes: bytes) -> bytes:
+    def _render_thumbnail_bytes(
+        source_bytes: bytes, max_dimension: int = _THUMB_MAX_DIMENSION
+    ) -> bytes:
+        """Render a WebP whose longest side is at most ``max_dimension``."""
         from PIL import Image, ImageOps
 
-        with Image.open(io.BytesIO(source_bytes)) as source:
+        with _open_bounded(io.BytesIO(source_bytes), max_dimension) as source:
             img: Image.Image = source
             if hasattr(img, "transpose"):
                 img = ImageOps.exif_transpose(img)
-            if max(img.size) > _THUMB_MAX_DIMENSION:
+            if max(img.size) > max_dimension:
                 resampling = getattr(Image, "Resampling", Image)
-                img.thumbnail((_THUMB_MAX_DIMENSION, _THUMB_MAX_DIMENSION), resampling.LANCZOS)
+                img.thumbnail((max_dimension, max_dimension), resampling.LANCZOS)
             if img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="WEBP", quality=80, method=4)
             return buf.getvalue()
+
+    @staticmethod
+    def _render_video_poster(source_bytes: bytes) -> bytes:
+        """A WebP of an early video frame, extracted by ffmpeg.
+
+        The clip reaches ffmpeg through an anonymous in-memory file (memfd):
+        a decrypted attachment never exists as a plaintext temp file, and the
+        handle is seekable, so an MP4 whose index sits at the end still loads.
+        """
+        frame = MediaService._extract_video_frame(source_bytes)
+        if not frame:
+            raise RuntimeError("ffmpeg produced no frame")
+        return MediaService._render_thumbnail_bytes(frame)
+
+    @staticmethod
+    def _extract_video_frame(source: bytes) -> bytes | None:
+        """PNG bytes of a frame near the start of ``source`` (None when there is none)."""
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("ffmpeg is not installed")
+        fd = os.memfd_create("lifelogr-poster", os.MFD_CLOEXEC)
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as clip:
+                clip.write(source)
+            os.lseek(fd, 0, os.SEEK_SET)
+            last = b""
+            # A clip shorter than the seek has no frame there: fall back to its first frame.
+            for seek in (_POSTER_SEEK_SECONDS, None):
+                cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+                if seek is not None:
+                    cmd += ["-ss", seek]
+                cmd += [
+                    "-i",
+                    f"/proc/self/fd/{fd}",
+                    "-frames:v",
+                    "1",
+                    "-an",
+                    "-sn",
+                    # Bound the frame before it is PNG-encoded: the thumb is ≤640px anyway.
+                    "-vf",
+                    f"scale={_THUMB_MAX_DIMENSION}:{_THUMB_MAX_DIMENSION}:force_original_aspect_ratio=decrease",
+                    "-f",
+                    "image2pipe",
+                    "-c:v",
+                    "png",
+                    "pipe:1",
+                ]
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=_POSTER_TIMEOUT_SECONDS,
+                    stdin=subprocess.DEVNULL,
+                    pass_fds=(fd,),
+                )
+                last = proc.stderr
+                if proc.returncode == 0 and proc.stdout:
+                    return proc.stdout
+            logger.warning(
+                "ffmpeg could not extract a video frame: %s", last[-300:].decode(errors="replace")
+            )
+            return None
+        finally:
+            os.close(fd)
 
     @staticmethod
     def _atomic_write(thumb_path: Path, data: bytes) -> None:
@@ -819,17 +1067,15 @@ class MediaService:
         """Delete media record and remove file from disk."""
         media = await self.get(media_id)
         full_path = settings.MEDIA_DIR / media.storage_path
-        thumb_paths = [
-            self._thumb_path_for(media),
-            self._thumb_path_for(media, encrypted=True),
-        ]
+        thumb_paths = MediaService.all_thumb_paths(media)
         await self.db.delete(media)
         await self.db.commit()
         # Files unlink only AFTER the commit (same ordering rule as
         # EntryService.purge), so a failed commit can never leave live rows
-        # pointing at missing files. Both cache flavours are removed: the
-        # plaintext WebP and the encrypted .llm1 sibling — leaving the latter
-        # would orphan ciphertext on disk forever.
+        # pointing at missing files. Both cache flavours are removed — the
+        # plaintext WebP and the encrypted .llm1 sibling, default size and
+        # small variant — leaving the latter would orphan ciphertext on disk
+        # forever.
         unlink_media_file(full_path, context="media")
         for thumb_path in thumb_paths:
             thumb_path.unlink(missing_ok=True)

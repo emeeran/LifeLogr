@@ -87,6 +87,7 @@ import { useDragDrop } from '../../composables/useDragDrop'
 import { useLocalStorage } from '@vueuse/core'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
+import { caps, isDesktop } from '../../utils/runtime'
 import { countWords } from '../../utils/text'
 import { deriveTitle } from '../../utils/autoTitle'
 import { useAttachments } from '../../composables/useAttachments'
@@ -106,6 +107,8 @@ import {
 } from '../../composables/useRecordings'
 import FloatingRecorder from '../recordings/FloatingRecorder.vue'
 import CameraCapture from '../media/CameraCapture.vue'
+import SnipOverlay from '../notes/SnipOverlay.vue'
+import { useScreenSnip } from '../../composables/useScreenSnip'
 import { useCameraCapture } from '../../composables/useCameraCapture'
 import EntryRecordings from '../recordings/EntryRecordings.vue'
 import FloatingPlayback from '../recordings/FloatingPlayback.vue'
@@ -251,6 +254,7 @@ const {
   undoStack,
   redoStack,
   pushHistory,
+  resetHistory,
   showFind,
   findQuery,
   replaceQuery,
@@ -779,7 +783,10 @@ async function loadEntry() {
     }
   }
   if (stale()) return
-  pushHistory()
+  // Fresh undo stack per loaded entry (the notes editor's page switch does
+  // the same): a plain push left the previous entry's snapshots underneath,
+  // so undo could cross into another entry's text.
+  resetHistory()
   snapshot()
   loadAttachments()
   rescanDraft() // offer a crash draft for the entry we just loaded (ED11)
@@ -1188,6 +1195,49 @@ async function runEntryOcr(mediaId: number, url?: string) {
   }
 }
 
+// ── Screen snip (desktop only) — capture → crop → OCR → text + image ──
+// Shared with notes (composables/useScreenSnip.ts): the snip is always OCR'd
+// and inserted as the recognised text with the clipped image embedded below.
+const { snipping, snipSrc, startSnip, endSnip, onSnipCropped } =
+  useScreenSnip<MediaResponse>({
+    enabled: isDesktop,
+    ocrEnabled: caps.ocr,
+    canStart: () => {
+      if (isEncrypted.value) {
+        toast.info('Decrypt the entry before clipping into it.')
+        return false
+      }
+      return true
+    },
+    // A brand-new entry has no id to attach media to — save it first.
+    prepareInsert: async () => {
+      if (!hasEntry.value) await save()
+      return hasEntry.value
+    },
+    upload: (file) => mediaApi.upload(ui.editingEntryId!, file),
+    fileUrl: (media) => portableMediaUrl(media.uuid) ?? mediaApi.fileUrl(media.id),
+    extractText: async (mediaId) =>
+      (await mediaApi.extractText(mediaId, ocrLang.value)).text,
+    applyText: applyToSelection,
+    setOcrBusy: (b) => {
+      ocrBusy.value = b
+    },
+    afterInsert: () => {
+      onInput()
+      showPreview.value = true
+    },
+    focusEditor: () => textarea.value?.focus(),
+  })
+
+/** Toolbar dispatch: snip is shell-local; everything else is the core's. */
+function onToolbarAction(name: string) {
+  if (name === 'clipSnip') {
+    void startSnip()
+    return
+  }
+  actions[name]?.()
+}
+
 // Accepts a FileList (from the <input>) or a plain File[] (drop / paste) — no
 // fake FileList objects needed to bridge the two shapes.
 async function onFilesSelected(files: File[] | FileList | null) {
@@ -1531,7 +1581,8 @@ async function applySuggestedTag(name: string) {
             :focus-mode="focusMode"
             :typewriter-mode="typewriterMode"
             :ui="ui"
-            @action="(name: string) => actions[name]?.()"
+            :is-desktop="isDesktop"
+            @action="onToolbarAction"
             @toggle-emoji="showEmoji = !showEmoji"
             @toggle-find="showFind = !showFind"
             @toggle-focus="focusMode = !focusMode"
@@ -2060,6 +2111,9 @@ async function applySuggestedTag(name: string) {
       <Loader v-else-if="voiceUploading" :size="16" class="animate-spin" />
       <Mic v-else :size="18" />
     </button>
+
+    <!-- Screen-snip crop overlay (desktop) -->
+    <SnipOverlay v-if="snipping && snipSrc" :src="snipSrc" @cropped="onSnipCropped" @cancel="endSnip" />
 
     <CameraCapture
       v-if="cameraOpen"

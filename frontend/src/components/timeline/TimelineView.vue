@@ -110,9 +110,10 @@ async function loadThumbnail(entryId: number) {
     const img = media.find(
       (m) => m.media_type === 'image' || m.media_type.startsWith('image/'),
     )
-    // ≤640px cached thumbnail, not the original — full files here decoded
-    // gigabytes in WebKit and OOM-killed the machine (2026-10-27).
-    if (img) thumbnailMap[entryId] = mediaApi.thumbUrl(img.id)
+    // ≤320px cached thumbnail — not the original (full files here decoded
+    // gigabytes in WebKit and OOM-killed the machine, 2026-10-27) and not the
+    // 640px variant (a 56px row image has no use for a 640px bitmap).
+    if (img) thumbnailMap[entryId] = mediaApi.thumbUrl(img.id, 320)
   } catch {
     /* ignore */
   }
@@ -383,6 +384,7 @@ async function onGoToDate(dateStr: string) {
                 :src="thumbnailMap[filteredEntries[virtualRow.index].id]"
                 class="w-14 h-14 rounded object-cover border border-border/50"
                 loading="lazy"
+                decoding="async"
               />
             </div>
           </div>

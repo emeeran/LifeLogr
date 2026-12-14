@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -16,7 +15,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -28,12 +27,18 @@ from app.schemas.media import (
     MediaTimelineResponse,
 )
 from app.services.media_service import (
+    run_image_job,
     MediaService,
-    _MEDIA_SECURITY_HEADERS,
     media_file_response,
     spool_upload,
+    thumb_response,
+    thumb_size,
 )
-from app.services.ocr_service import OcrLanguageUnavailable, ocr_image_bytes
+from app.services.ocr_service import (
+    OcrLanguageUnavailable,
+    TesseractMissingError,
+    ocr_image_bytes,
+)
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
 logger = logging.getLogger(__name__)
@@ -177,7 +182,9 @@ async def ocr_media(
             detail="Attachment cannot be decrypted with this installation's key",
         ) from None
     try:
-        text = await asyncio.to_thread(ocr_image_bytes, file_data, lang)
+        # Two OCR jobs at a time at most — each decodes a full bitmap (and
+        # tesseract keeps its own copy) before the text comes back.
+        text = await run_image_job(ocr_image_bytes, file_data, lang)
     except ValueError as exc:
         # Unsupported language code (not in the whitelist).
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -186,6 +193,16 @@ async def ocr_media(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except ImportError as exc:
         raise HTTPException(status_code=501, detail=f"OCR unavailable: {exc}") from exc
+    except TesseractMissingError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="OCR failed — the `tesseract` binary isn't installed. "
+            "Run System Setup (Settings → Features) or: sudo apt install tesseract-ocr",
+        ) from exc
+    except RuntimeError as exc:
+        # Tesseract ran but failed for another reason — show its own message.
+        logger.error("OCR failed: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"OCR failed: {exc}") from exc
     except Exception as exc:
         # Most common cause: the `tesseract` system binary isn't installed.
         logger.error("OCR failed: %s", exc, exc_info=True)
@@ -245,13 +262,24 @@ async def download_media_by_uuid(
 async def media_thumb_by_uuid(
     media_uuid: str,
     request: Request,
+    size: int | None = Query(None, alias="max"),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Thumbnail by sync uuid (note media has no thumbnail: serves the file)."""
-    kind, media_id, _note_id = await _media_by_uuid(db, media_uuid)
+    """Thumbnail by sync uuid, for entry and note media alike.
+
+    Note media used to be served as the full file here (it had no thumbnail
+    cache), so note previews decoded full-size originals.
+    """
+    kind, media_id, note_id = await _media_by_uuid(db, media_uuid)
     if kind == "entry":
-        return await get_media_thumbnail(media_id, db)
-    return await download_media_by_uuid(media_uuid, request, db)
+        return await get_media_thumbnail(media_id, size, db)
+    from app.services.note_media_service import NoteMediaService
+
+    assert note_id is not None  # "note" rows always carry their note id
+    source, content_type = await NoteMediaService(db).get_thumbnail(
+        media_id, note_id, size=thumb_size(size)
+    )
+    return thumb_response(source, content_type)
 
 
 @router.get("/{media_id}/file")
@@ -276,8 +304,19 @@ async def download_media(
 
 
 @router.get("/{media_id}/thumb")
-async def get_media_thumbnail(media_id: int, db: AsyncSession = Depends(get_db)) -> Response:
-    """Serve a cached ≤640px WebP thumbnail for an image (generated on demand).
+async def get_media_thumbnail(
+    media_id: int,
+    size: int | None = Query(
+        None, alias="max", description="Longest side in px: 640 (default) or 320"
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Serve a cached WebP thumbnail, generated on demand.
+
+    For an image this is a ≤640px WebP (or ≤320px with ``?max=320``, for grid
+    tiles). For a video it is a poster frame, so a tile shows a still without
+    a ``<video>`` element and without downloading the file; 404 when no frame
+    can be extracted (no ffmpeg).
 
     Grids and timelines request this instead of ``/file`` so the renderer
     decodes small bitmaps rather than full originals. Thumbs of encrypted
@@ -285,19 +324,8 @@ async def get_media_thumbnail(media_id: int, db: AsyncSession = Depends(get_db))
     encrypted ``.webp.llm1`` sibling.
     """
     svc = MediaService(db)
-    source, content_type = await svc.get_thumbnail(media_id)
-    if isinstance(source, bytes):
-        return Response(
-            source,
-            media_type=content_type,
-            headers={"Cache-Control": "no-store", **_MEDIA_SECURITY_HEADERS},
-        )
-    return FileResponse(
-        path=str(source),
-        media_type=content_type,
-        content_disposition_type="inline",
-        headers=_MEDIA_SECURITY_HEADERS,
-    )
+    source, content_type = await svc.get_thumbnail(media_id, size=thumb_size(size))
+    return thumb_response(source, content_type)
 
 
 @router.delete("/{media_id}", status_code=204)

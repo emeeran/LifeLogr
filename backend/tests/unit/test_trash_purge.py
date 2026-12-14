@@ -125,3 +125,36 @@ class TestSweepCoversNotes:
         await _refresh_view(db_session)
 
         assert (await db_session.execute(select(Note.id))).scalars().all()
+
+
+class TestPurgeRemovesCachedThumbnails:
+    """A viewable preview of purged content must not outlive it in thumbs/."""
+
+    async def test_note_purge_unlinks_every_thumb_variant(self, db_session: AsyncSession) -> None:
+        from app.services.media_service import MediaService
+
+        note = Note(title="thumbs", body="b", is_deleted=True, deleted_at=_old_stamp())
+        db_session.add(note)
+        await db_session.commit()
+        storage_path = "notes/purge-thumbs.png"
+        (settings.MEDIA_DIR / storage_path).parent.mkdir(parents=True, exist_ok=True)
+        (settings.MEDIA_DIR / storage_path).write_bytes(b"pngdata")
+        media = NoteMedia(
+            note_id=note.id,
+            filename="purge-thumbs.png",
+            media_type="image",
+            file_size=7,
+            storage_path=storage_path,
+        )
+        db_session.add(media)
+        await db_session.commit()
+        thumbs = MediaService.all_thumb_paths(media)
+        assert len(thumbs) == 4  # two sizes × plaintext/encrypted flavours
+        for thumb in thumbs:
+            thumb.parent.mkdir(parents=True, exist_ok=True)
+            thumb.write_bytes(b"webp")
+
+        await _run_trash_purge()
+        await _refresh_view(db_session)
+
+        assert [t for t in thumbs if t.exists()] == []

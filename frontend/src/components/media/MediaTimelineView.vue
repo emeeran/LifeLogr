@@ -3,9 +3,10 @@
  * MediaTimelineView — browse all media grouped by entry/date.
  *
  * Enhancements:
- *  • Real video thumbnails (first frame via a muted <video> element), but
- *    only for tiles near the viewport — offscreen tiles show a static
- *    placeholder instead of paying a renderer-side frame decode.
+ *  • Video tiles show a poster thumbnail (VideoThumb); only a tile with no
+ *    poster falls back to a muted <video> frame decode, and only while the
+ *    tile is near the viewport — offscreen tiles show a static placeholder
+ *    instead of paying a renderer-side frame decode.
  *  • Audio tiles get a waveform glyph and a play affordance.
  *  • Filter chips show live counts.
  *  • Rich empty state; lazy-loaded images; hover overlay with size + type.
@@ -262,21 +263,24 @@ watch(() => filter.value, load)
                 </button>
               </div>
 
-              <!-- Image -->
+              <!-- Image: ≤320px variant (a tile is ≤ ~130px square). -->
               <img
                 v-if="isImageType(item.media_type)"
-                :src="mediaApi.thumbUrl(item.id)"
+                :src="mediaApi.thumbUrl(item.id, 320)"
                 :alt="item.filename"
                 class="w-full h-full object-cover"
                 loading="lazy"
                 decoding="async"
               />
 
-              <!-- Video: first-frame thumbnail, decoded only once the tile
-                   nears the viewport (VideoThumb; offscreen tiles get a
-                   static placeholder instead of a renderer-side decode). -->
+              <!-- Video: poster thumbnail (VideoThumb). A frame-decoding <video>
+                   is mounted only when there is no poster and only while the
+                   tile is near the viewport. -->
               <template v-else-if="isVideo(item.media_type)">
-                <VideoThumb :src="mediaApi.fileUrl(item.id)" />
+                <VideoThumb
+                  :src="mediaApi.fileUrl(item.id)"
+                  :poster-src="mediaApi.thumbUrl(item.id, 320)"
+                />
                 <div
                   class="absolute inset-0 flex items-center justify-center bg-black/25"
                 >

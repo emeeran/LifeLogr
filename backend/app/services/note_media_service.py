@@ -27,10 +27,12 @@ from app.services.media_service import (
     _CONVERTIBLE_IMAGE_TYPES,
     _DISALLOWED_EXTENSIONS,
     _DISALLOWED_MIME_TYPES,
+    _THUMB_MAX_DIMENSION,
     MediaService,
     check_signature,
     ensure_within_media_cap,
     read_head,
+    run_image_job,
     validate_import_path,
 )
 
@@ -131,9 +133,7 @@ class NoteMediaService:
         final_ext = Path(safe_name).suffix or ".bin"
         if content_type in _CONVERTIBLE_IMAGE_TYPES:
             # PIL decode/resize/WebP-encode is CPU-bound — off the event loop.
-            final_data, converted = await asyncio.to_thread(
-                MediaService._compress_to_webp, file_data
-            )
+            final_data, converted = await run_image_job(MediaService._compress_to_webp, file_data)
             if converted:
                 final_ext = ".webp"
 
@@ -181,7 +181,7 @@ class NoteMediaService:
         final_data: bytes | None = None
         if content_type in _CONVERTIBLE_IMAGE_TYPES:
             data = await asyncio.to_thread(src.read_bytes)
-            final_data, converted = await asyncio.to_thread(MediaService._compress_to_webp, data)
+            final_data, converted = await run_image_job(MediaService._compress_to_webp, data)
             if converted:
                 final_ext = ".webp"
 
@@ -267,12 +267,25 @@ class NoteMediaService:
             MediaService._read_stored_bytes, full_path, media.storage_path
         )
 
+    async def get_thumbnail(
+        self, media_id: int, note_id: int, *, size: int = _THUMB_MAX_DIMENSION
+    ) -> tuple[Path | bytes, str]:
+        """Cached WebP thumbnail of a note attachment (same cache as entry media).
+
+        Note previews used to embed the full file, so a 2048px photo decoded at
+        ~12 MiB in the renderer for a ~300px preview.
+        """
+        return await MediaService._thumbnail(await self._get_owned(media_id, note_id), size)
+
     async def delete(self, media_id: int, note_id: int) -> None:
         """Delete a note-media record, then remove its file from disk."""
         media = await self._get_owned(media_id, note_id)
         full_path = settings.MEDIA_DIR / media.storage_path
+        thumb_paths = MediaService.all_thumb_paths(media)
         await self.db.delete(media)
         await self.db.commit()
         # Unlink only after the commit (same ordering rule as
         # EntryService.purge).
         unlink_media_file(full_path, context="note media")
+        for thumb_path in thumb_paths:
+            unlink_media_file(thumb_path, context="note media thumbnail")

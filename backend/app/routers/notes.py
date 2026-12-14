@@ -48,11 +48,21 @@ from app.schemas.note_media import NoteMediaFromPath, NoteMediaResponse
 from app.schemas.tag import TagBrief
 from app.routers._params import parse_tag_ids
 from app.core.config import settings
-from app.services.media_service import media_file_response, spool_upload
+from app.services.media_service import (
+    media_file_response,
+    run_image_job,
+    spool_upload,
+    thumb_response,
+    thumb_size,
+)
 from app.services.note_media_service import NoteMediaService
 from app.services.note_service import NoteService
 from app.services.notes_export_service import NotesExportService
-from app.services.ocr_service import OcrLanguageUnavailable, ocr_image_bytes
+from app.services.ocr_service import (
+    OcrLanguageUnavailable,
+    TesseractMissingError,
+    ocr_image_bytes,
+)
 
 router = APIRouter(prefix="/api/v1/notes", tags=["notes"])
 logger = logging.getLogger(__name__)
@@ -321,6 +331,27 @@ async def list_note_media(note_id: int, db: AsyncSession = Depends(get_db)) -> A
     return await svc.list_for_note(note_id)
 
 
+@router.get("/{note_id}/media/{media_id}/thumb")
+async def note_media_thumbnail(
+    note_id: int,
+    media_id: int,
+    size: int | None = Query(
+        None, alias="max", description="Longest side in px: 640 (default) or 320"
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Cached WebP thumbnail of a note attachment, generated on demand.
+
+    Note previews used to load ``/file``: a 2048px photo decoded at ~12 MiB in
+    the renderer for a ~300px preview. 404 for attachments that are neither
+    images nor videos.
+    """
+    source, content_type = await NoteMediaService(db).get_thumbnail(
+        media_id, note_id, size=thumb_size(size)
+    )
+    return thumb_response(source, content_type)
+
+
 @router.get("/{note_id}/backlinks", response_model=list[NoteListItem])
 async def list_note_backlinks(note_id: int, db: AsyncSession = Depends(get_db)) -> Any:
     """Notes that wiki-link to this one (``[[Title]]`` / ``[[Title|label]]``),
@@ -390,7 +421,8 @@ async def ocr_note_media(
         ) from None
 
     try:
-        text = await asyncio.to_thread(ocr_image_bytes, image_bytes, lang)
+        # Two OCR jobs at a time at most — see the entry-media OCR route.
+        text = await run_image_job(ocr_image_bytes, image_bytes, lang)
     except ValueError as exc:
         # Unsupported language code (not in the whitelist).
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -399,6 +431,16 @@ async def ocr_note_media(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except ImportError as exc:
         raise HTTPException(status_code=501, detail=f"OCR unavailable: {exc}") from exc
+    except TesseractMissingError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="OCR failed — the `tesseract` binary isn't installed. "
+            "Run System Setup (Settings → Features) or: sudo apt install tesseract-ocr",
+        ) from exc
+    except RuntimeError as exc:
+        # Tesseract ran but failed for another reason — show its own message.
+        logger.error("OCR failed: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"OCR failed: {exc}") from exc
     except Exception as exc:
         # Most common cause: the `tesseract` system binary isn't installed.
         logger.error("Note OCR failed: %s", exc, exc_info=True)

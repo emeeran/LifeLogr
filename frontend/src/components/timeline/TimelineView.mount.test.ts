@@ -164,6 +164,8 @@ describe('TimelineView mount', () => {
 
   it('lazy-loads entry thumbnails via /thumb, never the full file', async () => {
     const { mediaApi } = await import('../../api/media')
+    // A truthy src: the row only renders its <img> once a thumbnail resolved.
+    vi.mocked(mediaApi.thumbUrl).mockReturnValue('/api/v1/media/101/thumb?max=320')
     const { entriesApi } = await import('../../api/entries')
     vi.mocked(entriesApi.list).mockResolvedValue({
       items: [makeEntry({ id: 7, media_count: 2 })],
@@ -184,9 +186,13 @@ describe('TimelineView mount', () => {
     await flushPromises()
 
     // Full originals decoded gigabytes in WebKit and OOM-killed the machine —
-    // the timeline must request the cached ≤640px thumbnail instead.
-    expect(mediaApi.thumbUrl).toHaveBeenCalledWith(101)
+    // the timeline must request a cached thumbnail, sized for its 56px row.
+    expect(mediaApi.thumbUrl).toHaveBeenCalledWith(101, 320)
     expect(mediaApi.fileUrl).not.toHaveBeenCalled()
+    // Off the main thread: the row image must not block a scroll frame.
+    const img = wrapper.find('img')
+    expect(img.attributes('src')).toBe('/api/v1/media/101/thumb?max=320')
+    expect(img.attributes('decoding')).toBe('async')
     wrapper.unmount()
   })
 })

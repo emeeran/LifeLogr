@@ -9,6 +9,12 @@ TARGETS := deb
 # src-tauri/lifelogr-backend-<triple> — not under binaries/ — or the stale
 # build gets bundled.
 SIDECAR := src-tauri/lifelogr-backend-$(TRIPLE)
+# The sidecar is a launcher: the PyInstaller backend is a one-directory tree
+# (BACKEND) that ships as a Tauri resource (see tauri.conf.json), so nothing
+# is unpacked into /tmp at start-up. The launcher finds the tree next to the
+# installed app or through LIFELOGR_RESOURCE_DIR, which the shell passes.
+LAUNCHER := scripts/lifelogr-backend.sh
+BACKEND  := dist/lifelogr-backend
 
 # ── Prerequisites ──
 install:
@@ -31,9 +37,9 @@ build-backend:
 	    --workpath ../desktop/build/pyinstaller
 
 build-sidecar: build-backend
-	cp dist/lifelogr-backend$(EXE) $(SIDECAR)
+	cp $(LAUNCHER) $(SIDECAR)
 	-chmod +x $(SIDECAR)
-	@echo "Sidecar ready: $(SIDECAR)"
+	@echo "Sidecar ready: $(SIDECAR) → $(BACKEND)/lifelogr-backend"
 
 build: build-frontend build-sidecar
 	cd src-tauri && cargo tauri build --bundles $(TARGETS)

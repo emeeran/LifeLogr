@@ -4,6 +4,8 @@ import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from cryptography.exceptions import InvalidTag
+
 from app.services.ollama_service import (
     OllamaService,
     OllamaServiceError,
@@ -141,3 +143,44 @@ class TestGenerateErrors:
             svc = OllamaService()
             with pytest.raises(OllamaServiceError, match="Cannot reach Ollama"):
                 await svc._generate("hi")
+
+
+class TestUndecryptableProviderKey:
+    """A key saved under another installation key is a settings problem, not a
+    per-save exception: it must surface as an actionable error, without the
+    ``InvalidTag`` (and its traceback) that used to be logged on every save."""
+
+    @staticmethod
+    def _provider(tmp_path):
+        from types import SimpleNamespace
+
+        from app.core import security
+
+        return SimpleNamespace(
+            name="Groq",
+            preset="groq",
+            base_url="https://example.invalid/v1",
+            model="m",
+            api_key_encrypted=security.encrypt("sk-test"),
+        )
+
+    async def test_key_undecryptable_under_this_installation(self, monkeypatch, tmp_path):
+        from app.core import security
+        from app.services.ollama_service import OllamaServiceError, _provider_api_key
+
+        monkeypatch.setattr(security, "decrypt", lambda token: (_ for _ in ()).throw(InvalidTag()))
+        with pytest.raises(OllamaServiceError, match="Re-enter the key in Settings"):
+            _provider_api_key(self._provider(tmp_path))
+        # `from None`: the caller must not see the crypto failure behind it.
+        with pytest.raises(OllamaServiceError) as exc:
+            _provider_api_key(self._provider(tmp_path))
+        assert exc.value.__suppress_context__ is True
+
+    def test_valid_and_absent_keys(self, tmp_path):
+        from app.services.ollama_service import _provider_api_key
+
+        assert _provider_api_key(self._provider(tmp_path)) == "sk-test"
+        from types import SimpleNamespace
+
+        assert _provider_api_key(SimpleNamespace(api_key_encrypted=None)) is None
+        assert _provider_api_key(SimpleNamespace(api_key_encrypted="")) is None

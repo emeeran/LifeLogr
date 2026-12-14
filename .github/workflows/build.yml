@@ -82,14 +82,16 @@ jobs:
             --noconfirm --distpath ../desktop/dist --workpath ../desktop/build/pyinstaller
 
       - name: Prepare sidecar
+        # The sidecar Tauri launches is a launcher; the PyInstaller backend is
+        # a one-directory tree shipped as a Tauri resource (tauri.conf.json).
         run: |
-          cp desktop/dist/lifelogr-backend \
+          cp desktop/scripts/lifelogr-backend.sh \
             desktop/src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu
           chmod +x desktop/src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu
 
-      - name: Verify backend binary
+      - name: Verify backend tree
         run: |
-          ./desktop/dist/lifelogr-backend --host 127.0.0.1 --port 18765 &
+          ./desktop/dist/lifelogr-backend/lifelogr-backend --host 127.0.0.1 --port 18765 &
           PID=$!; sleep 5
           curl -sf http://127.0.0.1:18765/health | grep -q ok
           kill $PID 2>/dev/null || true
@@ -234,9 +236,11 @@ jobs:
           apt-get check
           # Tauri places the shell and the externalBin sidecar side by side in
           # /usr/bin, stripping the target triple from the sidecar's name
-          # (lifelogr-backend-x86_64-unknown-linux-gnu → lifelogr-backend).
+          # (lifelogr-backend-x86_64-unknown-linux-gnu → lifelogr-backend). The
+          # sidecar is a launcher; the backend tree it starts is a resource.
           test -x /usr/bin/lifelogr
           test -x /usr/bin/lifelogr-backend
+          test -x /usr/lib/LifeLogr/backend/lifelogr-backend
 
       - name: Smoke the .deb — packaged sidecar /health + clean shutdown
         run: timeout 240 bash scripts/sidecar-health-smoke.sh /usr/bin/lifelogr-backend 18765

@@ -1022,8 +1022,7 @@ async def _migrate_schema(conn: Any) -> None:
         "entry_sentiments",
     ):
         cols = {
-            row[1]
-            for row in (await conn.execute(text(f"PRAGMA table_info({table})"))).fetchall()
+            row[1] for row in (await conn.execute(text(f"PRAGMA table_info({table})"))).fetchall()
         }
         if "uuid" not in cols:
             uuid_missing_tables.append(table)
@@ -1045,10 +1044,14 @@ async def _migrate_schema(conn: Any) -> None:
         }
         if "updated_at" not in tags_cols:
             await conn.execute(
-                text("ALTER TABLE tags ADD COLUMN created_at DATETIME DEFAULT '1970-01-01 00:00:00'")
+                text(
+                    "ALTER TABLE tags ADD COLUMN created_at DATETIME DEFAULT '1970-01-01 00:00:00'"
+                )
             )
             await conn.execute(
-                text("ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'")
+                text(
+                    "ALTER TABLE tags ADD COLUMN updated_at DATETIME DEFAULT '1970-01-01 00:00:00'"
+                )
             )
 
     # Sync-pull cursor backfill: fill updated_at for rows that predate the

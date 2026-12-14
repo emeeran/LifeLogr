@@ -9,6 +9,7 @@ flag-only-gates-uploads rule. The codec itself is covered in
 from __future__ import annotations
 
 import io
+import shutil
 from datetime import date
 from pathlib import Path
 
@@ -286,3 +287,60 @@ async def test_delete_removes_the_encrypted_thumb_cache_too(
     leftovers = list((settings.MEDIA_DIR / "thumbs").glob(f"*{Path(media.storage_path).name}*"))
     assert leftovers == [], f"thumb caches leaked: {leftovers}"
     assert thumb_prefix  # silence unused
+
+
+async def test_small_thumbnail_variant_of_encrypted_media_is_encrypted_too(
+    client: AsyncClient, db_session, encrypt_on
+) -> None:
+    """?max=320 derives from the encrypted default cache — it must be encrypted as well."""
+    entry = await _encrypted_entry(db_session, encrypted=True)
+    r = await client.post(
+        "/api/v1/media",
+        data={"entry_id": str(entry.id)},
+        files={"file": ("photo.png", _png_bytes(), "image/png")},
+    )
+    media_id = r.json()["id"]
+    small = await client.get(f"/api/v1/media/{media_id}/thumb?max=320")
+    assert small.status_code == 200
+    assert small.headers["cache-control"] == "no-store"
+    assert small.content[:4] == b"RIFF"  # decrypted in transit only
+
+    media = (await db_session.execute(select(Media).where(Media.id == media_id))).scalar_one()
+    thumbs = sorted((settings.MEDIA_DIR / "thumbs").glob(f"*{Path(media.storage_path).name}*"))
+    stem = f"image-{Path(media.storage_path).name}"
+    assert [t.name for t in thumbs] == [f"{stem}.w320.webp.llm1", f"{stem}.webp.llm1"]
+    for thumb in thumbs:
+        assert media_crypto.is_encrypted(thumb.read_bytes()), f"plaintext leak: {thumb.name}"
+    again = await client.get(f"/api/v1/media/{media_id}/thumb?max=320")
+    assert again.content == small.content
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+async def test_video_poster_of_encrypted_media_is_encrypted(
+    client: AsyncClient, db_session, encrypt_on, tmp_path
+) -> None:
+    """The poster is cut from the decrypted clip in memory and cached encrypted."""
+    import subprocess
+
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+         "color=c=red:s=64x48:d=1", "-pix_fmt", "yuv420p", "-y", str(clip)],
+        check=True, timeout=60, capture_output=True,
+    )
+    entry = await _encrypted_entry(db_session, encrypted=True)
+    r = await client.post(
+        "/api/v1/media",
+        data={"entry_id": str(entry.id)},
+        files={"file": ("clip.mp4", clip.read_bytes(), "video/mp4")},
+    )
+    media_id = r.json()["id"]
+    poster = await client.get(f"/api/v1/media/{media_id}/thumb")
+    assert poster.status_code == 200
+    assert poster.content[:4] == b"RIFF"
+
+    media = (await db_session.execute(select(Media).where(Media.id == media_id))).scalar_one()
+    thumbs = list((settings.MEDIA_DIR / "thumbs").glob(f"*{Path(media.storage_path).name}*"))
+    assert len(thumbs) == 1
+    assert thumbs[0].name.endswith(".webp.llm1")
+    assert media_crypto.is_encrypted(thumbs[0].read_bytes())

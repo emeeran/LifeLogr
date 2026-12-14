@@ -3,6 +3,10 @@
  * WhatsNewDialog — first-run "what changed" modal, shown once per version
  * upgrade. The full, browsable changelog now lives in the About settings tab;
  * this dialog is a lightweight welcome that marks the version seen.
+ *
+ * The shell mounts it only while it is open (so the chunk embedding the
+ * changelog is not fetched at every startup) — hence `appear` on the fade,
+ * which has to run on this component's first render.
  */
 import { computed } from 'vue'
 import { renderMarkdown } from '../../../utils/markdown'
@@ -31,7 +35,7 @@ function close() {
 <template>
 <!-- eslint-disable vue/no-v-html -- all v-html here renders output of the
      sanitized markdown pipeline (utils/markdown.ts: marked + DOMPurify) -->
-  <Transition name="fade">
+  <Transition name="fade" appear>
     <div
       v-if="modelValue"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"

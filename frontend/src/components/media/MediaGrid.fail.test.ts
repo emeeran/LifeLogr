@@ -14,13 +14,14 @@ import type { MediaResponse } from '../../types'
 import { useToastStore } from '../../stores/toast'
 import { useConfirm } from '../../composables/useConfirm'
 
-const { listByEntry, deleteMedia, fileUrl } = vi.hoisted(() => ({
+const { listByEntry, deleteMedia, fileUrl, thumbUrl } = vi.hoisted(() => ({
   listByEntry: vi.fn(),
   deleteMedia: vi.fn(),
   fileUrl: vi.fn(() => ''),
+  thumbUrl: vi.fn((id: number, max?: number) => `/thumb/${id}?max=${max}`),
 }))
 vi.mock('../../api/media', () => ({
-  mediaApi: { listByEntry, delete: deleteMedia, fileUrl },
+  mediaApi: { listByEntry, delete: deleteMedia, fileUrl, thumbUrl },
 }))
 
 function audio(id: number): MediaResponse {
@@ -30,6 +31,18 @@ function audio(id: number): MediaResponse {
     filename: `memo-${id}.webm`,
     media_type: 'audio',
     file_size: 1024,
+    caption: null,
+    created_at: '2026-01-02T10:00:00',
+  }
+}
+
+function video(id: number): MediaResponse {
+  return {
+    id,
+    entry_id: 5,
+    filename: `clip-${id}.mp4`,
+    media_type: 'video',
+    file_size: 4096,
     caption: null,
     created_at: '2026-01-02T10:00:00',
   }
@@ -126,6 +139,30 @@ describe('MediaGrid delete failure', () => {
 
     expect(wrapper.text()).not.toContain('memo-11.webm')
     expect(wrapper.emitted('deleted')).toHaveLength(1)
+    wrapper.unmount()
+  })
+})
+
+describe('MediaGrid video tile', () => {
+  it('renders the poster thumbnail and mounts no <video> while the poster holds', async () => {
+    // An ungated <video preload="metadata"> here loaded the whole GStreamer
+    // stack into the page (+75 MiB per entry) and downloaded the full file
+    // just to draw the tile.
+    listByEntry.mockResolvedValue([video(9)])
+    const wrapper = await mountGrid()
+
+    expect(thumbUrl).toHaveBeenCalledWith(9, 320)
+    const img = wrapper.find('img')
+    expect(img.attributes('src')).toBe('/thumb/9?max=320')
+    expect(wrapper.find('video').exists()).toBe(false)
+
+    // No poster (ffmpeg missing, older backend): VideoThumb's viewport-gated
+    // <video> takes over — offscreen that is still only the icon.
+    await img.trigger('error')
+    await flushPromises()
+    expect(fileUrl).toHaveBeenCalledWith(9)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.find('video').exists()).toBe(false)
     wrapper.unmount()
   })
 })

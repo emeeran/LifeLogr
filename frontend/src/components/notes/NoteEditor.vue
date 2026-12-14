@@ -60,6 +60,7 @@ import EditorToolbar from '../editor/EditorToolbar.vue'
 import EditorContextMenu from '../editor/EditorContextMenu.vue'
 import EncryptionBadge from '../common/EncryptionBadge.vue'
 import SnipOverlay from './SnipOverlay.vue'
+import { useScreenSnip } from '../../composables/useScreenSnip'
 import WebClipModal from './WebClipModal.vue'
 import CameraCapture from '../media/CameraCapture.vue'
 import { useCameraCapture } from '../../composables/useCameraCapture'
@@ -70,10 +71,6 @@ import NoteBacklinks from './NoteBacklinks.vue'
 import { useNotesStore } from '../../stores/notes'
 import { notesApi } from '../../api/notes'
 import { saveFile } from '../../utils/fileDialog'
-import {
-  createTrackedObjectUrl,
-  revokeTrackedObjectUrl,
-} from '../../utils/blobUrl'
 import { blobRequest } from '../../api/client'
 import { caps, isDesktop, isMobile } from '../../utils/runtime'
 import { flattenFolderTree } from '../../utils/folderTree'
@@ -586,22 +583,11 @@ function beforeUnloadGuard(e: BeforeUnloadEvent) {
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnloadGuard)
   void registerTauriDrop(handleDroppedPaths)
-  if (!isDesktop) return
-  try {
-    const { listen } = await import('@tauri-apps/api/event')
-    unlistenSnip = await listen('snip-requested', () => {
-      void startSnip()
-    })
-  } catch (e) {
-    console.warn('Tauri snip unavailable', e)
-  }
 })
 onUnmounted(() => {
   // Autosave disabled: closing the editor does NOT persist unsaved edits.
   ui.notesEditorIsDirty = false
   window.removeEventListener('beforeunload', beforeUnloadGuard)
-  unlistenSnip?.()
-  unlistenSnip = null
 })
 
 async function onDropFiles(e: DragEvent) {
@@ -631,49 +617,39 @@ const { onPaste: pasteMediaHandler } = usePasteMedia({
   applyText,
 })
 
-// ── Screen snip (desktop only) — capture → crop → embed → OCR ────────────────
-const snipping = ref(false)
-const snipSrc = ref('')
+// ── Screen snip (desktop only) — capture → crop → OCR → text + image ─────────
+// Shared with the journal (composables/useScreenSnip.ts): a snip is always
+// OCR'd and lands as the recognised text with the clipped image below it.
 const ocrBusy = ref(false)
 // OCR language from Settings → Appearance (same key the settings tab writes).
 const ocrLang = useLocalStorage<string>('lifelogr-ocr-language', 'eng')
-let unlistenSnip: (() => void) | null = null
 
-async function startSnip() {
-  if (!isDesktop) return
-  // Pages aren't encrypted; only the encrypted main body can't take new text.
-  if (isMain.value && props.note.is_encrypted) {
-    toast.info('Decrypt the note before clipping into it.')
-    return
-  }
-  try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    // The Rust command hides the window, captures the screen, restores it,
-    // and returns a full-screen PNG.
-    const data = await invoke<ArrayBuffer>('capture_screen')
-    const blob = new Blob([new Uint8Array(data)], { type: 'image/png' })
-    snipSrc.value = createTrackedObjectUrl(blob)
-    snipping.value = true
-  } catch (e: unknown) {
-    // The backend now names the failing path (portal denied / missing / X11),
-    // so surface it verbatim instead of repeating generic Wayland advice.
-    toast.error(`Screen capture failed: ${errorMessage(e)}`)
-  }
-}
-
-function endSnip() {
-  snipping.value = false
-  revokeTrackedObjectUrl(snipSrc.value)
-  snipSrc.value = ''
-}
-
-async function onSnipCropped(file: File) {
-  endSnip()
-  textarea.value?.focus()
-  // embedFile runs gated auto-OCR for the captured image (Settings →
-  // Appearance, read inside useInlineMediaEmbed).
-  await embedFile(file)
-}
+const { snipping, snipSrc, startSnip, endSnip, onSnipCropped } =
+  useScreenSnip<NoteMediaResponse>({
+    enabled: isDesktop,
+    ocrEnabled: caps.ocr,
+    // Pages aren't encrypted; only the encrypted main body can't take new text.
+    canStart: () => {
+      if (isMain.value && props.note.is_encrypted) {
+        toast.info('Decrypt the note before clipping into it.')
+        return false
+      }
+      return true
+    },
+    upload: (file) => notesApi.uploadMedia(props.note.id, file),
+    fileUrl: (media) =>
+      portableMediaUrl(media.uuid) ?? notesApi.mediaFileUrl(props.note.id, media.id),
+    extractText: async (mediaId) =>
+      (await notesApi.ocrNoteMedia(props.note.id, mediaId, ocrLang.value)).text,
+    applyText,
+    setOcrBusy: (b) => {
+      ocrBusy.value = b
+    },
+    afterInsert: () => {
+      showPreview.value = true
+    },
+    focusEditor: () => textarea.value?.focus(),
+  })
 
 /** OCR a note image and insert the text directly below its embedded markdown
  *  (plain-text blockquote — same standard as the journal). Shared by auto-OCR
@@ -1107,10 +1083,6 @@ watch(
 )
 onUnmounted(() => {
   disconnectMedia()
-  // A snip overlay left open when the editor closes would otherwise pin the
-  // captured PNG blob until the next endSnip.
-  revokeTrackedObjectUrl(snipSrc.value)
-  snipSrc.value = ''
 })
 
 // ── Note actions menu ("⋯" in the header; the mobile sheet bar opens it too) ──

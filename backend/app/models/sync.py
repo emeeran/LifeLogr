@@ -28,9 +28,7 @@ class SyncDevice(Base):
     # never stored (the approved PAKE-fallback pairing model). 32-byte output.
     pairing_verifier: Mapped[str] = mapped_column(String(128), nullable=False)
     pairing_salt: Mapped[str] = mapped_column(String(64), nullable=False)
-    paired_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), nullable=False
-    )
+    paired_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Strictly-increasing envelope counter (replay protection, §1).

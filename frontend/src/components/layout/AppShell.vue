@@ -114,6 +114,9 @@ useHotkey('?', openShortcuts)
 // ── First-run "What's New" dialog + weekly auto update check ──
 const { hasUnseenVersion, maybeAutoCheck } = useUpdateChecker()
 const showWhatsNew = ref(false)
+// The dialog's chunk embeds the changelog, so it stays unloaded until the
+// first open — and mounted from then on, so the close fade still plays.
+const whatsNewMounted = ref(false)
 onMounted(() => {
   // Show the changelog dialog once per version upgrade (or on fresh install).
   // APP_VERSION 'unknown' = dev/manual webview run with no build-time version
@@ -121,6 +124,7 @@ onMounted(() => {
   if (hasUnseenVersion && APP_VERSION !== 'unknown') {
     // Defer a tick so the app shell renders first.
     setTimeout(() => {
+      whatsNewMounted.value = true
       showWhatsNew.value = true
     }, 300)
   }
@@ -333,8 +337,9 @@ async function onExtractText(id: number) {
     <!-- Global search palette -->
     <SearchPalette v-if="ui.searchPaletteOpen" />
 
-    <!-- First-run / upgrade "What's New" dialog -->
-    <WhatsNewDialog v-model="showWhatsNew" />
+    <!-- First-run / upgrade "What's New" dialog. Not mounted until first opened:
+         its async chunk embeds the changelog and used to load at every startup. -->
+    <WhatsNewDialog v-if="whatsNewMounted" v-model="showWhatsNew" />
 
     <!-- Keyboard shortcuts cheatsheet (? / Ctrl+/) -->
     <KeyboardShortcutsDialog

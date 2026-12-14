@@ -57,8 +57,8 @@ const ocrLanguages = [
   { value: 'tam', label: 'Tamil' },
 ]
 // Whether image attachments are OCR'd automatically on add (entry inline-embed +
-// note paste/drop/snip). Default OFF — OCR is opt-in; manual per-image OCR
-// (the hover pill) always works regardless.
+// note paste/drop). Default OFF — OCR is opt-in; manual per-image OCR
+// (the hover pill) always works regardless, and a screen snip is always OCR'd.
 const autoOcrImages = useLocalStorage<boolean>(
   'lifelogr-auto-ocr-images',
   false,

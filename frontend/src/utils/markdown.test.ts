@@ -59,9 +59,26 @@ describe('renderMarkdown() — the shared pipeline', () => {
     expect(html).toContain('src="/api/v1/media/7/thumb?w=480&amp;h=320"')
   })
 
-  it('leaves note media (no thumbnail route) on the original URL', () => {
-    const html = renderMarkdown('![Scan](/api/v1/notes/1/media/2/file)')
-    expect(html).toContain('src="/api/v1/notes/1/media/2/file"')
+  it('rewrites note media to its thumbnail route too, keeping the query', () => {
+    const html = renderMarkdown(
+      '![Scan](/api/v1/notes/1/media/2/file?w=480&h=320)',
+    )
+    expect(html).toContain(
+      'src="/api/v1/notes/1/media/2/thumb?w=480&amp;h=320"',
+    )
+    // The form the notes editor actually writes: origin-prefixed.
+    const absolute = renderMarkdown(
+      '![Scan](http://127.0.0.1:18765/api/v1/notes/1/media/2/file)',
+    )
+    expect(absolute).toContain(
+      'src="http://127.0.0.1:18765/api/v1/notes/1/media/2/thumb"',
+    )
+  })
+
+  it('keeps the full note source only when the requested width exceeds the thumbnail', () => {
+    const html = renderMarkdown('![Scan](/api/v1/notes/1/media/2/file?w=800&h=450)')
+    expect(html).toContain('src="/api/v1/notes/1/media/2/file?w=800&amp;h=450"')
+    expect(html).not.toContain('/thumb')
   })
 })
 

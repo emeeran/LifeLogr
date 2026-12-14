@@ -176,6 +176,7 @@ and its own **media**.
 | `POST` | `/notes/{note_id}/media/from-path` | Attach media from a local file path (desktop) |
 | `GET` | `/notes/{note_id}/media` | List a note's media |
 | `GET` | `/notes/{note_id}/media/{media_id}/file` | Download a note media file |
+| `GET` | `/notes/{note_id}/media/{media_id}/thumb` | Cached thumbnail of a note attachment (same sizes and rules as `/media/{id}/thumb`; 404 for anything that is not an image or a video) |
 | `DELETE` | `/notes/{note_id}/media/{media_id}` | Delete note media |
 | `POST` | `/notes/{note_id}/media/{media_id}/ocr` | OCR a note image (`?lang=eng`) |
 
@@ -248,9 +249,9 @@ Tags are **shared** across entries and notes.
 | `GET` | `/media/entry/{entry_id}` | List media for an entry |
 | `GET` | `/media/{media_id}` | Media metadata |
 | `GET` | `/media/{media_id}/file` | Download the binary |
-| `GET` | `/media/{media_id}/thumb` | Cached thumbnail (≤640 px WebP; encrypted items are served decrypted from an encrypted `.webp.llm1` sibling). The UI uses this for the lightbox ≤ 2× viewport and rewrites markdown `/file` images to it |
+| `GET` | `/media/{media_id}/thumb` | Cached thumbnail: a ≤640 px WebP for an image, or a poster frame for a video (404 when no frame can be extracted). `?max=320` serves a small variant for grid tiles; other sizes are a 400. Encrypted items are served decrypted from an encrypted `.webp.llm1` sibling. The UI uses this for tiles, for the lightbox ≤ 2× viewport, and rewrites markdown `/file` images to it |
 | `GET` | `/media/u/{uuid}/file` | Entry **or note** media by its sync uuid (range support). Photos taken on the phone are embedded in bodies as this path, because the phone can't know the desktop's ids when it writes the body |
-| `GET` | `/media/u/{uuid}/thumb` | Thumbnail by uuid (note media has no thumbnail; serves the file) |
+| `GET` | `/media/u/{uuid}/thumb` | Thumbnail by uuid, for entry and note media alike (`?max=320` as above) |
 | `POST` | `/media/{media_id}/ocr` | OCR an image (`?lang=eng`) |
 | `DELETE` | `/media/{media_id}` | Delete media (cleans up the file) |
 

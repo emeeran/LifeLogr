@@ -60,16 +60,17 @@ async def encrypt_pending_attachments(db: AsyncSession, *, dry_run: bool) -> dic
             continue  # missing on disk; the integrity check reports it elsewhere
         encrypted, _plain_len = await asyncio.to_thread(media_crypto.probe_file, full_path)
         # VideoNotes have no thumbnail cache (only Media/NoteMedia do).
-        thumb = (
-            MediaService._thumb_path_for(media) if isinstance(media, (Media, NoteMedia)) else None
+        thumbs = (
+            MediaService.thumb_paths_for(media) if isinstance(media, (Media, NoteMedia)) else []
         )
         if encrypted:
             # Blob already done — the only remaining work is a thumb written
             # before the encrypted cache existed.
-            if thumb is not None and thumb.is_file():
-                stale_thumbs += 1
-                if not dry_run:
-                    await asyncio.to_thread(thumb.unlink)
+            for thumb in thumbs:
+                if thumb.is_file():
+                    stale_thumbs += 1
+                    if not dry_run:
+                        await asyncio.to_thread(thumb.unlink)
             continue
         candidates.append((media, full_path))
         plaintext_bytes += (await asyncio.to_thread(full_path.stat)).st_size
@@ -101,14 +102,15 @@ async def encrypt_pending_attachments(db: AsyncSession, *, dry_run: bool) -> dic
                 on_disk = (await asyncio.to_thread(full_path.stat)).st_size
                 if on_disk <= settings.MAX_MEDIA_SIZE_BYTES:
                     media.file_size = on_disk
-            thumb = (
-                MediaService._thumb_path_for(media)
-                if isinstance(media, (Media, NoteMedia))
-                else None
+            # A plaintext thumbnail of any size must not survive its blob's
+            # encryption — only the encrypted .llm1 cache may remain.
+            thumbs = (
+                MediaService.thumb_paths_for(media) if isinstance(media, (Media, NoteMedia)) else []
             )
-            if thumb is not None and thumb.is_file():
-                await asyncio.to_thread(thumb.unlink)
-                thumbs_purged += 1
+            for thumb in thumbs:
+                if thumb.is_file():
+                    await asyncio.to_thread(thumb.unlink)
+                    thumbs_purged += 1
         except Exception:
             # Never delete the only copy: the original stays, the failure is
             # reported and a rerun picks the file up again.

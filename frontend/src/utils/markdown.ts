@@ -18,12 +18,13 @@ import { API_ORIGIN } from '../api/client'
 import { isMobile } from './runtime'
 
 /**
- * Entry media has a cached ≤640 px thumbnail endpoint. Preview images are
- * decoded at intrinsic size otherwise, and a long media-heavy entry can push
- * WebKitWebProcess into the gigabytes (a blank window on the desktop build).
- * An explicit `?w=` above the thumbnail size opts out — the user asked for a
- * larger rendering, so the full source is what they get. Sizes at or below 640
- * still use the thumbnail (that is what new inserts get).
+ * Entry and note media have a cached ≤640 px thumbnail endpoint (desktop
+ * backend). Preview images are decoded at intrinsic size otherwise, and a
+ * long media-heavy entry can push WebKitWebProcess into the gigabytes (a
+ * blank window on the desktop build). An explicit `?w=` above the thumbnail
+ * size opts out — the user asked for a larger rendering, so the full source
+ * is what they get. Sizes at or below 640 still use the thumbnail (that is
+ * what new inserts get).
  */
 /** `/api/v1/media/u/<uuid>/file` — the body form for photos taken on the
  *  phone. Neither device knows the other's integer ids when it writes the
@@ -34,6 +35,11 @@ export function portableMediaUrl(uuid: string | null | undefined): string | null
 }
 
 const PORTABLE_RE = /^\/api\/v1\/media\/u\/([0-9a-f]{32})\/(?:file|thumb)(\?.*)?$/i
+
+/** Entry media `/api/v1/media/<id>/file` and note media
+ *  `/api/v1/notes/<noteId>/media/<id>/file` — both have a `/thumb` twin on
+ *  the desktop backend. */
+const THUMBNAIL_RE = /(\/api\/v1\/(?:notes\/\d+\/)?media\/\d+)\/file(\?.*)?$/
 
 function previewImageSrc(href: string): string {
   const requested = /[?&]w=(\d+)/.exec(href)
@@ -48,7 +54,10 @@ function previewImageSrc(href: string): string {
   // Keep the query: the resize composable reads the wrapper's encoded size
   // from the DOM src, and applyMediaSize resolves the body's /file token
   // through it (the backend serve routes ignore query params).
-  return href.replace(/\/api\/v1\/media\/(\d+)\/file(\?.*)?$/, '/api/v1/media/$1/thumb$2')
+  // Note media has no thumbnail form on the phone — its media:// protocol only
+  // knows http://media.localhost/note/<id> — so those URLs stay as written.
+  if (isMobile && /\/api\/v1\/notes\/\d+\/media\/\d+\/file/.test(href)) return href
+  return href.replace(THUMBNAIL_RE, '$1/thumb$2')
 }
 
 function escAttr(value: string): string {

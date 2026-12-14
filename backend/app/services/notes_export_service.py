@@ -19,7 +19,6 @@ from typing import Any
 
 import logging
 
-from markdown_it import MarkdownIt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -44,6 +43,10 @@ class NotesExportService:
         self.db = db
         # ``html: False`` so a ``<script>`` pasted into a note body is escaped
         # (not rendered) in the exported HTML — raw HTML here is stored XSS.
+        # Imported here, not at module top: only exports render markdown, and
+        # the package costs ~5 MiB of resident memory for the whole session.
+        from markdown_it import MarkdownIt
+
         self._md = MarkdownIt("default", {"html": False})
 
     # ── Load ──

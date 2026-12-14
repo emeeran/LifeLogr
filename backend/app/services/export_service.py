@@ -12,7 +12,6 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
-from markdown_it import MarkdownIt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -189,6 +188,10 @@ class ExportService:
         # document: MarkdownIt's default preset renders ``<script>`` verbatim,
         # which turns a stored XSS payload in one entry into an executable
         # script in every exported HTML file. ``html: False`` escapes it.
+        # Imported here, not at module top: only exports render markdown, and
+        # the package costs ~5 MiB of resident memory for the whole session.
+        from markdown_it import MarkdownIt
+
         self._md = MarkdownIt("default", {"html": False})
 
     async def _get_entries(
