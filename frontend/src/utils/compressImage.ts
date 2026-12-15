@@ -21,7 +21,7 @@ export const PHOTO_WEBP_QUALITY = 0.7
 
 /** Left alone: animation (GIF, possibly WebP) or vectors would be lost, and
  *  a WebP is already in the target format. */
-const SKIP_TYPES = new Set(['image/gif', 'image/svg+xml', 'image/webp'])
+const SKIP_TYPES = new Set(['image/gif', 'image/apng', 'image/svg+xml', 'image/webp'])
 
 export interface CompressOptions {
   maxEdge?: number
@@ -40,6 +40,22 @@ export function webpName(name: string): string {
   return `${base}.webp`
 }
 
+/** Displayed size of an image (EXIF orientation applied) read from its
+ *  header, without decoding the pixels. null when it can't be read. */
+function headerSize(file: File): Promise<{ w: number; h: number } | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    const done = (v: { w: number; h: number } | null) => {
+      URL.revokeObjectURL(url)
+      resolve(v)
+    }
+    img.onload = () => done(img.naturalWidth ? { w: img.naturalWidth, h: img.naturalHeight } : null)
+    img.onerror = () => done(null)
+    img.src = url
+  })
+}
+
 export async function compressPhoto(file: File, opts: CompressOptions = {}): Promise<File> {
   const { maxEdge = PHOTO_MAX_EDGE, quality = PHOTO_WEBP_QUALITY } = opts
   if (!file.type.startsWith('image/') || SKIP_TYPES.has(file.type)) return file
@@ -47,10 +63,18 @@ export async function compressPhoto(file: File, opts: CompressOptions = {}): Pro
 
   let bitmap: ImageBitmap | null = null
   try {
-    // Applies the EXIF orientation, so portrait phone shots stay upright once
-    // the metadata is gone.
-    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-    const { w, h } = fitWithin(bitmap.width, bitmap.height, maxEdge)
+    const natural = await headerSize(file)
+    if (!natural) return file
+    const { w, h } = fitWithin(natural.w, natural.h, maxEdge)
+    // Decode straight at the target size where the engine supports it, so a
+    // 50 MP phone shot never sits in memory at full resolution. An engine that
+    // ignores the resize options hands back the full bitmap, and drawImage
+    // below scales it instead. `from-image` applies the EXIF orientation, so
+    // portrait shots stay upright once the metadata is gone.
+    bitmap = await createImageBitmap(file, {
+      imageOrientation: 'from-image',
+      ...(w < natural.w ? { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' as const } : {}),
+    })
     const canvas = document.createElement('canvas')
     canvas.width = w
     canvas.height = h

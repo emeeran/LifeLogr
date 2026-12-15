@@ -22,6 +22,7 @@ afterEach(() => {
   runtime.isMobile = false
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+  compress.compressPhoto.mockClear()
 })
 
 describe('useCameraCapture', () => {
@@ -64,9 +65,12 @@ describe('useCameraCapture', () => {
     const input = document.querySelector<HTMLInputElement>('input[type=file]')!
     expect(input.hasAttribute('capture')).toBe(false)
     const file = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
+    const small = new File(['y'], 'a.webp', { type: 'image/webp' })
+    compress.compressPhoto.mockResolvedValueOnce(small)
     Object.defineProperty(input, 'files', { value: [file] })
     input.dispatchEvent(new Event('change'))
-        await vi.waitFor(() => expect(onPhoto).toHaveBeenCalledWith(file))
+    await vi.waitFor(() => expect(onPhoto).toHaveBeenCalledWith(small))
+    expect(compress.compressPhoto).toHaveBeenCalledWith(file)
     expect(document.querySelector('input[type=file]')).toBeNull()
   })
 

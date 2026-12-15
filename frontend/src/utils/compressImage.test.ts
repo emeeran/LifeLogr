@@ -2,19 +2,44 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { compressPhoto, compressPhotos, fitWithin, webpName } from './compressImage'
 
-/** jsdom has no image decoder or canvas encoder, so both are stubbed: the
- *  bitmap reports a size and toBlob returns whatever `encoded` holds. */
+/** jsdom has no image decoder or canvas encoder, so all three are stubbed:
+ *  the header reports `header`, the bitmap echoes the requested decode size,
+ *  and toBlob returns whatever `encoded` holds. */
 let encoded: Blob | null
 let drawn: { w: number; h: number } | null
+let header: { w: number; h: number } | null
+
+class FakeImage {
+  naturalWidth = 0
+  naturalHeight = 0
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  set src(_url: string) {
+    queueMicrotask(() => {
+      if (!header) return this.onerror?.()
+      this.naturalWidth = header.w
+      this.naturalHeight = header.h
+      this.onload?.()
+    })
+  }
+}
 const bitmapClose = vi.fn()
 
 beforeEach(() => {
   encoded = new Blob(['w'], { type: 'image/webp' })
   drawn = null
+  header = { w: 4000, h: 3000 }
   bitmapClose.mockClear()
+  vi.stubGlobal('Image', FakeImage)
+  URL.createObjectURL = vi.fn(() => 'blob:x')
+  URL.revokeObjectURL = vi.fn()
   vi.stubGlobal(
     'createImageBitmap',
-    vi.fn(async () => ({ width: 4000, height: 3000, close: bitmapClose })),
+    vi.fn(async (_f: File, o?: ImageBitmapOptions) => ({
+      width: o?.resizeWidth ?? 4000,
+      height: o?.resizeHeight ?? 3000,
+      close: bitmapClose,
+    })),
   )
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
     this: HTMLCanvasElement,
@@ -57,12 +82,33 @@ describe('compressPhoto', () => {
     expect(out.type).toBe('image/webp')
     expect(out.name).toBe('IMG_1.webp')
     expect(drawn).toEqual({ w: 1600, h: 1200 })
+    // Decoded straight at the target size, not at full resolution.
+    expect(createImageBitmap).toHaveBeenCalledWith(
+      expect.any(File),
+      expect.objectContaining({ imageOrientation: 'from-image', resizeWidth: 1600, resizeHeight: 1200 }),
+    )
     expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenCalledWith(
       expect.any(Function),
       'image/webp',
       0.7,
     )
     expect(bitmapClose).toHaveBeenCalled()
+  })
+
+  it('does not upscale or pass resize options for a small photo', async () => {
+    header = { w: 800, h: 600 }
+    await compressPhoto(jpeg())
+    expect(drawn).toEqual({ w: 800, h: 600 })
+    expect(createImageBitmap).toHaveBeenCalledWith(expect.any(File), {
+      imageOrientation: 'from-image',
+    })
+  })
+
+  it('keeps the original when the header cannot be read', async () => {
+    header = null
+    const f = jpeg()
+    expect(await compressPhoto(f)).toBe(f)
+    expect(createImageBitmap).not.toHaveBeenCalled()
   })
 
   it('keeps the original when the webview cannot encode WebP', async () => {
@@ -84,8 +130,8 @@ describe('compressPhoto', () => {
     expect(await compressPhoto(f)).toBe(f)
   })
 
-  it('leaves GIF, SVG, WebP and non-images alone', async () => {
-    for (const type of ['image/gif', 'image/svg+xml', 'image/webp', 'application/pdf']) {
+  it('leaves GIF, APNG, SVG, WebP and non-images alone', async () => {
+    for (const type of ['image/gif', 'image/apng', 'image/svg+xml', 'image/webp', 'application/pdf']) {
       const f = new File(['x'.repeat(5000)], 'a', { type })
       expect(await compressPhoto(f)).toBe(f)
     }
