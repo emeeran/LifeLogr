@@ -29,6 +29,9 @@ import {
 import {
   syncNow,
   syncing,
+  lastError,
+  runExclusive,
+  LOCAL_CHANGE_EVENT,
   autoSyncEnabled,
   autoSyncInterval,
   INTERVAL_CHOICES,
@@ -119,7 +122,8 @@ async function doSync() {
 async function doForget() {
   running.value = true
   try {
-    await forget()
+    // Never under a running cycle: it could re-create the pairing state.
+    await runExclusive(forget)
     toast.success('Device unpaired — local data kept')
     await refresh()
   } catch (e) {
@@ -153,6 +157,8 @@ async function doMedia() {
 async function resolve(id: number, keep: 'local' | 'phone') {
   try {
     await resolveConflict(id, keep)
+    // The chosen version is a local change: let auto-sync push it soon.
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT))
     toast.success(keep === 'local' ? 'Kept this device' : 'Kept the phone version')
     await refresh()
   } catch (e) {
@@ -191,6 +197,9 @@ const lastSync = computed(() => {
               last sync {{ lastSync }}
               <template v-if="st.pending_outbox"> · {{ st.pending_outbox }} queued</template>
               <template v-if="st.conflicts"> · {{ st.conflicts }} conflict(s)</template>
+            </p>
+            <p v-if="lastError" class="text-[10px] text-amber-500 truncate" :title="lastError">
+              last auto sync failed: {{ lastError }}
             </p>
           </div>
         </div>

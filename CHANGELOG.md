@@ -16,7 +16,8 @@ offline at any time.
   opens or comes back to the foreground, every minute while it's open, and a few seconds
   after each edit. Turn it off or pick the interval (30 sec to 15 min) under Settings →
   Sync on the phone. If the desktop can't be reached it retries less often (up to every
-  15 minutes) and stays quiet; the Sync button still works any time.
+  15 minutes) and shows the last failure in the Sync panel; the Sync button still works any
+  time. Automatic syncs wait while an entry or note is open and run as soon as you close it.
 
 ## [0.25.2] — 2026-12-12
 

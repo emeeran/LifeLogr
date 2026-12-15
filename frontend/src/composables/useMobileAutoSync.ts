@@ -8,15 +8,21 @@
 // Android pauses the webview in the background, so there is no background
 // sync — the resume trigger covers it. A failed run (desktop off, phone off
 // the LAN) backs off exponentially up to MAX_BACKOFF_MS and stays silent;
-// the Sync panel shows the last result. Manual "Sync" goes through the same
-// `syncNow` so a tap and a timer never run two cycles at once.
+// the Sync panel shows `lastError`. Automatic runs wait while an entry or
+// note editor is open (a pull under an open buffer would be overwritten by
+// its next save) and run as soon as it closes.
+//
+// Every sync-engine call that must not overlap a cycle (manual Sync,
+// Forget) goes through the same lock (`syncNow` / `runExclusive`).
 
-import { ref } from 'vue'
+import { computed, ref, watch, type WatchStopHandle } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { runNow, status, type SyncRunResult } from '../api/mobile/sync'
 import { useEntriesStore } from '../stores/entries'
 import { useNotesStore } from '../stores/notes'
 import { useTagsStore } from '../stores/tags'
+import { useUiStore } from '../stores/ui'
+import { errorMessage } from '../utils/errorMessage'
 
 /** Fired by the mobile transport after every successful local write. */
 export const LOCAL_CHANGE_EVENT = 'lifelogr-local-change'
@@ -37,12 +43,18 @@ export const autoSyncInterval = useLocalStorage<number>(
   DEFAULT_INTERVAL_S,
 )
 export const syncing = ref(false)
+/** The last automatic run's error (cleared by the next success). */
+export const lastError = ref<string | null>(null)
 
+let lock: Promise<unknown> | null = null
 let inflight: Promise<SyncRunResult | null> | null = null
+/** A local write landed while a cycle was running: run once more after it. */
+let followUp = false
 let lastAttempt = 0
 let failures = 0
 let tickTimer: ReturnType<typeof setTimeout> | null = null
 let changeTimer: ReturnType<typeof setTimeout> | null = null
+let stopEditingWatch: WatchStopHandle | null = null
 let started = false
 
 function intervalMs(): number {
@@ -55,15 +67,29 @@ export function nextDelayMs(base: number, failCount: number): number {
   return Math.min(base * 2 ** Math.min(failCount, 10), Math.max(base, MAX_BACKOFF_MS))
 }
 
+function inBackoff(): boolean {
+  return failures > 0 && Date.now() - lastAttempt < nextDelayMs(intervalMs(), failures)
+}
+
 function refreshStores(r: SyncRunResult) {
   if (!r.pulled && !r.tombstones) return
   useEntriesStore().refreshAll()
   const notes = useNotesStore()
-  if (notes.notes.length || notes.folders.length) {
-    void notes.fetchNotes()
-    void notes.fetchFolders()
-  }
+  void notes.fetchNotes()
+  void notes.fetchFolders()
   void useTagsStore().fetchTree()
+}
+
+/** Run `fn` once no sync cycle (or other exclusive call) is running. */
+export async function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+  while (lock) await lock.catch(() => undefined)
+  const p = fn()
+  lock = p
+  try {
+    return await p
+  } finally {
+    if (lock === p) lock = null
+  }
 }
 
 /**
@@ -74,7 +100,7 @@ function refreshStores(r: SyncRunResult) {
 export function syncNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult | null> {
   if (inflight) return inflight
   const auto = opts.auto === true
-  inflight = (async () => {
+  const run = runExclusive(async (): Promise<SyncRunResult | null> => {
     lastAttempt = Date.now()
     try {
       if (auto) {
@@ -84,11 +110,13 @@ export function syncNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult | 
       syncing.value = true
       const r = await runNow()
       failures = 0
+      lastError.value = null
       refreshStores(r)
       window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT, { detail: r }))
       return r
     } catch (e) {
       failures += 1
+      lastError.value = errorMessage(e) || 'Sync failed'
       window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT, { detail: null }))
       if (!auto) throw e
       console.warn('[auto-sync] failed', e)
@@ -96,13 +124,24 @@ export function syncNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult | 
     } finally {
       syncing.value = false
       inflight = null
+      if (followUp) {
+        followUp = false
+        // After this cycle releases the lock.
+        if (started) setTimeout(() => void tick(), 0)
+      }
     }
-  })()
-  return inflight
+  })
+  inflight = run
+  return run
 }
 
 function visible(): boolean {
   return document.visibilityState !== 'hidden'
+}
+
+/** An entry or note editor is open: its buffer would go stale under a pull. */
+function editing(): boolean {
+  return useUiStore().showEditor || useNotesStore().currentNote != null
 }
 
 function schedule() {
@@ -113,8 +152,24 @@ function schedule() {
 }
 
 async function tick() {
-  if (autoSyncEnabled.value && visible()) await syncNow({ auto: true })
-  schedule()
+  try {
+    if (autoSyncEnabled.value && visible() && !editing()) await syncNow({ auto: true })
+  } catch {
+    // Joined a manual run that failed — it already recorded the failure.
+  } finally {
+    schedule()
+  }
+}
+
+/** Edit/resume/editor-close triggers: sync now unless backing off. */
+function nudge() {
+  if (!started || !autoSyncEnabled.value || !visible()) return
+  if (inflight) {
+    followUp = true
+    return
+  }
+  if (inBackoff()) schedule()
+  else void tick()
 }
 
 function onVisibility() {
@@ -122,7 +177,7 @@ function onVisibility() {
     schedule() // clears the timer while hidden
     return
   }
-  if (Date.now() - lastAttempt >= RESUME_MIN_GAP_MS) void tick()
+  if (Date.now() - lastAttempt >= RESUME_MIN_GAP_MS) nudge()
   else schedule()
 }
 
@@ -131,13 +186,13 @@ function onLocalChange() {
   if (changeTimer) clearTimeout(changeTimer)
   changeTimer = setTimeout(() => {
     changeTimer = null
-    if (visible()) void tick()
+    nudge()
   }, CHANGE_DEBOUNCE_MS)
 }
 
 function onOnline() {
   failures = 0
-  void tick()
+  nudge()
 }
 
 /** Start the scheduler (idempotent). Returns a stop function. */
@@ -147,6 +202,10 @@ export function startAutoSync(): () => void {
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener(LOCAL_CHANGE_EVENT, onLocalChange)
     window.addEventListener('online', onOnline)
+    // Closing an editor releases a deferred cycle (and pushes its last save).
+    stopEditingWatch = watch(computed(editing), (now) => {
+      if (!now) nudge()
+    })
     void tick()
   }
   return stopAutoSync
@@ -158,6 +217,8 @@ export function stopAutoSync() {
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener(LOCAL_CHANGE_EVENT, onLocalChange)
   window.removeEventListener('online', onOnline)
+  stopEditingWatch?.()
+  stopEditingWatch = null
   if (tickTimer) clearTimeout(tickTimer)
   if (changeTimer) clearTimeout(changeTimer)
   tickTimer = changeTimer = null
@@ -172,8 +233,11 @@ export function rescheduleAutoSync() {
 /** Test hook: reset module state between cases. */
 export function _resetAutoSyncForTests() {
   stopAutoSync()
+  lock = null
   inflight = null
+  followUp = false
   lastAttempt = 0
   failures = 0
   syncing.value = false
+  lastError.value = null
 }

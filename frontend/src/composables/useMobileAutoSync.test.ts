@@ -10,19 +10,31 @@ const { runNowSpy, statusSpy, refreshAll, fetchNotes, fetchFolders, fetchTree } 
     fetchTree: vi.fn(async () => undefined),
   }),
 )
+const editors = vi.hoisted(() => ({ entryOpen: false, note: null as null | { id: number } }))
 
 vi.mock('../api/mobile/sync', () => ({ runNow: runNowSpy, status: statusSpy }))
 vi.mock('../stores/entries', () => ({ useEntriesStore: () => ({ refreshAll }) }))
-vi.mock('../stores/notes', () => ({
-  useNotesStore: () => ({ notes: [{ id: 1 }], folders: [], fetchNotes, fetchFolders }),
-}))
+vi.mock('../stores/notes', async () => {
+  const { reactive } = await import('vue')
+  const state = reactive({ currentNote: null as null | { id: number } })
+  return {
+    useNotesStore: () => {
+      state.currentNote = editors.note
+      return { get currentNote() { return state.currentNote }, fetchNotes, fetchFolders }
+    },
+  }
+})
 vi.mock('../stores/tags', () => ({ useTagsStore: () => ({ fetchTree }) }))
+vi.mock('../stores/ui', () => ({
+  useUiStore: () => ({ get showEditor() { return editors.entryOpen } }),
+}))
 
 import {
   CHANGE_DEBOUNCE_MS,
   LOCAL_CHANGE_EVENT,
   MAX_BACKOFF_MS,
   _resetAutoSyncForTests,
+  lastError,
   autoSyncEnabled,
   autoSyncInterval,
   nextDelayMs,
@@ -47,6 +59,8 @@ beforeEach(() => {
   runNowSpy.mockResolvedValue({ pulled: 0, pushed: 0, tombstones: 0, media: 0 })
   autoSyncEnabled.value = true
   autoSyncInterval.value = 60
+  editors.entryOpen = false
+  editors.note = null
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
 })
 
@@ -136,6 +150,67 @@ describe('mobile auto-sync', () => {
     await expect(syncNow({ auto: true })).resolves.toBeNull()
     runNowSpy.mockRejectedValueOnce(new Error('desktop offline'))
     await expect(syncNow()).rejects.toThrow('desktop offline')
+  })
+
+  it('runs once more when an edit lands during a cycle', async () => {
+    let release!: () => void
+    runNowSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ pulled: 0, pushed: 0, tombstones: 0, media: 0 })
+        }),
+    )
+    startAutoSync()
+    await vi.advanceTimersByTimeAsync(0)
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT))
+    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS)
+    expect(runNowSpy).toHaveBeenCalledTimes(1)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runNowSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('edits during failure backoff do not retry early', async () => {
+    runNowSpy.mockRejectedValue(new Error('desktop offline'))
+    startAutoSync()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runNowSpy).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT))
+    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS)
+    expect(runNowSpy).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(120_000) // 2× interval after one failure
+    expect(runNowSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps ticking after joining a manual run that failed', async () => {
+    runNowSpy.mockRejectedValueOnce(new Error('desktop offline'))
+    const manual = syncNow().catch(() => undefined)
+    startAutoSync() // its first tick joins the failing manual run
+    await manual
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(runNowSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits while an editor is open and syncs when it closes', async () => {
+    editors.entryOpen = true
+    startAutoSync()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(runNowSpy).not.toHaveBeenCalled()
+    editors.entryOpen = false
+    editors.note = null
+    // The watcher is driven by the notes store's reactive state; nudge it.
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT))
+    await vi.advanceTimersByTimeAsync(CHANGE_DEBOUNCE_MS)
+    expect(runNowSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('records the last automatic failure and clears it on success', async () => {
+    runNowSpy.mockRejectedValueOnce(new Error('desktop offline'))
+    await syncNow({ auto: true })
+    expect(lastError.value).toContain('desktop offline')
+    await syncNow({ auto: true })
+    expect(lastError.value).toBeNull()
   })
 
   it('backs off exponentially on failure, capped', () => {

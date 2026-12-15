@@ -511,8 +511,9 @@ export async function mobileRequest<T>(
   return result
 }
 
-/** Writes that change nothing the desktop syncs (crypto helpers, app lock). */
-const NON_SYNCING_WRITE = /^\/(applock|encryption\/(en|de)crypt-text)(\/|$)/
+/** Writes that change nothing the desktop syncs (crypto helpers, app lock,
+ *  the local-only recovery draft). */
+const NON_SYNCING_WRITE = /^\/(applock|drafts|encryption\/(en|de)crypt-text)(\/|$)/
 
 export async function mobileBlob(path: string): Promise<Blob> {
   throw notAvailableOnMobile(`GET ${path} (binary: media protocol lands in P2)`)
