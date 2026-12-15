@@ -9,6 +9,15 @@ offline at any time.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Automatic phone ↔ desktop sync.** A paired phone now syncs by itself: when the app
+  opens or comes back to the foreground, every minute while it's open, and a few seconds
+  after each edit. Turn it off or pick the interval (30 sec to 15 min) under Settings →
+  Sync on the phone. If the desktop can't be reached it retries less often (up to every
+  15 minutes) and stays quiet; the Sync button still works any time.
+
 ## [0.25.2] — 2026-12-12
 
 ### Added
