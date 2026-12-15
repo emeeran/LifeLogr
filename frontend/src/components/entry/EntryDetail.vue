@@ -19,6 +19,10 @@ import {
 import { recordingsApi } from '../../api/recordings'
 import type { VoiceRecordingResponse } from '../../types'
 
+// `bare`: the host supplies its own header and edit action (the phone's
+// full-screen read sheet), so the date bar and bottom Edit bar are dropped.
+defineProps<{ bare?: boolean }>()
+
 const entries = useEntriesStore()
 const ui = useUiStore()
 const toast = useToastStore()
@@ -87,6 +91,7 @@ function stopPlayback() {
      sanitized markdown pipeline (utils/markdown.ts: marked + DOMPurify) -->
   <div v-if="entry" class="flex flex-col h-full">
     <EntryHeader
+      v-if="!bare"
       :date-str="entry.entry_date"
       @close="ui.detailPanelOpen = false"
       @edit="ui.startEditing(entry!.id)"
@@ -177,7 +182,7 @@ function stopPlayback() {
     </div>
 
     <!-- Bottom bar -->
-    <div class="p-3 border-t border-border flex items-center gap-2">
+    <div v-if="!bare" class="p-3 border-t border-border flex items-center gap-2">
       <button
         class="flex items-center gap-2 px-3 py-2 rounded bg-accent text-white text-sm hover:bg-accent-hover transition-colors cursor-pointer"
         @click="ui.startEditing(entry!.id)"

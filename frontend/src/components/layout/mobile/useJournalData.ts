@@ -1,0 +1,123 @@
+// Shared data layer for the phone's journal surfaces: a per-month cache of
+// entry list items (snippet, tags, media count), lazily-loaded cover
+// thumbnails, and "open this entry" into the read sheet.
+//
+// Module-level state on purpose: Today, Timeline and Calendar are separate
+// routes, and swiping back to a month just seen should not refetch it.
+// `entries.lastUpdated` (bumped on every save/delete) drops the cache.
+import { reactive, watch } from 'vue'
+import { entriesApi } from '../../../api/entries'
+import { mediaApi } from '../../../api/media'
+import { useEntriesStore } from '../../../stores/entries'
+import { useUiStore } from '../../../stores/ui'
+import { errorMessage } from '../../../utils/errorMessage'
+import type { EntryListItem } from '../../../types'
+
+/** The phone store answers a month in one page; a month never holds more. */
+const MONTH_LIMIT = 500
+
+interface MonthSlot {
+  items: EntryListItem[]
+  loading: boolean
+  error: string | null
+}
+
+const months = reactive(new Map<string, MonthSlot>())
+const inflight = new Map<string, Promise<void>>()
+const thumbs = reactive(new Map<number, string | null>())
+let generation = 0
+let watching = false
+
+function monthKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}`
+}
+
+function invalidate() {
+  generation++
+  months.clear()
+  inflight.clear()
+  thumbs.clear()
+}
+
+async function loadMonth(year: number, month: number, key: string): Promise<void> {
+  const gen = generation
+  const slot: MonthSlot = months.get(key) ?? { items: [], loading: true, error: null }
+  slot.loading = true
+  months.set(key, slot)
+  try {
+    const res = await entriesApi.list({ year, month, limit: MONTH_LIMIT })
+    if (gen !== generation) return
+    months.set(key, { items: res.items, loading: false, error: null })
+  } catch (e: unknown) {
+    if (gen !== generation) return
+    months.set(key, { items: [], loading: false, error: errorMessage(e) || 'Failed to load entries' })
+  } finally {
+    inflight.delete(key)
+  }
+}
+
+export function useJournalData() {
+  const entries = useEntriesStore()
+  const ui = useUiStore()
+
+  if (!watching) {
+    watching = true
+    watch(() => entries.lastUpdated, invalidate)
+  }
+
+  /** Fetch a month once (deduped); a no-op when cached or in flight. */
+  function ensureMonth(year: number, month: number): Promise<void> {
+    const key = monthKey(year, month)
+    if (months.has(key) && !months.get(key)!.loading) return Promise.resolve()
+    let p = inflight.get(key)
+    if (!p) {
+      p = loadMonth(year, month, key)
+      inflight.set(key, p)
+    }
+    return p
+  }
+
+  function monthSlot(year: number, month: number): MonthSlot | undefined {
+    return months.get(monthKey(year, month))
+  }
+
+  /** Cached entries on a date key, oldest first (the order they were lived). */
+  function entriesOn(dateKey: string): EntryListItem[] {
+    const slot = months.get(dateKey.slice(0, 7))
+    if (!slot) return []
+    return slot.items
+      .filter((e) => e.entry_date === dateKey)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+  }
+
+  /** Look up cover thumbnails for entries with media (once per entry).
+   *  Call from a watcher, never from render: it writes reactive state. */
+  function loadThumbs(list: readonly { id: number; media_count: number }[]) {
+    for (const entry of list) {
+      if (entry.media_count <= 0 || thumbs.has(entry.id)) continue
+      thumbs.set(entry.id, null)
+      const gen = generation
+      void mediaApi.listByEntry(entry.id).then(
+        (media) => {
+          if (gen !== generation) return
+          const img = media.find((m) => m.media_type === 'image' || m.media_type.startsWith('image/'))
+          if (img) thumbs.set(entry.id, mediaApi.thumbUrl(img.id, 320))
+        },
+        (e: unknown) => console.warn('[journal] thumbnail lookup failed for entry', entry.id, e),
+      )
+    }
+  }
+
+  /** First image of an entry as a ≤320px thumbnail URL (null when none yet). */
+  function thumbOf(id: number): string | null {
+    return thumbs.get(id) ?? null
+  }
+
+  /** Open an entry in the full-screen read sheet (pencil there edits it). */
+  async function openEntry(id: number) {
+    const loaded = await entries.fetchEntry(id)
+    if (loaded) ui.detailPanelOpen = true
+  }
+
+  return { ensureMonth, monthSlot, entriesOn, loadThumbs, thumbOf, openEntry, invalidate }
+}

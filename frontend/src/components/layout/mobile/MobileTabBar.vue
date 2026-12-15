@@ -1,47 +1,33 @@
 <script setup lang="ts">
-// Mobile bottom tab bar (PRD §8): Journal · Notes · Search · Settings.
-// Same router/stores as the desktop Sidebar — a layout profile, not a fork. Search is an action (opens the global palette overlay)
-// rather than a route, matching the desktop's mod+k behavior.
-//
-// Journal IS the calendar grid — the desktop's own pairing (Sidebar:
-// view 'calendar' labelled "Journal", Calendar icon). The timeline list
-// stays a desktop view; the phone's journal surface is the month grid
-// over the on-device entries.
-import { useUiStore, type ViewType } from '../../../stores/ui'
-import {
-  Calendar,
-  NotebookPen,
-  Search,
-  Settings,
-} from 'lucide-vue-next'
+// Mobile bottom navigation: Today · Timeline · Calendar · Notes · More.
+// Same router/stores as the desktop Sidebar — a layout profile, not a fork.
+// Journal gets three surfaces (a day page, a dated timeline, a month grid);
+// everything that is not a daily surface (search, media, trash, settings)
+// lives behind More, which stays highlighted while one of them is open.
 import type { Component } from 'vue'
+import { useUiStore, type ViewType } from '../../../stores/ui'
+import { CalendarDays, Ellipsis, GalleryVerticalEnd, NotebookPen, Sun } from 'lucide-vue-next'
 
 const ui = useUiStore()
 
 interface Tab {
-  id: string
-  view: ViewType | null
+  view: ViewType
   icon: Component
   label: string
+  /** Other views that keep this tab highlighted. */
+  also?: ViewType[]
 }
 
 const tabs: Tab[] = [
-  { id: 'journal', view: 'calendar', icon: Calendar, label: 'Journal' },
-  { id: 'notes', view: 'notes', icon: NotebookPen, label: 'Notes' },
-  { id: 'search', view: null, icon: Search, label: 'Search' },
-  { id: 'settings', view: 'settings', icon: Settings, label: 'Settings' },
+  { view: 'today', icon: Sun, label: 'Today' },
+  { view: 'timeline', icon: GalleryVerticalEnd, label: 'Timeline' },
+  { view: 'calendar', icon: CalendarDays, label: 'Calendar' },
+  { view: 'notes', icon: NotebookPen, label: 'Notes' },
+  { view: 'more', icon: Ellipsis, label: 'More', also: ['media', 'trash', 'settings'] },
 ]
 
-function activate(tab: Tab) {
-  if (tab.view === null) {
-    ui.openSearchPalette()
-    return
-  }
-  ui.setView(tab.view)
-}
-
 function isActive(tab: Tab): boolean {
-  return tab.view !== null && ui.activeView === tab.view
+  return ui.activeView === tab.view || !!tab.also?.includes(ui.activeView)
 }
 </script>
 
@@ -49,13 +35,15 @@ function isActive(tab: Tab): boolean {
   <nav class="mobile-tab-bar" aria-label="Primary">
     <button
       v-for="tab in tabs"
-      :key="tab.id"
+      :key="tab.view"
       class="tab"
       :class="{ active: isActive(tab) }"
       :aria-current="isActive(tab) ? 'page' : undefined"
-      @click="activate(tab)"
+      @click="ui.setView(tab.view)"
     >
-      <component :is="tab.icon" :size="22" :stroke-width="1.8" />
+      <span class="tab-icon">
+        <component :is="tab.icon" :size="22" :stroke-width="isActive(tab) ? 2.2 : 1.8" />
+      </span>
       <span class="tab-label">{{ tab.label }}</span>
     </button>
   </nav>
@@ -64,8 +52,8 @@ function isActive(tab: Tab): boolean {
 <style scoped>
 .mobile-tab-bar {
   display: flex;
-  border-top: 1px solid var(--border, #e2e2e2);
-  background: var(--bg-primary, #fff);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-editor);
   padding-bottom: env(safe-area-inset-bottom);
 }
 .tab {
@@ -73,16 +61,35 @@ function isActive(tab: Tab): boolean {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 8px 0 6px;
+  gap: 3px;
+  padding: 8px 0 8px;
   background: none;
   border: none;
-  color: var(--text-secondary, #666);
-  font-size: 10px;
-  min-height: 44px; /* Android touch-target guidance */
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  min-height: 56px; /* Android touch-target guidance */
+}
+.tab-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 30px;
+  border-radius: 999px;
+  transition: background-color 0.18s ease;
 }
 .tab.active {
-  color: var(--accent, #2563eb);
+  color: var(--color-sidebar);
+}
+.tab.active .tab-icon {
+  background: color-mix(in srgb, var(--color-sidebar) 16%, transparent);
+}
+.dark .tab.active {
+  color: var(--color-sidebar-text-secondary);
+}
+.dark .tab.active .tab-icon {
+  background: color-mix(in srgb, var(--color-sidebar) 45%, transparent);
 }
 .tab-label {
   user-select: none;

@@ -29,12 +29,14 @@ app.use(router)
 // with `ViewType` — omitting a name leaves that view's highlight (and the
 // journal-panel visibility that keys off activeView) stale on deep links.
 const VIEW_NAMES: readonly ViewType[] = [
+  'today',
   'calendar',
   'timeline',
   'notes',
   'media',
   'trash',
   'settings',
+  'more',
 ]
 router.afterEach((to) => {
   const name = to.name
