@@ -9,6 +9,17 @@ offline at any time.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Photos take far less space.** "Take photo" and "Insert image" now shrink a picture
+  to at most 1600 px on its long side and save it as WebP before it is stored, in the
+  journal and in notes, on the desktop and on the phone. A typical phone photo goes from
+  3–6 MB to a few hundred KB. GIFs, SVGs and images that are already WebP are kept
+  as they are, and the location data in a photo's EXIF is no longer stored with it.
+- The journal's paperclip on the phone opens the phone's file picker instead of a
+  desktop-only import.
+
 ## [0.25.2] — 2026-12-12
 
 ### Added

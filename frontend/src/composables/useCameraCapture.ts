@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { isMobile } from '../utils/runtime'
+import { compressPhoto } from '../utils/compressImage'
 
 /**
  * useCameraCapture: the "Take photo" entry point shared by the journal and
@@ -13,10 +14,16 @@ import { isMobile } from '../utils/runtime'
  *   getUserMedia). If the webcam can't be opened, that modal offers
  *   `pickPhoto()`, a plain image picker.
  *
- * The caller receives a JPEG/PNG `File` and embeds it like any dropped image.
+ * The caller receives the photo as a compressed WebP `File` (utils/compressImage;
+ * the original when the webview can't encode WebP) and embeds it like any
+ * dropped image.
  */
-export function useCameraCapture(onPhoto: (file: File) => unknown) {
+export function useCameraCapture(handlePhoto: (file: File) => unknown) {
   const cameraOpen = ref(false)
+
+  async function onPhoto(file: File) {
+    await handlePhoto(await compressPhoto(file))
+  }
 
   function canUseWebcam(): boolean {
     return !isMobile && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia

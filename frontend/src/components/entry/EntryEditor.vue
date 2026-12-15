@@ -93,6 +93,7 @@ import { deriveTitle } from '../../utils/autoTitle'
 import { useAttachments } from '../../composables/useAttachments'
 import { pickPath } from '../../utils/fileDialog'
 import { usePasteMedia } from '../../composables/usePasteMedia'
+import { compressPhotos } from '../../utils/compressImage'
 import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
 import {
@@ -1265,6 +1266,13 @@ async function onFilesSelected(files: File[] | FileList | null) {
   }
 }
 
+/** "Insert image" / attach picker: images are shrunk to a small WebP first
+ *  (utils/compressImage); other files pass through unchanged. */
+async function onFilesPicked(files: FileList | null) {
+  if (!files?.length) return
+  await onFilesSelected(await compressPhotos(Array.from(files)))
+}
+
 async function onDropFiles(e: DragEvent) {
   const accepted = dragHandlers.onDrop(e)
   if (!accepted?.length) return
@@ -1315,8 +1323,10 @@ const { onPaste: pasteMediaHandler } = usePasteMedia({
 
 // Desktop picker filter: WebKitGTK drops bare extensions from an <input
 // accept> (only the image/video/audio MIME wildcards survive — that's why
-// the chooser showed images only), so in Tauri we use the native dialog with
-// an explicit extension list instead. Mirrors the <input>'s accept list.
+// the chooser showed images only), so on desktop we use the native dialog with
+// an explicit extension list instead. Mirrors the <input>'s accept list. The
+// phone has no import-from-path, so it uses the <input> (which also shrinks
+// images to WebP on the way in — see onFilesPicked).
 const ATTACH_EXTENSIONS = [
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tiff', 'tif', 'svg',
   'mp4', 'webm', 'mov', 'mkv', 'avi',
@@ -1335,7 +1345,7 @@ async function openAttachDialog() {
   }
   await loadAttachments()
   ui.activeDrawer = 'attachments'
-  if (isTauri) {
+  if (isDesktop) {
     const path = await pickPath({ accept: ATTACH_EXTENSIONS.join(',') })
     if (path) await attachFromPath(path)
     return
@@ -1936,7 +1946,7 @@ async function applySuggestedTag(name: string) {
           multiple
           accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.json"
           class="hidden"
-          @change="onFilesSelected(($event.target as HTMLInputElement).files)"
+          @change="onFilesPicked(($event.target as HTMLInputElement).files)"
         />
         <EncryptionBadge
           v-if="hasEntry"
