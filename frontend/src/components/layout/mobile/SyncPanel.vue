@@ -199,7 +199,7 @@ const lastSync = computed(() => {
               <template v-if="st.conflicts"> · {{ st.conflicts }} conflict(s)</template>
             </p>
             <p v-if="lastError" class="text-[10px] text-amber-500 truncate" :title="lastError">
-              last auto sync failed: {{ lastError }}
+              last sync failed: {{ lastError }}
             </p>
           </div>
         </div>

@@ -26,7 +26,7 @@ vi.mock('../stores/notes', async () => {
 })
 vi.mock('../stores/tags', () => ({ useTagsStore: () => ({ fetchTree }) }))
 vi.mock('../stores/ui', () => ({
-  useUiStore: () => ({ get showEditor() { return editors.entryOpen } }),
+  useUiStore: () => ({ get showEditor() { return editors.entryOpen }, activeView: 'notes' }),
 }))
 
 import {
@@ -211,6 +211,12 @@ describe('mobile auto-sync', () => {
     expect(lastError.value).toContain('desktop offline')
     await syncNow({ auto: true })
     expect(lastError.value).toBeNull()
+  })
+
+  it('refreshes the views after a failed cycle (pages may have landed)', async () => {
+    runNowSpy.mockRejectedValueOnce(new Error('push failed'))
+    await syncNow({ auto: true })
+    expect(refreshAll).toHaveBeenCalledTimes(1)
   })
 
   it('backs off exponentially on failure, capped', () => {

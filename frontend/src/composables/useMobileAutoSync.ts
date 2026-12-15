@@ -43,7 +43,7 @@ export const autoSyncInterval = useLocalStorage<number>(
   DEFAULT_INTERVAL_S,
 )
 export const syncing = ref(false)
-/** The last automatic run's error (cleared by the next success). */
+/** The last run's error, automatic or manual (cleared by the next success). */
 export const lastError = ref<string | null>(null)
 
 let lock: Promise<unknown> | null = null
@@ -71,8 +71,9 @@ function inBackoff(): boolean {
   return failures > 0 && Date.now() - lastAttempt < nextDelayMs(intervalMs(), failures)
 }
 
-function refreshStores(r: SyncRunResult) {
-  if (!r.pulled && !r.tombstones) return
+function refreshStores(r: SyncRunResult | null) {
+  // null = a failed cycle, which may still have committed pulled pages.
+  if (r && !r.pulled && !r.tombstones) return
   useEntriesStore().refreshAll()
   const notes = useNotesStore()
   void notes.fetchNotes()
@@ -117,6 +118,7 @@ export function syncNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult | 
     } catch (e) {
       failures += 1
       lastError.value = errorMessage(e) || 'Sync failed'
+      refreshStores(null)
       window.dispatchEvent(new CustomEvent(SYNC_DONE_EVENT, { detail: null }))
       if (!auto) throw e
       console.warn('[auto-sync] failed', e)
@@ -126,8 +128,9 @@ export function syncNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult | 
       inflight = null
       if (followUp) {
         followUp = false
-        // After this cycle releases the lock.
-        if (started) setTimeout(() => void tick(), 0)
+        // After this cycle releases the lock; nudge re-checks `started`
+        // and the failure backoff.
+        setTimeout(nudge, 0)
       }
     }
   })
@@ -139,9 +142,11 @@ function visible(): boolean {
   return document.visibilityState !== 'hidden'
 }
 
-/** An entry or note editor is open: its buffer would go stale under a pull. */
+/** An entry or note editor is open: its buffer would go stale under a pull.
+ *  The note selection survives leaving the Notes tab, so it only counts there. */
 function editing(): boolean {
-  return useUiStore().showEditor || useNotesStore().currentNote != null
+  const ui = useUiStore()
+  return ui.showEditor || (ui.activeView === 'notes' && useNotesStore().currentNote != null)
 }
 
 function schedule() {
