@@ -60,7 +60,9 @@ const uploadRecording: Handler = async ({ body, query }) => {
   const format = (fields.audio_format ?? file.mime.split('/')[1] ?? 'webm').split(';')[0]
   return invoke('recordings_upload', {
     entryId: num(query.get('entry_id') ?? fields.entry_id ?? '0'),
-    bytes: file.bytes,
+    filename: file.filename,
+    mime: file.mime,
+    dataB64: bytesToBase64(file.bytes),
     durationSeconds: duration,
     audioFormat: format,
   })

@@ -16,6 +16,7 @@
 //! by uuid.
 
 pub mod apply;
+pub mod attachments;
 pub mod crypto;
 pub mod media;
 pub mod push;
@@ -56,6 +57,14 @@ pub fn dispatch(
         "sync_media_save" => media::save(store, transport, media_dir, args),
         "media_upload" => upload::media_upload(store, media_dir, args),
         "notes_media_upload" => upload::notes_media_upload(store, media_dir, args),
+        "recordings_upload" => upload::recordings_upload(store, media_dir, args),
+        "media_get" => attachments::get(store, args),
+        "media_list_by_entry" => attachments::list_by_entry(store, args),
+        "media_list_all" => attachments::list_all(store, args),
+        "media_delete" => attachments::delete(store, args),
+        "notes_media_list" => attachments::notes_list(store, args),
+        "recordings_list_by_entry" => attachments::recordings_list_by_entry(store, args),
+        "recordings_delete" => attachments::recordings_delete(store, args),
         "entries_decrypt" => entries_decrypt(store, args),
         "notes_decrypt" => notes_decrypt(store, args),
         "entries_encrypt" => encrypt_item(store, "entries", args, true),
@@ -90,6 +99,14 @@ pub const COMMANDS: &[&str] = &[
     "sync_media_save",
     "media_upload",
     "notes_media_upload",
+    "recordings_upload",
+    "media_get",
+    "media_list_by_entry",
+    "media_list_all",
+    "media_delete",
+    "notes_media_list",
+    "recordings_list_by_entry",
+    "recordings_delete",
     "entries_decrypt",
     "notes_decrypt",
     "entries_encrypt",

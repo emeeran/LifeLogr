@@ -328,5 +328,45 @@
     "command": "wipe_device_data",
     "method": "POST",
     "path": "/settings/wipe-device"
+  },
+  {
+    "command": "recordings_upload",
+    "method": "POST",
+    "path": "/recordings"
+  },
+  {
+    "command": "media_get",
+    "method": "GET",
+    "path": "/media/{id}"
+  },
+  {
+    "command": "media_list_by_entry",
+    "method": "GET",
+    "path": "/media/entry/{id}"
+  },
+  {
+    "command": "media_list_all",
+    "method": "GET",
+    "path": "/media/all"
+  },
+  {
+    "command": "media_delete",
+    "method": "DELETE",
+    "path": "/media/{id}"
+  },
+  {
+    "command": "notes_media_list",
+    "method": "GET",
+    "path": "/notes/{id}/media"
+  },
+  {
+    "command": "recordings_list_by_entry",
+    "method": "GET",
+    "path": "/recordings/entry/{id}"
+  },
+  {
+    "command": "recordings_delete",
+    "method": "DELETE",
+    "path": "/recordings/{id}"
   }
 ]

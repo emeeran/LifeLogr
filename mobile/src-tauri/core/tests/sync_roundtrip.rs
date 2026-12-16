@@ -903,7 +903,7 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
         MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
 
     // The command surface is registered.
-    assert_eq!(COMMANDS.len(), 26);
+    assert_eq!(COMMANDS.len(), 34);
 
     // ── Phone-local writes BEFORE pairing (the outbox guarantees them) ──
     let created = lifelogr_mobile_core::commands::dispatch(
@@ -2311,4 +2311,150 @@ fn phone_capture_waits_for_its_parent_on_the_desktop() {
         .unwrap();
     assert_eq!(status, "upload");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The attachment reads/deletes the SPA calls on the phone (`media_*`,
+/// `notes_media_list`, `recordings_*`): desktop response shapes, and deletes
+/// limited to captures the desktop hasn't received yet.
+#[test]
+fn attachment_commands_list_get_and_delete() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body))
+            .with_binary(|url, _headers| fake_media_get(&desktop, url));
+    // Pull the desktop's rows: entry 101 arrives with `media-one-uuid`.
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    let _ = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let dir = media_test_dir("attachment-cmds");
+    let media_dir = dir.join("media");
+    let run = |command: &str, args: Value| {
+        sync::dispatch(
+            &store,
+            &transport as &dyn SyncTransport,
+            Some(&media_dir),
+            command,
+            &args,
+        )
+    };
+
+    let entry = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_create",
+        &json!({ "payload": { "entry_date": "2026-12-15", "title": "Registration", "body": "x" } }),
+    )
+    .expect("entry");
+    let note = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "Docs", "body": "y" } }),
+    )
+    .expect("note");
+    let eid = entry["id"].clone();
+
+    let photo = run(
+        "media_upload",
+        json!({ "entryId": eid, "filename": "deed.jpg", "mime": "image/jpeg",
+                "dataB64": base64_std_encode(&[1u8; 64]), "caption": null }),
+    )
+    .expect("photo");
+    let rec = run(
+        "recordings_upload",
+        json!({ "entryId": eid, "filename": "memo.webm", "mime": "audio/webm",
+                "dataB64": base64_std_encode(&[2u8; 32]),
+                "durationSeconds": 3.5, "audioFormat": "webm" }),
+    )
+    .expect("recording");
+    assert_eq!(rec["entry_id"], eid);
+    assert_eq!(rec["duration_seconds"], 3.5);
+    run(
+        "notes_media_upload",
+        json!({ "noteId": note["id"], "filename": "n.png", "mime": "image/png",
+                "dataB64": base64_std_encode(&[3u8; 16]) }),
+    )
+    .expect("note media");
+
+    // Entry attachments, oldest first, in the desktop's MediaResponse shape.
+    let list = run("media_list_by_entry", json!({ "entryId": eid })).expect("list");
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2, "photo + the recording's audio");
+    assert_eq!(list[0]["filename"], "deed.jpg");
+    assert_eq!(list[0]["media_type"], "image");
+    assert_eq!(list[0]["file_size"], 64);
+    assert_eq!(list[1]["media_type"], "audio");
+    assert_eq!(list[1]["id"], rec["media_id"]);
+    assert!(list[0]["created_at"].as_str().unwrap().contains('T'));
+
+    let got = run("media_get", json!({ "id": photo["id"] })).expect("get");
+    assert_eq!(got["entry_id"], eid);
+    assert_eq!(
+        run("media_get", json!({ "id": 999_999 }))
+            .unwrap_err()
+            .status,
+        404
+    );
+
+    // Timeline: every live entry's attachments (the pulled one included).
+    let all = run("media_list_all", json!({ "offset": 0, "limit": 50 })).expect("all");
+    assert_eq!(all["total"], 3);
+    assert_eq!(all["items"][0]["entry_date"], "2026-12-15");
+    let images = run(
+        "media_list_all",
+        json!({ "offset": 0, "limit": 50, "mediaType": "image" }),
+    )
+    .expect("images");
+    assert_eq!(images["total"], 2);
+    assert_eq!(
+        run("media_list_all", json!({ "offset": 0, "limit": 500 }))
+            .unwrap_err()
+            .status,
+        422
+    );
+
+    let nlist = run("notes_media_list", json!({ "noteId": note["id"] })).expect("note list");
+    assert_eq!(nlist.as_array().unwrap().len(), 1);
+    assert_eq!(nlist[0]["note_id"], note["id"]);
+
+    let recs = run("recordings_list_by_entry", json!({ "entryId": eid })).expect("recs");
+    assert_eq!(recs.as_array().unwrap().len(), 1);
+    assert_eq!(recs[0]["media_id"], rec["media_id"]);
+
+    // Unpushed captures delete outright: row, queued push and file.
+    let photo_path = run("sync_media_locate", json!({ "id": photo["id"] })).expect("loc")["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run("media_delete", json!({ "id": photo["id"] })).expect("delete photo");
+    assert!(!std::path::Path::new(&photo_path).exists(), "file removed");
+    let queued: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM media_files WHERE uuid = ?1",
+            [photo["uuid"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(queued, 0, "its push is no longer queued");
+    run("recordings_delete", json!({ "id": rec["id"] })).expect("delete recording");
+    assert!(run("media_list_by_entry", json!({ "entryId": eid }))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(run("recordings_list_by_entry", json!({ "entryId": eid }))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // An attachment the desktop already has can't be deleted from here.
+    let pulled = local_media_id(&store, "media-one-uuid");
+    let err = run("media_delete", json!({ "id": pulled })).unwrap_err();
+    assert_eq!(err.status, 409);
+    assert!(run("media_get", json!({ "id": pulled })).is_ok(), "kept");
 }
