@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.26.4] — 2026-12-16
+
 ### Fixed
 - **Attachments work on the phone.** Opening an entry with a file showed "Couldn't load
   attachments: Command media_list_by_entry not found", and More → Media, voice

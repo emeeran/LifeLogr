@@ -2826,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "lifelogr"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "ashpd",
  "env_logger",
