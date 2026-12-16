@@ -11,7 +11,22 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-16
+
 ### Added
+- **A new journal layout on the phone.** The bottom bar is now Today · Timeline ·
+  Calendar · Notes · More.
+  - **Today** opens on the current day: a date header with a week strip (dots mark days
+    with entries), that day's entries, a "How was your day?" prompt when it's empty, and
+    **On this day** entries from earlier years. Swipe the page to move a day, or the strip
+    to move a week.
+  - **Timeline** lists every entry, newest first, under month headers, with a snippet,
+    tags and a cover photo.
+  - **Calendar** fills days that have entries, or shows that day's first photo. Tap a day
+    to see its entries below the grid; swipe to change month.
+  - **More** holds Search, Media, Trash, Settings and a dark-mode switch.
+  - Tapping an entry opens it to read first, with an edit button. The write button is on
+    Today, Timeline and Calendar and writes to the day you're viewing.
 - **Automatic phone ↔ desktop sync.** A paired phone now syncs by itself: when the app
   opens or comes back to the foreground, every minute while it's open, and a few seconds
   after each edit. Turn it off or pick the interval (30 sec to 15 min) under Settings →
@@ -27,6 +42,11 @@ offline at any time.
   as they are, and the location data in a photo's EXIF is no longer stored with it.
 - The journal's paperclip on the phone opens the phone's file picker instead of a
   desktop-only import.
+
+### Fixed
+- New entries on the phone use your local date; just after midnight east of UTC they
+  used to land on the previous day.
+- Dark mode on the phone no longer shows white screens behind sheets.
 
 ## [0.25.2] — 2026-12-12
 
