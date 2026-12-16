@@ -11,6 +11,37 @@ offline at any time.
 
 ## [Unreleased]
 
+### Added
+- **Start writing faster on the desktop.** A **Write today** button at the top of the
+  Journal page opens today's entry, or starts one (it reads **Continue today** when
+  today already has an entry). **Ctrl+N** starts a new journal entry dated today and
+  **Ctrl+Shift+N** a new note, from anywhere in the desktop app — even while typing (in
+  the web build the browser keeps these keys for its own windows). A new
+  entry opens with the cursor in the body.
+- **Pick an entry's date from a month calendar:** click the calendar icon beside the
+  date. Typing dd-mm-yyyy still works, and the weekday is shown next to it.
+
+### Changed
+- **The journal editor is wider.** It now takes about 45% of the window instead of a
+  fixed 480 px, and you can drag it up to 70%. Double-click the divider to reset it.
+- **A bigger, full-width title** with the date and editor buttons on a slim row above it.
+- **New entries start blank.** A template is no longer applied silently; a **Start from
+  a template** button sits under the title instead. A default template you choose in
+  Settings → Appearance still pre-fills new entries. If yours was set automatically by
+  an older version to the first built-in template, it is cleared once; pick it again
+  in Settings if you want it.
+- **The Save button is gone from the journal editor.** Entries already saved
+  automatically; **Ctrl+S** still saves immediately.
+
+### Fixed
+- **Changing an existing entry's date now sticks.** Before, picking or typing a new date
+  for an entry that was already saved looked like it worked but snapped back to the old
+  date. It now saves, on the desktop and on the phone, and syncs between them.
+- **An entry with only a title is saved automatically** too (it used to need the Save
+  button).
+- **The default template setting now survives a restart.** It was read back as text and
+  never matched a template after the app restarted, and choosing **None** didn't stick.
+
 ## [0.27.0] — 2026-12-16
 
 ### Changed

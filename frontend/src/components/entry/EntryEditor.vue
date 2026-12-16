@@ -46,6 +46,7 @@ import {
   Paperclip,
   Camera,
   LayoutTemplate,
+  CalendarDays,
   Loader,
   CalendarClock,
   Mic,
@@ -72,6 +73,7 @@ import EditorContextMenu from '../editor/EditorContextMenu.vue'
 import MediaViewer from '../media/MediaViewer.vue'
 import MediaGrid from '../media/MediaGrid.vue'
 import TemplatePicker from '../templates/TemplatePicker.vue'
+import DatePopover from '../common/DatePopover.vue'
 import EmojiPicker from '../common/EmojiPicker.vue'
 import { useTemplatesStore } from '../../stores/templates'
 import { aiStatus, suggestTags } from '../../api/ai'
@@ -95,7 +97,7 @@ import {
   todayIsoKey,
 } from '../../composables/useFormat'
 import { useDragDrop } from '../../composables/useDragDrop'
-import { useLocalStorage } from '@vueuse/core'
+import { StorageSerializers, useLocalStorage } from '@vueuse/core'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
 import { caps, isDesktop, isMobile } from '../../utils/runtime'
@@ -246,11 +248,15 @@ const contextMenuPos = ref({ x: 0, y: 0 })
 const defaultTemplateId = useLocalStorage<number | null>(
   'lifelogr-default-template',
   null,
+  // JSON, not the null-default 'any' serializer: that read the id back as
+  // the string "7", which never matched a template after a restart.
+  { serializer: StorageSerializers.object },
 )
 // Which template the current entry was created from. Captured at creation
 // (default auto-apply or explicit pick) and sent once on create, powering the
 // Timeline template filter. null = blank / no template.
 const selectedTemplateId = ref<number | null>(null)
+const autoPickCleared = useLocalStorage('lifelogr-template-autopick-cleared', false)
 
 // ── Shared editing core (selection, formatting, history, find, AI, shortcuts) ──
 const {
@@ -457,7 +463,20 @@ function onAction(id: string) {
   else if (id === 'delete') handleDelete()
 }
 
-/** The sheet bar's date picker: an ISO date from `<input type="date">`. */
+const showDatePop = ref(false)
+/** Weekday shown beside the desktop date field ("Tuesday"). */
+const weekdayLabel = computed(() => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate.value)) return ''
+  const [y, m, d] = entryDate.value.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long' })
+})
+/** Desktop: offer a template on a fresh, untouched entry (they no longer
+ *  auto-apply). */
+const showTemplateChip = computed(
+  () => isNew.value && !body.value.trim() && !isEncrypted.value && !isMobile,
+)
+
+/** Date pickers (phone sheet bar, desktop popover): an ISO date. */
 function pickDate(iso: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso === entryDate.value) return
   setEntryDate(iso)
@@ -830,10 +849,16 @@ async function loadEntry() {
       const store = useTemplatesStore()
       await store.fetchAll()
       if (stale()) return
-      // If no default template selected yet, auto-pick the first built-in one
-      if (!defaultTemplateId.value && store.templates.length) {
-        const firstBuiltin = store.templates.find((t) => t.is_builtin)
-        if (firstBuiltin) defaultTemplateId.value = firstBuiltin.id
+      // New entries start blank unless the user chose a default template.
+      // Older builds silently auto-picked the first built-in one (which also
+      // made Settings' "None" impossible to keep); clear that once.
+      // Only decide once the list really loaded (built-ins always exist;
+      // fetchAll swallows errors) so a failed fetch leaves it retryable.
+      const firstBuiltin = store.templates.find((t) => t.is_builtin)
+      if (!autoPickCleared.value && firstBuiltin) {
+        if (defaultTemplateId.value === firstBuiltin.id)
+          defaultTemplateId.value = null
+        autoPickCleared.value = true
       }
       if (defaultTemplateId.value) {
         const tmpl = store.templates.find(
@@ -878,6 +903,13 @@ async function loadEntry() {
   snapshot()
   loadAttachments()
   rescanDraft() // offer a crash draft for the entry we just loaded (ED11)
+  // Explicit "new entry" (Ctrl+N, Write today, +, a calendar day): put the
+  // caret in the body so typing starts immediately. Not the default-open
+  // editor at startup, and not on the phone (it would pop the keyboard).
+  if (isNew.value && !ui.autoOpenedEditor && !isMobile) {
+    showPreview.value = false // a hidden (v-show) textarea can't take focus
+    nextTick(() => textarea.value?.focus())
+  }
 }
 
 /** Window-level click: dismiss the context menu / AI result and decrypt an
@@ -885,6 +917,7 @@ async function loadEntry() {
  *  the exact same reference (an anonymous arrow here and a different one there
  *  used to leak one listener per editor mount). */
 function onWindowClick(e: MouseEvent) {
+  showDatePop.value = false // clicks inside the popover stop propagation
   // Don't dismiss while AI is running
   if (aiLoading.value) return
   // If AI result panel is showing, clear it (dismisses without action)
@@ -949,7 +982,9 @@ onUnmounted(() => {
   // unmount and its fire-time reads would PATCH a stale target id.
   cancelSave()
 })
-watch([() => ui.editingEntryId, () => ui.newEntryDate], (next, prev) => {
+// editRequestNonce: a repeated identical request (Ctrl+N on a new draft,
+// then Discard) must reload too, though id and date are unchanged.
+watch([() => ui.editingEntryId, () => ui.newEntryDate, () => ui.editRequestNonce], (next, prev) => {
   // Mirror the outgoing entry before the buffers swap (same as the notes
   // editor's page switch) — the debounced write may not have fired yet.
   if (next[0] !== prev[0]) flushDraft(String(prev[0] ?? -1))
@@ -1000,6 +1035,13 @@ function onContextMenu(e: MouseEvent) {
 
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  // A scoped overlay (useHotkey 'modal', e.g. the date picker) already
+  // handled this Escape — it must not also close the editor.
+  if (e.defaultPrevented) return
+  if (showDatePop.value) {
+    showDatePop.value = false
+    return
+  }
 
   // Close active overlays in priority order
   if (promptReq.value) {
@@ -1098,6 +1140,14 @@ defineExpose({
 
 // ── Save ──
 /** A title the user typed (or cleared) is theirs — auto-title backs off. */
+/** Enter in the desktop title moves to the body — but never on an IME
+ *  composition's confirming Enter. */
+function onTitleEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  textarea.value?.focus()
+}
+
 function onTitleInput() {
   titleTouched.value = true
   onInput()
@@ -1182,6 +1232,7 @@ async function save(): Promise<boolean> {
         return false
       }
       const payload: EntryUpdate & { mood?: string | null } = {
+        entry_date: entryDate.value,
         title: title.value || null,
         body: body.value,
         tag_ids: tagIds.value,
@@ -1592,53 +1643,57 @@ async function applySuggestedTag(name: string) {
       @input="onTitleInput"
       @keydown.enter.prevent="textarea?.focus()"
     />
-    <!-- Header: Title + Date + New + controls -->
+    <!-- Header (desktop): date + controls, then a full-width title -->
     <div
-      class="flex items-center gap-2 px-3 py-1.5 border-b border-border"
+      class="px-4 pt-2 pb-2 border-b border-border"
       v-if="!focusMode && !isMobile"
     >
-      <input
-        v-model="title"
-        class="flex-1 bg-transparent text-base font-semibold text-text-primary placeholder-text-muted/70 outline-none min-w-0"
-        placeholder="Title"
-        @input="onTitleInput"
-      />
-      <!-- Ghost suggestion: the title auto-title would use. Applying it makes
-           the title user-owned, so later body edits never rewrite it. -->
-      <button
-        v-if="titleSuggestion"
-        class="shrink-0 max-w-40 truncate text-[10px] text-text-muted hover:text-accent cursor-pointer transition-colors"
-        :title="`Use as title: ${titleSuggestion}`"
-        @click="applyTitleSuggestion"
-      >
-        Auto: {{ titleSuggestion }}
-      </button>
-      <input
-        :value="dateDisplay"
-        inputmode="numeric"
-        placeholder="dd-mm-yyyy"
-        maxlength="10"
-        class="bg-surface border rounded px-1.5 py-0.5 text-[11px] font-semibold shrink-0 tabular-nums"
-        :class="
-          dateInvalid
-            ? 'border-danger text-danger'
-            : 'border-border text-text-primary'
-        "
-        :aria-invalid="dateInvalid"
-        :aria-label="'Entry date (dd-mm-yyyy)'"
-        title="Entry date (dd-mm-yyyy)"
-        @input="onDateInput"
-        @blur="onDateBlur"
-      />
-      <button
-        class="p-1 rounded hover:bg-accent/15 text-accent cursor-pointer transition-colors shrink-0"
-        title="New entry"
-        aria-label="New entry"
-        @click="ui.startEditing(-1)"
-      >
-        <Plus :size="14" />
-      </button>
-      <div class="flex items-center gap-0.5 shrink-0">
+      <div class="flex items-center gap-1.5">
+        <div class="relative flex items-center gap-1">
+          <button
+            class="p-1 rounded hover:bg-surface-hover text-text-secondary hover:text-accent cursor-pointer transition-colors"
+            title="Pick a date"
+            aria-label="Pick a date"
+            :aria-expanded="showDatePop"
+            @click.stop="showDatePop = !showDatePop"
+          >
+            <CalendarDays :size="15" />
+          </button>
+          <input
+            :value="dateDisplay"
+            inputmode="numeric"
+            placeholder="dd-mm-yyyy"
+            maxlength="10"
+            class="w-[5.75rem] bg-transparent border rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums"
+            :class="
+              dateInvalid
+                ? 'border-danger text-danger'
+                : 'border-transparent hover:border-border focus:border-border text-text-primary'
+            "
+            :aria-invalid="dateInvalid"
+            :aria-label="'Entry date (dd-mm-yyyy)'"
+            title="Entry date (dd-mm-yyyy)"
+            @input="onDateInput"
+            @blur="onDateBlur"
+          />
+          <span class="text-xs text-text-muted">{{ weekdayLabel }}</span>
+          <DatePopover
+            v-if="showDatePop"
+            class="absolute top-full left-0 mt-1 z-50"
+            :model-value="entryDate"
+            @update:model-value="pickDate"
+            @close="showDatePop = false"
+          />
+        </div>
+        <div class="flex-1" />
+        <button
+          class="p-1 rounded hover:bg-accent/15 text-accent cursor-pointer transition-colors shrink-0"
+          title="New entry (Ctrl+N)"
+          aria-label="New entry"
+          @click="ui.requestNewEntry()"
+        >
+          <Plus :size="15" />
+        </button>
         <button
           v-if="!isNew"
           class="p-1 rounded hover:bg-surface-hover text-text-secondary hover:text-danger cursor-pointer transition-colors"
@@ -1646,7 +1701,7 @@ async function applySuggestedTag(name: string) {
           aria-label="Delete entry"
           @click="handleDelete"
         >
-          <Trash2 :size="14" />
+          <Trash2 :size="15" />
         </button>
         <button
           class="p-1 rounded hover:bg-surface-hover text-text-secondary cursor-pointer transition-colors"
@@ -1654,8 +1709,8 @@ async function applySuggestedTag(name: string) {
           :aria-label="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
           @click="fullscreen = !fullscreen"
         >
-          <Minimize2 v-if="fullscreen" :size="14" />
-          <Maximize2 v-else :size="14" />
+          <Minimize2 v-if="fullscreen" :size="15" />
+          <Maximize2 v-else :size="15" />
         </button>
         <button
           class="p-1 rounded hover:bg-surface-hover text-text-secondary cursor-pointer transition-colors"
@@ -1663,9 +1718,36 @@ async function applySuggestedTag(name: string) {
           title="Close editor"
           @click="close"
         >
-          <X :size="14" />
+          <X :size="15" />
         </button>
       </div>
+      <div class="flex items-center gap-2 mt-0.5">
+        <input
+          v-model="title"
+          class="flex-1 bg-transparent text-xl font-semibold text-text-primary placeholder-text-muted/60 outline-none min-w-0"
+          placeholder="Untitled"
+          aria-label="Entry title"
+          @input="onTitleInput"
+          @keydown.enter="onTitleEnter"
+        />
+        <!-- Ghost suggestion: the title auto-title would use. Applying it makes
+             the title user-owned, so later body edits never rewrite it. -->
+        <button
+          v-if="titleSuggestion"
+          class="shrink-0 max-w-48 truncate text-[11px] text-text-muted hover:text-accent cursor-pointer transition-colors"
+          :title="`Use as title: ${titleSuggestion}`"
+          @click="applyTitleSuggestion"
+        >
+          Auto: {{ titleSuggestion }}
+        </button>
+      </div>
+      <button
+        v-if="showTemplateChip"
+        class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-border text-[11px] text-text-secondary hover:text-accent hover:border-accent/50 cursor-pointer transition-colors"
+        @click="showTemplates = true"
+      >
+        <LayoutTemplate :size="12" /> Start from a template
+      </button>
     </div>
 
     <!-- Formatting toolbar (collapsible, closed by default) -->
@@ -1906,7 +1988,7 @@ async function applySuggestedTag(name: string) {
         :daily="daily"
       />
 
-      <!-- Controls bar: Edit/Preview + Tags + Save -->
+      <!-- Controls bar: Edit/Preview + tools (entries autosave; Ctrl+S saves now) -->
       <div class="flex items-center gap-1.5 px-3 py-1.5 relative" :class="{ 'm-actions': isMobile }">
         <!-- Phone: one toggle between writing and the rendered entry -->
         <button
@@ -2107,13 +2189,6 @@ async function applySuggestedTag(name: string) {
 
         <div class="flex-1" />
         <span v-if="isMobile" class="m-words">{{ stats.words }} words</span>
-        <button
-          v-else
-          class="px-4 py-1.5 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors cursor-pointer"
-          @click="save"
-        >
-          Save
-        </button>
       </div>
     </div>
 

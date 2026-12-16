@@ -36,6 +36,7 @@ export function useAutoSave(options: {
   updateEntry: (
     id: number,
     data: {
+      entry_date: string
       title: string | null
       body: string
       tag_ids: number[]
@@ -93,8 +94,15 @@ export function useAutoSave(options: {
     cancelSave()
     const bodyEmpty = !options.body.value.trim()
     if (bodyEmpty) {
-      // Creating: an empty body would spawn a blank entry — keep skipping.
-      if (options.isNew.value) return
+      // Creating: an empty body AND title would spawn a blank entry — keep
+      // skipping. A title alone is a real (title-only) entry, which the old
+      // Save button could create; autosave covers it now that it's gone.
+      if (options.isNew.value && !options.title.value.trim()) return
+      if (options.isNew.value) {
+        saveState.value = 'pending'
+        saveTimer = setTimeout(runSave, autosaveMs.value)
+        return
+      }
       // Updating: emptying a previously-non-empty body is a real edit and must
       // persist (it used to be dropped here). Skip only when nothing was saved
       // before either — both empty means there is nothing to write.
@@ -136,6 +144,8 @@ export function useAutoSave(options: {
           options.snapshot({ body: sent.body, title: sent.title, tagIds: sent.tag_ids })
         } else {
           await options.updateEntry(options.editingEntryId.value as number, {
+            // The date picker / date field can move an existing entry.
+            entry_date: sent.entry_date,
             title: sent.title,
             body: sent.body,
             tag_ids: sent.tag_ids,

@@ -110,6 +110,20 @@ class TestEntryUpdate:
         r2 = await client.patch(f"/api/v1/entries/{entry['id']}", json={"body": "#c"})
         assert r2.json()["tags"] == tags
 
+    async def test_update_entry_date(self, client: AsyncClient):
+        # The editor's date picker moves an existing entry to another day;
+        # a PATCH without entry_date leaves the date alone.
+        entry = await _create_entry(client, date="2026-05-08")
+        r = await client.patch(
+            f"/api/v1/entries/{entry['id']}", json={"entry_date": "2026-05-03"}
+        )
+        assert r.status_code == 200
+        assert r.json()["entry_date"] == "2026-05-03"
+        r2 = await client.patch(f"/api/v1/entries/{entry['id']}", json={"body": "x"})
+        assert r2.json()["entry_date"] == "2026-05-03"
+        r3 = await client.patch(f"/api/v1/entries/{entry['id']}", json={"entry_date": None})
+        assert r3.json()["entry_date"] == "2026-05-03"
+
     async def test_update_mood(self, client: AsyncClient):
         entry = await _create_entry(client)
         r = await client.patch(f"/api/v1/entries/{entry['id']}", json={"mood": "happy"})

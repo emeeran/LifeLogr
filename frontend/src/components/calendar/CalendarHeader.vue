@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, Calendar } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Calendar, PenLine } from 'lucide-vue-next'
 
-defineProps<{ label: string }>()
-const emit = defineEmits<{ prev: []; next: []; today: []; goto: [] }>()
+defineProps<{ label: string; todayHasEntry?: boolean }>()
+const emit = defineEmits<{
+  prev: []
+  next: []
+  today: []
+  goto: []
+  write: []
+}>()
 </script>
 
 <template>
@@ -12,7 +18,20 @@ const emit = defineEmits<{ prev: []; next: []; today: []; goto: [] }>()
     <h2 class="text-lg font-semibold text-text-primary">{{ label }}</h2>
     <div class="flex flex-wrap items-center gap-1">
       <button
-        class="p-1.5 rounded hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer transition-colors"
+        class="flex items-center gap-1.5 mr-1 px-3 py-1.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-hover cursor-pointer transition-colors"
+        :title="
+          todayHasEntry
+            ? 'Open today\'s entry'
+            : 'Start today\'s entry (Ctrl+N for another new entry)'
+        "
+        @click="emit('write')"
+      >
+        <PenLine :size="14" />
+        {{ todayHasEntry ? 'Continue today' : 'Write today' }}
+      </button>
+      <button
+        class="px-2 py-1.5 rounded text-xs font-medium hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer transition-colors"
+        title="Show this month"
         @click="emit('today')"
       >
         Today

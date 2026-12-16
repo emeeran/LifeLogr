@@ -16,7 +16,7 @@ const props = withDefaults(
   }>(),
   { min: 200, max: 720, side: 'left' },
 )
-const emit = defineEmits<{ 'update:modelValue': [number] }>()
+const emit = defineEmits<{ 'update:modelValue': [number]; reset: [] }>()
 const dragging = ref(false)
 
 // Hoisted so onUnmounted can remove them — dropping the splitter mid-drag
@@ -54,6 +54,7 @@ onUnmounted(onMouseup)
     class="w-1.5 shrink-0 cursor-col-resize transition-colors relative group"
     :class="dragging ? 'bg-accent' : 'bg-border hover:bg-accent/60'"
     @mousedown="onMousedown"
+    @dblclick="emit('reset')"
   >
     <!-- Wider invisible hit area for easier grabbing -->
     <div class="absolute inset-y-0 -left-1 -right-1" />

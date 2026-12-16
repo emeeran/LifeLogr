@@ -49,6 +49,9 @@ class ResetRequest(BaseModel):
 
 
 class EntryUpdate(BaseModel):
+    entry_date: date | None = Field(
+        default=None, description="Move the entry to another date; absent/null keeps it"
+    )
     title: str | None = Field(
         default=None, max_length=255, description="Updated title; null to clear"
     )

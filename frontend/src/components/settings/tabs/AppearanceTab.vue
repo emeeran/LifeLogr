@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { useLocalStorage } from '@vueuse/core'
+import { StorageSerializers, useLocalStorage } from '@vueuse/core'
 import { useUiStore } from '../../../stores/ui'
 import { useSearchStore } from '../../../stores/search'
 import { useTemplatesStore } from '../../../stores/templates'
@@ -35,6 +35,15 @@ const emit = defineEmits<{
 const defaultTemplateId = useLocalStorage<number | null>(
   'lifelogr-default-template',
   null,
+  // JSON, not the null-default 'any' serializer: that read the id back as
+  // the string "7", which never matched a template after a restart.
+  { serializer: StorageSerializers.object },
+)
+// Choosing a default here is deliberate — the editor's one-time cleanup of
+// the old silent auto-pick (see EntryEditor loadEntry) must leave it alone.
+const templateAutoPickCleared = useLocalStorage(
+  'lifelogr-template-autopick-cleared',
+  false,
 )
 
 // ── Appearance ──
@@ -263,6 +272,7 @@ onMounted(() => {
       <SettingRow :icon="LayoutTemplate" label="Default template">
         <select
           v-model.number="defaultTemplateId"
+          @change="templateAutoPickCleared = true"
           class="settings-select max-w-44"
         >
           <option :value="null">None</option>

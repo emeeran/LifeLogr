@@ -211,6 +211,58 @@ fn update_patch_null_vs_absent() {
     assert_eq!(err.status, 422);
 }
 
+/// The editor's date picker moves an entry to another day: entry_date is
+/// patchable (null/absent keep it, a bad date is a 422) and the change is
+/// queued for the desktop in the "meta" field group.
+#[test]
+fn update_moves_entry_date_and_queues_meta() {
+    let store = store();
+    let e = create(&store, "2026-12-04", Some("t"), "body");
+    let id = e["id"].as_i64().unwrap();
+
+    let moved = cmd(
+        &store,
+        "entries_update",
+        json!({ "id": id, "payload": { "entry_date": "2026-12-01" } }),
+    )
+    .expect("move date");
+    assert_eq!(moved["entry_date"], "2026-12-01");
+    assert_eq!(moved["title"], "t", "title untouched");
+
+    let kept = cmd(
+        &store,
+        "entries_update",
+        json!({ "id": id, "payload": { "entry_date": null, "body": "x" } }),
+    )
+    .expect("null keeps");
+    assert_eq!(kept["entry_date"], "2026-12-01");
+
+    let err = cmd(
+        &store,
+        "entries_update",
+        json!({ "id": id, "payload": { "entry_date": "2026-02-30" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 422);
+
+    let meta: String = store
+        .conn()
+        .query_row(
+            "SELECT payload FROM sync_outbox WHERE entity = 'entries' \
+             AND json_extract(payload, '$.field_group') = 'meta' \
+             ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .expect("meta op queued");
+    let v: Value = serde_json::from_str(&meta).unwrap();
+    assert_eq!(v["data"]["entry_date"], "2026-12-01");
+    assert!(
+        v["data"].get("title").is_none(),
+        "only the touched field: {v}"
+    );
+}
+
 /// Soft delete → trash listing → restore → purge, the lossless-trash model.
 #[test]
 fn soft_delete_trash_restore_purge() {

@@ -10,10 +10,13 @@ import StateBanner from '../common/StateBanner.vue'
 import CalendarCell from './CalendarCell.vue'
 import GoToDateModal from '../common/GoToDateModal.vue'
 import { Tag, X } from 'lucide-vue-next'
+import { entriesApi } from '../../api/entries'
+import { useToastStore } from '../../stores/toast'
 
 const cal = useCalendar()
 const entries = useEntriesStore()
 const ui = useUiStore()
+const toast = useToastStore()
 const tagsStore = useTagsStore()
 const filterTagId = ref<number | null>(null)
 const showTagMenu = ref(false)
@@ -90,6 +93,9 @@ const entryMap = computed(() => {
 
 function loadMonth() {
   entries.fetchCalendarMonth(cal.year.value, cal.month.value)
+  // Same cadence (mount, month change, debounced after saves) keeps the
+  // Write/Continue today label current.
+  void lookupToday()
 }
 
 onMounted(loadMonth)
@@ -118,6 +124,41 @@ function openEntry(entryId: number) {
 function openNewEntry(dateStr: string) {
   selectedDate.value = dateStr
   ui.requestNewEntry(dateStr)
+}
+
+// "Write today" / "Continue today". Today's entry is looked up on its own
+// (not from the shared month list, which belongs to whatever month the grid
+// shows and can be stale or superseded mid-request), so the label is right on
+// any month and the button never starts a duplicate of an existing entry.
+const todayEntryId = ref<number | null>(null)
+const todayHasEntry = computed(() => todayEntryId.value !== null)
+/** Latest entry id for today, null if none, undefined if the lookup failed. */
+async function lookupToday(): Promise<number | null | undefined> {
+  const today = todayIsoKey()
+  const [y, m] = today.split('-').map(Number)
+  try {
+    const ids = (await entriesApi.calendarMonth(y, m))
+      .filter((e) => e.entry_date === today)
+      .map((e) => e.id)
+    todayEntryId.value = ids.length ? Math.max(...ids) : null
+    return todayEntryId.value
+  } catch (e: unknown) {
+    console.warn('[CalendarGrid] today lookup failed:', e)
+    return undefined
+  }
+}
+async function writeToday() {
+  const today = todayIsoKey()
+  cal.goToday()
+  const id = await lookupToday()
+  if (id === undefined) {
+    // Unknown is not "none": starting a draft could duplicate today's entry.
+    toast.error("Couldn't check today's entries — try again.")
+    return
+  }
+  selectedDate.value = today
+  if (id !== null) ui.requestEdit(id)
+  else ui.requestNewEntry(today)
 }
 
 // Go-to-Date both navigates the grid AND opens the picked date — same
@@ -151,6 +192,8 @@ async function onGoToDate(dateStr: string) {
       @next="cal.nextMonth"
       @today="cal.goToday"
       @goto="showGoToDate = true"
+      :today-has-entry="todayHasEntry"
+      @write="writeToday"
     />
 
     <!-- Tag filter -->

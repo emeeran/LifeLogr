@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { useLocalStorage } from '@vueuse/core'
+import { StorageSerializers, useLocalStorage, useWindowSize } from '@vueuse/core'
 import router from '../router'
 import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { isMobile } from '../utils/runtime'
@@ -17,6 +17,17 @@ export type ViewType =
   | 'more'
 export type DrawerPanel = 'ai' | 'attachments' | 'context'
 
+/** Share of the window the journal editor takes until the user drags it. */
+export const EDITOR_DEFAULT_RATIO = 0.45
+/** The editor may grow to this share of the window (the calendar keeps the rest). */
+export const EDITOR_MAX_RATIO = 0.7
+export const EDITOR_MIN_WIDTH = 320
+
+export function clampEditorWidth(w: number, windowWidth: number): number {
+  const max = Math.max(EDITOR_MIN_WIDTH, windowWidth * EDITOR_MAX_RATIO)
+  return Math.round(Math.min(max, Math.max(EDITOR_MIN_WIDTH, w)))
+}
+
 export const useUiStore = defineStore('ui', () => {
   const activeView = useLocalStorage<ViewType>('lifelogr-view', isMobile ? 'today' : 'calendar')
   const sidebarCollapsed = useLocalStorage('lifelogr-sidebar-collapsed', false)
@@ -27,9 +38,21 @@ export const useUiStore = defineStore('ui', () => {
   const darkMode = useLocalStorage('lifelogr-dark', true)
   const fontFamily = useLocalStorage<string>('lifelogr-font', 'system-ui')
   const fontSize = useLocalStorage<number>('lifelogr-font-size', 14)
-  const rightPanelWidth = useLocalStorage<number>(
-    'lifelogr-right-panel-width',
-    480,
+  // Journal editor column. null = never dragged → a proportional default
+  // (EDITOR_DEFAULT_RATIO of the window) so the editor isn't a narrow strip on
+  // wide screens. A dragged width is remembered, clamped to the window live.
+  // (New key: the old 'lifelogr-right-panel-width' stored 480 for everyone.)
+  const editorWidthPref = useLocalStorage<number | null>(
+    'lifelogr-editor-width',
+    null,
+    { serializer: StorageSerializers.object },
+  )
+  const { width: windowWidth } = useWindowSize()
+  const rightPanelWidth = computed(() =>
+    clampEditorWidth(
+      editorWidthPref.value ?? windowWidth.value * EDITOR_DEFAULT_RATIO,
+      windowWidth.value,
+    ),
   )
   const defaultTitle = useLocalStorage<string>('lifelogr-default-title', '')
   // Daily word-count goal — 0 disables the goal chip in the editor status bar.
@@ -122,18 +145,21 @@ export const useUiStore = defineStore('ui', () => {
    * a view the user was kept out of. `router.afterEach` (main.ts) syncs the
    * flag back for browser Back/Forward and the initial load.
    */
-  function setView(view: ViewType) {
-    void router.push({ name: view }).then(
+  function setView(view: ViewType): Promise<boolean> {
+    return router.push({ name: view }).then(
       (failure) => {
         // push resolves (not rejects) with a NavigationFailure when a guard
         // aborts it; only a confirmed (or already-there) navigation moves
         // the flag.
         if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
           activeView.value = view
+          return true
         }
+        return false
       },
       () => {
         // Navigation aborted/duplicated — leave current state untouched.
+        return false
       },
     )
   }
@@ -181,10 +207,15 @@ export const useUiStore = defineStore('ui', () => {
     pendingSwitch.value = null
   }
 
+  /** Bumped by every explicit startEditing, so a repeated identical request
+   *  (Ctrl+N on a dirty new draft → Discard) still reloads the editor even
+   *  though the id and date didn't change. */
+  const editRequestNonce = ref(0)
   function startEditing(entryId: number | null, date?: string) {
     editingEntryId.value = entryId
     newEntryDate.value = date ?? null
     autoOpenedEditor.value = false
+    editRequestNonce.value++
   }
 
   function toggleSidebar() {
@@ -214,8 +245,26 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function setRightPanelWidth(w: number) {
-    const maxW = Math.min(w, window.innerWidth * 0.5)
-    rightPanelWidth.value = Math.max(280, maxW)
+    editorWidthPref.value = clampEditorWidth(w, windowWidth.value)
+  }
+  /** Back to the proportional default (double-click the splitter). */
+  function resetRightPanelWidth() {
+    editorWidthPref.value = null
+  }
+
+  // Ctrl+Shift+N from anywhere: NotesView consumes this once it has loaded
+  // (or immediately, when it is already mounted) and creates a note.
+  // Set only once Notes is actually reached: a navigation the unsaved-edit
+  // guard cancels must not leave a stale request behind.
+  const pendingNewNote = ref(false)
+  async function requestNewNote() {
+    if (pendingNewNote.value) return // one in flight already (key repeat)
+    if (activeView.value === 'notes') {
+      pendingNewNote.value = true
+      return
+    }
+    pendingNewNote.value = true
+    if (!(await setView('notes'))) pendingNewNote.value = false
   }
 
   // Apply on store creation so refresh keeps theme + font prefs
@@ -277,6 +326,10 @@ export const useUiStore = defineStore('ui', () => {
     setFontFamily,
     setFontSize,
     setRightPanelWidth,
+    resetRightPanelWidth,
+    pendingNewNote,
+    editRequestNonce,
+    requestNewNote,
     openSearchPalette,
     closeSearchPalette,
     toggleDrawer,

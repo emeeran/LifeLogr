@@ -265,6 +265,10 @@ class EntryService:
         # gates made title/location impossible to clear.
         if "title" in data.model_fields_set:
             entry.title = data.title
+        # The editor's date field/picker: moving an entry to another day.
+        # Never nullable (the column isn't), so null means "keep".
+        if data.entry_date is not None:
+            entry.entry_date = data.entry_date
         if "mood" in data.model_fields_set:
             entry.mood = data.mood
         if "latitude" in data.model_fields_set:

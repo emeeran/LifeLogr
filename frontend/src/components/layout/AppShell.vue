@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { useUiStore } from '../../stores/ui'
+import {
+  useUiStore,
+  EDITOR_MAX_RATIO,
+  EDITOR_MIN_WIDTH,
+} from '../../stores/ui'
+import { todayIsoKey } from '../../composables/useFormat'
+import { isDesktop } from '../../utils/runtime'
 import { mediaApi } from '../../api/media'
 import Sidebar from './Sidebar.vue'
 import PanelSplitter from './PanelSplitter.vue'
@@ -44,7 +50,7 @@ import {
   Paperclip,
   CalendarClock,
 } from 'lucide-vue-next'
-import { useLocalStorage } from '@vueuse/core'
+import { useLocalStorage, useWindowSize } from '@vueuse/core'
 import type { Component } from 'vue'
 import { errorMessage } from '../../utils/errorMessage'
 import { useModalFocus } from '../../composables/useModalFocus'
@@ -110,6 +116,33 @@ useHotkey('mod+.', () => ui.toggleZenMode())
 useHotkey('mod+,', () => ui.setView('settings'))
 useHotkey('mod+/', openShortcuts)
 useHotkey('?', openShortcuts)
+// Start writing from anywhere — also while typing in an editor. Ctrl+N is a
+// new journal entry dated today; Ctrl+Shift+N a new note.
+// Desktop app only: in a browser these keys belong to the browser (new
+// window / private window) and must not be swallowed. Held keys repeat —
+// only the first press acts.
+async function newEntryToday(e: KeyboardEvent) {
+  if (e.repeat) return
+  // Leave the current view first; a cancelled unsaved-edit prompt must not
+  // leave the journal pointed at a fresh draft.
+  if (ui.activeView !== 'calendar' && !(await ui.setView('calendar'))) return
+  ui.requestNewEntry(todayIsoKey())
+}
+if (isDesktop) {
+  useHotkey('mod+n', newEntryToday, { allowInInput: true })
+  useHotkey(
+    'mod+shift+n',
+    (e) => {
+      if (!e.repeat) void ui.requestNewNote()
+    },
+    { allowInInput: true },
+  )
+}
+
+const { width: windowWidth } = useWindowSize()
+const editorMaxWidth = computed(() =>
+  Math.max(EDITOR_MIN_WIDTH, Math.round(windowWidth.value * EDITOR_MAX_RATIO)),
+)
 
 // ── First-run "What's New" dialog + weekly auto update check ──
 const { hasUnseenVersion, maybeAutoCheck } = useUpdateChecker()
@@ -315,10 +348,12 @@ async function onExtractText(id: number) {
     <PanelSplitter
       v-if="!ui.zenMode && isJournalView && (showDetail || showEditor)"
       :model-value="ui.rightPanelWidth"
-      :min="280"
-      :max="1200"
+      :min="EDITOR_MIN_WIDTH"
+      :max="editorMaxWidth"
       side="right"
+      title="Drag to resize · double-click to reset"
       @update:model-value="ui.setRightPanelWidth"
+      @reset="ui.resetRightPanelWidth()"
     />
 
     <!-- Right panel: entry detail or editor (full-width when Zen Mode is on) -->
