@@ -1,5 +1,8 @@
 # ── Stage 1: Build frontend ──
-FROM node:22-slim AS frontend-build
+# Base images come from mirror.gcr.io, Google's pull-through mirror of the
+# official Docker Hub library images (same images, same tags). Docker Hub
+# rate-limits / rejects the shared GitHub runner IPs, which kept failing CI.
+FROM mirror.gcr.io/library/node:22-slim AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -19,7 +22,7 @@ RUN npm run build
 # frozen uv export has no wheels to resolve against and the build fails.
 # The image is ~80 MB larger; correctness beats size for an optional
 # self-host path.
-FROM python:3.11-slim
+FROM mirror.gcr.io/library/python:3.11-slim
 
 WORKDIR /app
 
