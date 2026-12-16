@@ -197,7 +197,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      image: ubuntu:24.04
+      # Google's mirror of the official image: Docker Hub rate-limits the
+      # shared runner IPs (429), which failed this job for v0.28.0.
+      image: mirror.gcr.io/library/ubuntu:24.04
     steps:
       # The stock ubuntu image ships neither curl nor git (checkout needs it),
       # and pgrep (procps) backs the smoke's orphan assertion.
