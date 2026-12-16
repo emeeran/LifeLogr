@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.28.0] — 2026-12-17
+
 ### Added
 - **Start writing faster on the desktop.** A **Write today** button at the top of the
   Journal page opens today's entry, or starts one (it reads **Continue today** when
