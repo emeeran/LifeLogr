@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.26.1] — 2026-12-16
+
 ### Fixed
 - **The phone's Calendar and Today screens load again.** Every month showed "Couldn't
   load this month": they asked for more entries at once than the phone allows. A month
