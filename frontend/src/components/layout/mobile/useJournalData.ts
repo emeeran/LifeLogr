@@ -13,8 +13,9 @@ import { useUiStore } from '../../../stores/ui'
 import { errorMessage } from '../../../utils/errorMessage'
 import type { EntryListItem } from '../../../types'
 
-/** The phone store answers a month in one page; a month never holds more. */
-const MONTH_LIMIT = 500
+/** Page size for a month's entries: the most the phone store and the
+ *  desktop API accept (`limit` 1..=100). A busier month takes several pages. */
+export const MONTH_PAGE = 100
 
 interface MonthSlot {
   items: EntryListItem[]
@@ -45,9 +46,14 @@ async function loadMonth(year: number, month: number, key: string): Promise<void
   slot.loading = true
   months.set(key, slot)
   try {
-    const res = await entriesApi.list({ year, month, limit: MONTH_LIMIT })
-    if (gen !== generation) return
-    months.set(key, { items: res.items, loading: false, error: null })
+    const items: EntryListItem[] = []
+    for (;;) {
+      const res = await entriesApi.list({ year, month, offset: items.length, limit: MONTH_PAGE })
+      if (gen !== generation) return
+      items.push(...res.items)
+      if (!res.items.length || items.length >= res.total) break
+    }
+    months.set(key, { items, loading: false, error: null })
   } catch (e: unknown) {
     if (gen !== generation) return
     months.set(key, { items: [], loading: false, error: errorMessage(e) || 'Failed to load entries' })
