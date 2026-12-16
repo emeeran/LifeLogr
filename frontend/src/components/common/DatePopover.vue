@@ -5,7 +5,7 @@
  * in-app grid instead of `<input type="date">` because the Linux desktop
  * webview's native picker support is unreliable.
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { toDateKey, todayIsoKey } from '../../composables/useFormat'
 import { useHotkey } from '../../composables/useHotkey'
@@ -20,7 +20,19 @@ const initial = /^\d{4}-\d{2}-\d{2}$/.test(props.modelValue)
   : todayIsoKey()
 const year = ref(Number(initial.slice(0, 4)))
 const month = ref(Number(initial.slice(5, 7))) // 1-based
-const today = todayIsoKey()
+// "Today" is read at render/click time (not captured at setup), so a picker
+// left open past midnight still highlights and picks the real today.
+
+// The date can also change from the typed field beside the picker: keep the
+// visible month on the selection (manual paging stays free until then).
+watch(
+  () => props.modelValue,
+  (iso) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return
+    year.value = Number(iso.slice(0, 4))
+    month.value = Number(iso.slice(5, 7))
+  },
+)
 
 const label = computed(() =>
   new Date(year.value, month.value - 1, 1).toLocaleDateString(undefined, {
@@ -92,7 +104,7 @@ function pick(iso: string) {
           :class="
             iso === modelValue
               ? 'bg-accent text-white'
-              : iso === today
+              : iso === todayIsoKey()
                 ? 'text-accent font-semibold hover:bg-surface-hover'
                 : 'text-text-primary hover:bg-surface-hover'
           "
@@ -106,7 +118,7 @@ function pick(iso: string) {
     </div>
     <button
       class="mt-1 w-full text-[11px] py-1 rounded text-accent hover:bg-accent/10 cursor-pointer"
-      @click="pick(today)"
+      @click="pick(todayIsoKey())"
     >
       Today
     </button>

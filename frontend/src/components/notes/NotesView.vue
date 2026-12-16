@@ -1152,10 +1152,12 @@ function consumeNewNoteRequest(): boolean {
   void newNote()
   return true
 }
+// Either side may come second: the request (Notes already open) or the
+// initial load finishing (request arrived while the library was loading).
 watch(
-  () => ui.pendingNewNote,
-  (v) => {
-    if (v && loaded.value) consumeNewNoteRequest()
+  () => [ui.pendingNewNote, loaded.value] as const,
+  ([pending, ready]) => {
+    if (pending && ready) consumeNewNoteRequest()
   },
 )
 </script>

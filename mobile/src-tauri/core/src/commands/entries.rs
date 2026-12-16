@@ -484,6 +484,16 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         }
         Some(_) => return Err(WireError::validation("body must be a string")),
     };
+    // Moving the entry to another day (the editor's date picker). Absent or
+    // null keeps the date — the column is NOT NULL (desktop EntryUpdate).
+    let entry_date =
+        match payload.get("entry_date") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(util::format_date(parse_date(s).ok_or_else(|| {
+                WireError::validation("entry_date must be a valid YYYY-MM-DD date")
+            })?)),
+            Some(_) => return Err(WireError::validation("entry_date must be a string")),
+        };
     let latitude = patch_opt_coord(payload.get("latitude"), "latitude", -90.0, 90.0)?;
     let longitude = patch_opt_coord(payload.get("longitude"), "longitude", -180.0, 180.0)?;
     let tag_ids = match payload.get("tag_ids") {
@@ -535,6 +545,13 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
         tx.execute(
             "UPDATE entries SET title = ?1 WHERE id = ?2",
             rusqlite::params![t, id],
+        )
+        .map_err(WireError::from)?;
+    }
+    if let Some(d) = &entry_date {
+        tx.execute(
+            "UPDATE entries SET entry_date = ?1 WHERE id = ?2",
+            rusqlite::params![d, id],
         )
         .map_err(WireError::from)?;
     }
@@ -637,7 +654,14 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             &serde_json::Value::Object(data),
         )?;
     }
-    if title.is_some() {
+    if title.is_some() || entry_date.is_some() {
+        let mut data = serde_json::Map::new();
+        if let Some(t) = &title {
+            data.insert("title".into(), serde_json::json!(t));
+        }
+        if let Some(d) = &entry_date {
+            data.insert("entry_date".into(), serde_json::json!(d));
+        }
         enqueue_outbox(
             &tx,
             "entries",
@@ -645,7 +669,7 @@ pub fn update(store: &Store, args: &Value) -> CmdResult {
             "update",
             "meta",
             base_updated_at.as_deref(),
-            &serde_json::json!({ "title": title }),
+            &serde_json::Value::Object(data),
         )?;
     }
     tx.commit().map_err(WireError::from)?;

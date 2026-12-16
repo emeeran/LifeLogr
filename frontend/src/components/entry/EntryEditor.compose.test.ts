@@ -119,6 +119,28 @@ describe('EntryEditor desktop compose', () => {
     w.unmount()
   })
 
+  it('Escape closes only the date picker, not the editor', async () => {
+    const { useUiStore } = await import('../../stores/ui')
+    const w = await mountNew('2026-12-15')
+    const ui = useUiStore()
+    await w.find('button[aria-label="Pick a date"]').trigger('click')
+    expect(w.find('[role="dialog"][aria-label="Pick a date"]').exists()).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(w.find('[role="dialog"][aria-label="Pick a date"]').exists()).toBe(false)
+    expect(ui.editingEntryId).toBe(-1)
+    w.unmount()
+  })
+
+  it('keeps the template cleanup pending when templates failed to load', async () => {
+    const { templatesApi } = await import('../../api/templates')
+    vi.mocked(templatesApi.list).mockRejectedValueOnce(new Error('offline'))
+    localStorage.setItem('lifelogr-default-template', '7')
+    const w = await mountNew()
+    expect(localStorage.getItem('lifelogr-template-autopick-cleared')).not.toBe('true')
+    w.unmount()
+  })
+
   it('focuses the body on an explicit new entry and has no Save button', async () => {
     const w = await mountNew()
     expect(document.activeElement).toBe(w.find('textarea').element)

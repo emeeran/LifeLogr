@@ -39,6 +39,12 @@ const defaultTemplateId = useLocalStorage<number | null>(
   // the string "7", which never matched a template after a restart.
   { serializer: StorageSerializers.object },
 )
+// Choosing a default here is deliberate — the editor's one-time cleanup of
+// the old silent auto-pick (see EntryEditor loadEntry) must leave it alone.
+const templateAutoPickCleared = useLocalStorage(
+  'lifelogr-template-autopick-cleared',
+  false,
+)
 
 // ── Appearance ──
 const fontOptions = [
@@ -266,6 +272,7 @@ onMounted(() => {
       <SettingRow :icon="LayoutTemplate" label="Default template">
         <select
           v-model.number="defaultTemplateId"
+          @change="templateAutoPickCleared = true"
           class="settings-select max-w-44"
         >
           <option :value="null">None</option>

@@ -852,11 +852,13 @@ async function loadEntry() {
       // New entries start blank unless the user chose a default template.
       // Older builds silently auto-picked the first built-in one (which also
       // made Settings' "None" impossible to keep); clear that once.
-      if (!autoPickCleared.value) {
-        autoPickCleared.value = true
-        const firstBuiltin = store.templates.find((t) => t.is_builtin)
-        if (firstBuiltin && defaultTemplateId.value === firstBuiltin.id)
+      // Only decide once the list really loaded (built-ins always exist;
+      // fetchAll swallows errors) so a failed fetch leaves it retryable.
+      const firstBuiltin = store.templates.find((t) => t.is_builtin)
+      if (!autoPickCleared.value && firstBuiltin) {
+        if (defaultTemplateId.value === firstBuiltin.id)
           defaultTemplateId.value = null
+        autoPickCleared.value = true
       }
       if (defaultTemplateId.value) {
         const tmpl = store.templates.find(
@@ -904,8 +906,10 @@ async function loadEntry() {
   // Explicit "new entry" (Ctrl+N, Write today, +, a calendar day): put the
   // caret in the body so typing starts immediately. Not the default-open
   // editor at startup, and not on the phone (it would pop the keyboard).
-  if (isNew.value && !ui.autoOpenedEditor && !isMobile)
+  if (isNew.value && !ui.autoOpenedEditor && !isMobile) {
+    showPreview.value = false // a hidden (v-show) textarea can't take focus
     nextTick(() => textarea.value?.focus())
+  }
 }
 
 /** Window-level click: dismiss the context menu / AI result and decrypt an
@@ -978,7 +982,9 @@ onUnmounted(() => {
   // unmount and its fire-time reads would PATCH a stale target id.
   cancelSave()
 })
-watch([() => ui.editingEntryId, () => ui.newEntryDate], (next, prev) => {
+// editRequestNonce: a repeated identical request (Ctrl+N on a new draft,
+// then Discard) must reload too, though id and date are unchanged.
+watch([() => ui.editingEntryId, () => ui.newEntryDate, () => ui.editRequestNonce], (next, prev) => {
   // Mirror the outgoing entry before the buffers swap (same as the notes
   // editor's page switch) — the debounced write may not have fired yet.
   if (next[0] !== prev[0]) flushDraft(String(prev[0] ?? -1))
@@ -1029,6 +1035,13 @@ function onContextMenu(e: MouseEvent) {
 
 function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  // A scoped overlay (useHotkey 'modal', e.g. the date picker) already
+  // handled this Escape — it must not also close the editor.
+  if (e.defaultPrevented) return
+  if (showDatePop.value) {
+    showDatePop.value = false
+    return
+  }
 
   // Close active overlays in priority order
   if (promptReq.value) {
@@ -1127,6 +1140,14 @@ defineExpose({
 
 // ── Save ──
 /** A title the user typed (or cleared) is theirs — auto-title backs off. */
+/** Enter in the desktop title moves to the body — but never on an IME
+ *  composition's confirming Enter. */
+function onTitleEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  textarea.value?.focus()
+}
+
 function onTitleInput() {
   titleTouched.value = true
   onInput()
@@ -1211,6 +1232,7 @@ async function save(): Promise<boolean> {
         return false
       }
       const payload: EntryUpdate & { mood?: string | null } = {
+        entry_date: entryDate.value,
         title: title.value || null,
         body: body.value,
         tag_ids: tagIds.value,
@@ -1668,7 +1690,7 @@ async function applySuggestedTag(name: string) {
           class="p-1 rounded hover:bg-accent/15 text-accent cursor-pointer transition-colors shrink-0"
           title="New entry (Ctrl+N)"
           aria-label="New entry"
-          @click="ui.startEditing(-1)"
+          @click="ui.requestNewEntry()"
         >
           <Plus :size="15" />
         </button>
@@ -1706,7 +1728,7 @@ async function applySuggestedTag(name: string) {
           placeholder="Untitled"
           aria-label="Entry title"
           @input="onTitleInput"
-          @keydown.enter.prevent="textarea?.focus()"
+          @keydown.enter="onTitleEnter"
         />
         <!-- Ghost suggestion: the title auto-title would use. Applying it makes
              the title user-owned, so later body edits never rewrite it. -->

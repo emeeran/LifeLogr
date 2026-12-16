@@ -94,7 +94,8 @@ a free local port. Stop it with `lifelogr --stop`.
   unfiled thoughts.
 - **Editor panel** — when you open a journal entry or a note, it appears on the right
   with a title field, a markdown formatting toolbar (collapsible), the body, and a
-  bottom action bar (tags, media, AI tools). Entries and notes save automatically.
+  bottom action bar (tags, media, AI tools). Entries save automatically; notes do too
+  unless you turn note autosave off in Settings (then use **Save** or `Ctrl+S`).
 - **Zen mode** — press `Ctrl+.` to hide the chrome and focus on writing; press again
   to restore (see [§22](#22-scribble-pad--zen-mode)).
 
@@ -152,7 +153,9 @@ Journal entries are **date-bound** (one per day, by default).
 - Journal entries save automatically a couple of seconds after you stop typing (the
   interval is in Settings), and when you switch entries. Press **`Ctrl+S`** to save
   immediately. A status indicator shows when a save is in progress or complete.
-- **Notes** autosave too (see [§5](#5-notes-mode)).
+- **Notes** autosave too, unless you turn that off in Settings (see [§5](#5-notes-mode)).
+- Changing the date of an existing entry moves it to that day (it saves like any other
+  edit, and syncs to the phone).
 
 ### Formatting toolbar
 Bold, italic, strikethrough, inline code, code block, link, headings, bullet/numbered

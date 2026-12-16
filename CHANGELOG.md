@@ -34,6 +34,11 @@ offline at any time.
   automatically; **Ctrl+S** still saves immediately.
 
 ### Fixed
+- **Changing an existing entry's date now sticks.** Before, picking or typing a new date
+  for an entry that was already saved looked like it worked but snapped back to the old
+  date. It now saves, on the desktop and on the phone, and syncs between them.
+- **An entry with only a title is saved automatically** too (it used to need the Save
+  button).
 - **The default template setting now survives a restart.** It was read back as text and
   never matched a template after the app restarted, and choosing **None** didn't stick.
 

@@ -109,6 +109,8 @@ export interface EntryCreate {
 }
 
 export interface EntryUpdate {
+  /** Move the entry to another day (YYYY-MM-DD); absent/null keeps it. */
+  entry_date?: string | null
   title?: string | null
   body?: string | null
   tag_ids?: number[] | null

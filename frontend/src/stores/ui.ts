@@ -145,18 +145,21 @@ export const useUiStore = defineStore('ui', () => {
    * a view the user was kept out of. `router.afterEach` (main.ts) syncs the
    * flag back for browser Back/Forward and the initial load.
    */
-  function setView(view: ViewType) {
-    void router.push({ name: view }).then(
+  function setView(view: ViewType): Promise<boolean> {
+    return router.push({ name: view }).then(
       (failure) => {
         // push resolves (not rejects) with a NavigationFailure when a guard
         // aborts it; only a confirmed (or already-there) navigation moves
         // the flag.
         if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
           activeView.value = view
+          return true
         }
+        return false
       },
       () => {
         // Navigation aborted/duplicated — leave current state untouched.
+        return false
       },
     )
   }
@@ -204,10 +207,15 @@ export const useUiStore = defineStore('ui', () => {
     pendingSwitch.value = null
   }
 
+  /** Bumped by every explicit startEditing, so a repeated identical request
+   *  (Ctrl+N on a dirty new draft → Discard) still reloads the editor even
+   *  though the id and date didn't change. */
+  const editRequestNonce = ref(0)
   function startEditing(entryId: number | null, date?: string) {
     editingEntryId.value = entryId
     newEntryDate.value = date ?? null
     autoOpenedEditor.value = false
+    editRequestNonce.value++
   }
 
   function toggleSidebar() {
@@ -246,10 +254,17 @@ export const useUiStore = defineStore('ui', () => {
 
   // Ctrl+Shift+N from anywhere: NotesView consumes this once it has loaded
   // (or immediately, when it is already mounted) and creates a note.
+  // Set only once Notes is actually reached: a navigation the unsaved-edit
+  // guard cancels must not leave a stale request behind.
   const pendingNewNote = ref(false)
-  function requestNewNote() {
+  async function requestNewNote() {
+    if (pendingNewNote.value) return // one in flight already (key repeat)
+    if (activeView.value === 'notes') {
+      pendingNewNote.value = true
+      return
+    }
     pendingNewNote.value = true
-    setView('notes')
+    if (!(await setView('notes'))) pendingNewNote.value = false
   }
 
   // Apply on store creation so refresh keeps theme + font prefs
@@ -313,6 +328,7 @@ export const useUiStore = defineStore('ui', () => {
     setRightPanelWidth,
     resetRightPanelWidth,
     pendingNewNote,
+    editRequestNonce,
     requestNewNote,
     openSearchPalette,
     closeSearchPalette,

@@ -61,14 +61,28 @@ describe('useAutoSave', () => {
     expect(useAutoSave(makeOpts()).autosaveMs.value).toBe(2000)
   })
 
-  it('skips an empty body while creating (no blank entries)', async () => {
-    const opts = makeOpts({ isNew: ref(true), body: ref('   ') })
+  it('skips an empty body and title while creating (no blank entries)', async () => {
+    const opts = makeOpts({ isNew: ref(true), body: ref('   '), title: ref(' ') })
     const auto = useAutoSave(opts)
 
     auto.triggerAutosave()
     expect(auto.saveState.value).toBe('idle')
     await vi.advanceTimersByTimeAsync(60_000)
     expect(opts.createEntry).not.toHaveBeenCalled()
+  })
+
+  it('creates a title-only entry (the Save button used to be the only way)', async () => {
+    const opts = makeOpts({ isNew: ref(true), body: ref(''), title: ref('Just a title') })
+    const auto = useAutoSave(opts)
+
+    auto.triggerAutosave()
+    expect(auto.saveState.value).toBe('pending')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(opts.createEntry).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(opts.createEntry).mock.calls[0][0]).toMatchObject({
+      title: 'Just a title',
+      body: '',
+    })
   })
 
   it('creates a new entry after the debounce and reports saved → idle', async () => {
@@ -110,6 +124,7 @@ describe('useAutoSave', () => {
 
     expect(opts.updateEntry).toHaveBeenCalledTimes(1)
     expect(opts.updateEntry).toHaveBeenCalledWith(42, {
+      entry_date: '2026-10-24',
       title: 'My title',
       body: 'draft body',
       tag_ids: [3],
@@ -172,6 +187,7 @@ describe('useAutoSave', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(opts.updateEntry).toHaveBeenCalledTimes(2)
     expect(opts.updateEntry).toHaveBeenLastCalledWith(42, {
+      entry_date: '2026-10-24',
       title: 'My title',
       body: 'draft body v2',
       tag_ids: [3],

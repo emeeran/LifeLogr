@@ -5,6 +5,7 @@ import {
   EDITOR_MIN_WIDTH,
 } from '../../stores/ui'
 import { todayIsoKey } from '../../composables/useFormat'
+import { isDesktop } from '../../utils/runtime'
 import { mediaApi } from '../../api/media'
 import Sidebar from './Sidebar.vue'
 import PanelSplitter from './PanelSplitter.vue'
@@ -117,15 +118,26 @@ useHotkey('mod+/', openShortcuts)
 useHotkey('?', openShortcuts)
 // Start writing from anywhere — also while typing in an editor. Ctrl+N is a
 // new journal entry dated today; Ctrl+Shift+N a new note.
-useHotkey(
-  'mod+n',
-  () => {
-    if (ui.activeView !== 'calendar') ui.setView('calendar')
-    ui.requestNewEntry(todayIsoKey())
-  },
-  { allowInInput: true },
-)
-useHotkey('mod+shift+n', () => ui.requestNewNote(), { allowInInput: true })
+// Desktop app only: in a browser these keys belong to the browser (new
+// window / private window) and must not be swallowed. Held keys repeat —
+// only the first press acts.
+async function newEntryToday(e: KeyboardEvent) {
+  if (e.repeat) return
+  // Leave the current view first; a cancelled unsaved-edit prompt must not
+  // leave the journal pointed at a fresh draft.
+  if (ui.activeView !== 'calendar' && !(await ui.setView('calendar'))) return
+  ui.requestNewEntry(todayIsoKey())
+}
+if (isDesktop) {
+  useHotkey('mod+n', newEntryToday, { allowInInput: true })
+  useHotkey(
+    'mod+shift+n',
+    (e) => {
+      if (!e.repeat) void ui.requestNewNote()
+    },
+    { allowInInput: true },
+  )
+}
 
 const { width: windowWidth } = useWindowSize()
 const editorMaxWidth = computed(() =>
