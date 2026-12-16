@@ -14,6 +14,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { ApiError, type RequestOptions } from '../client'
 import { notAvailableOnMobile, toApiError } from './errors'
 import { bytesToBase64, formDataToUpload } from './files'
+// Event name only — keep in sync with composables/useMobileAutoSync.ts
+// (not imported: that module pulls in the stores, which import this file).
+const LOCAL_CHANGE_EVENT = 'lifelogr-local-change'
 
 // ---------------------------------------------------------------------------
 // Handlers — media + recordings (P2: uploads arrive as bytes via files.ts)
@@ -495,12 +498,22 @@ export async function mobileRequest<T>(
     body = options.body
   }
 
+  let result: T
   try {
-    return (await route.handler({ params, query, body })) as T
+    result = (await route.handler({ params, query, body })) as T
   } catch (thrown) {
     throw toApiError(thrown)
   }
+  // A local write landed: let auto-sync push it soon (debounced there).
+  if (method !== 'GET' && !NON_SYNCING_WRITE.test(pathname)) {
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT))
+  }
+  return result
 }
+
+/** Writes that change nothing the desktop syncs (crypto helpers, app lock,
+ *  the local-only recovery draft). */
+const NON_SYNCING_WRITE = /^\/(applock|drafts|encryption\/(en|de)crypt-text)(\/|$)/
 
 export async function mobileBlob(path: string): Promise<Blob> {
   throw notAvailableOnMobile(`GET ${path} (binary: media protocol lands in P2)`)

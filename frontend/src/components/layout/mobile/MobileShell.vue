@@ -3,7 +3,7 @@
 // compose FAB + full-screen sheet host. Desktop chrome (sidebar, tool
 // drawer, splitter) is intentionally absent — capability flags hide the
 // desktop-only features inside the shared views themselves.
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUiStore } from '../../../stores/ui'
 import { Plus } from 'lucide-vue-next'
@@ -14,9 +14,15 @@ import MobileSheetHost from './MobileSheetHost.vue'
 import SearchPalette from '../../search/SearchPalette.vue'
 import ErrorBoundary from '../../common/ErrorBoundary.vue'
 import LockGate from './LockGate.vue'
+import { startAutoSync, stopAutoSync } from '../../../composables/useMobileAutoSync'
 
 const ui = useUiStore()
 const route = useRoute()
+
+// Keep the phone and the paired desktop in step on its own (open, resume,
+// a timer while open, and shortly after each local edit).
+onMounted(startAutoSync)
+onUnmounted(stopAutoSync)
 
 // FAB only on the Journal tab (G1: ≤2 taps from open to writing) — the
 // journal surface is the calendar grid.

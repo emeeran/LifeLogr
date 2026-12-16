@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import router from '../router'
+import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { isMobile } from '../utils/runtime'
 
 export type ViewType =
@@ -123,8 +124,13 @@ export const useUiStore = defineStore('ui', () => {
    */
   function setView(view: ViewType) {
     void router.push({ name: view }).then(
-      () => {
-        activeView.value = view
+      (failure) => {
+        // push resolves (not rejects) with a NavigationFailure when a guard
+        // aborts it; only a confirmed (or already-there) navigation moves
+        // the flag.
+        if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+          activeView.value = view
+        }
       },
       () => {
         // Navigation aborted/duplicated — leave current state untouched.

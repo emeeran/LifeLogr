@@ -38,7 +38,10 @@ const VIEW_NAMES: readonly ViewType[] = [
   'settings',
   'more',
 ]
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+  // afterEach also runs for aborted navigations (the unsaved-edit guard):
+  // the user stayed put, so the flag must too.
+  if (failure) return
   const name = to.name
   if (typeof name !== 'string' || !VIEW_NAMES.includes(name as ViewType)) return
   const ui = useUiStore(pinia)

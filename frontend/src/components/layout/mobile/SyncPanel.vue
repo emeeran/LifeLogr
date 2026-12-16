@@ -3,7 +3,7 @@
 // with the desktop, run a cycle, watch activity, resolve merge markers.
 // The engine lives in the Rust core (mobile/src-tauri/core/src/sync/);
 // this component only drives it through api/mobile/sync.ts.
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   RefreshCw,
   Smartphone,
@@ -15,7 +15,6 @@ import {
 import {
   pair,
   status,
-  runNow,
   forget,
   log,
   conflicts,
@@ -27,6 +26,18 @@ import {
   type MergeMarker,
   type MediaStatus,
 } from '../../../api/mobile/sync'
+import {
+  syncNow,
+  syncing,
+  lastError,
+  runExclusive,
+  LOCAL_CHANGE_EVENT,
+  autoSyncEnabled,
+  autoSyncInterval,
+  INTERVAL_CHOICES,
+  SYNC_DONE_EVENT,
+  rescheduleAutoSync,
+} from '../../../composables/useMobileAutoSync'
 import { useToastStore } from '../../../stores/toast'
 import { errorMessage } from '../../../utils/errorMessage'
 
@@ -56,7 +67,18 @@ async function refresh() {
   }
 }
 
-onMounted(refresh)
+// Auto-sync runs in the background; keep this panel's status current.
+const onSyncDone = () => void refresh()
+onMounted(() => {
+  void refresh()
+  window.addEventListener(SYNC_DONE_EVENT, onSyncDone)
+})
+onUnmounted(() => window.removeEventListener(SYNC_DONE_EVENT, onSyncDone))
+watch([autoSyncEnabled, autoSyncInterval], rescheduleAutoSync)
+
+function intervalLabel(s: number): string {
+  return s < 60 ? `${s} sec` : `${s / 60} min`
+}
 
 async function doPair() {
   running.value = true
@@ -79,7 +101,12 @@ async function doPair() {
 async function doSync() {
   running.value = true
   try {
-    const r = await runNow()
+    const r = await syncNow()
+    if (!r) {
+      // Joined a background run that failed (it stays silent on its own).
+      toast.error('Sync failed: is the desktop app open on the same network?')
+      return
+    }
     toast.success(
       `Sync: pulled ${r.pulled}, pushed ${r.pushed}, tombstones ${r.tombstones}`,
     )
@@ -95,7 +122,8 @@ async function doSync() {
 async function doForget() {
   running.value = true
   try {
-    await forget()
+    // Never under a running cycle: it could re-create the pairing state.
+    await runExclusive(forget)
     toast.success('Device unpaired — local data kept')
     await refresh()
   } catch (e) {
@@ -129,6 +157,8 @@ async function doMedia() {
 async function resolve(id: number, keep: 'local' | 'phone') {
   try {
     await resolveConflict(id, keep)
+    // The chosen version is a local change: let auto-sync push it soon.
+    window.dispatchEvent(new CustomEvent(LOCAL_CHANGE_EVENT))
     toast.success(keep === 'local' ? 'Kept this device' : 'Kept the phone version')
     await refresh()
   } catch (e) {
@@ -168,6 +198,9 @@ const lastSync = computed(() => {
               <template v-if="st.pending_outbox"> · {{ st.pending_outbox }} queued</template>
               <template v-if="st.conflicts"> · {{ st.conflicts }} conflict(s)</template>
             </p>
+            <p v-if="lastError" class="text-[10px] text-amber-500 truncate" :title="lastError">
+              last sync failed: {{ lastError }}
+            </p>
           </div>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
@@ -176,7 +209,7 @@ const lastSync = computed(() => {
             :disabled="running"
             @click="doSync"
           >
-            <RefreshCw :size="12" :class="{ 'animate-spin': running }" aria-hidden="true" />
+            <RefreshCw :size="12" :class="{ 'animate-spin': running || syncing }" aria-hidden="true" />
             Sync
           </button>
           <button
@@ -189,6 +222,25 @@ const lastSync = computed(() => {
             <Trash2 :size="13" aria-hidden="true" />
           </button>
         </div>
+      </div>
+
+      <!-- Auto sync: on by default; runs on open/resume, on a timer while
+           the app is open, and a few seconds after each local edit. -->
+      <div class="flex items-center justify-between gap-2">
+        <label class="flex items-center gap-2 text-[11px] text-text-secondary cursor-pointer">
+          <input v-model="autoSyncEnabled" type="checkbox" class="accent-accent" />
+          Auto sync
+        </label>
+        <select
+          v-model.number="autoSyncInterval"
+          :disabled="!autoSyncEnabled"
+          aria-label="Auto sync interval"
+          class="px-2 py-1 rounded-md bg-surface border border-border text-[11px] text-text-primary disabled:opacity-50"
+        >
+          <option v-for="s in INTERVAL_CHOICES" :key="s" :value="s">
+            every {{ intervalLabel(s) }}
+          </option>
+        </select>
       </div>
 
       <!-- Conflicts: merge markers with keep-local / keep-phone. -->

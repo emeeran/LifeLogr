@@ -11,6 +11,14 @@ offline at any time.
 
 ## [Unreleased]
 
+### Added
+- **Automatic phone ↔ desktop sync.** A paired phone now syncs by itself: when the app
+  opens or comes back to the foreground, every minute while it's open, and a few seconds
+  after each edit. Turn it off or pick the interval (30 sec to 15 min) under Settings →
+  Sync on the phone. If the desktop can't be reached it retries less often (up to every
+  15 minutes) and shows the last failure in the Sync panel; the Sync button still works any
+  time. Automatic syncs wait while an entry or note is open and run as soon as you close it.
+
 ### Changed
 - **Photos take far less space.** "Take photo" and "Insert image" now shrink a picture
   to at most 1600 px on its long side and save it as WebP before it is stored, in the
