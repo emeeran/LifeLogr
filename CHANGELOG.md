@@ -11,6 +11,18 @@ offline at any time.
 
 ## [Unreleased]
 
+### Changed
+- **Writing an entry on the phone is simpler.** The entry editor has one top bar: close,
+  the date (tap it to pick another day), ⋯ and Done. Below it are a full-width title and
+  a large writing area. While you type, a formatting bar sits above the keyboard and the
+  tags, attachments and buttons fold away. One short row holds preview, attach, camera
+  and voice. Templates, AI tools, suggested tags, encryption and delete are in ⋯. The
+  duplicate close and Save buttons, the separate date box and the "Formatting" row are
+  gone, and the text is never smaller than 17 px so the screen doesn't zoom in when you
+  start typing.
+- **New note is in the same place as new entry:** the round button at the bottom right
+  of the Notes tab.
+
 ## [0.26.4] — 2026-12-16
 
 ### Fixed

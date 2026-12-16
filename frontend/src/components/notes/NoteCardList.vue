@@ -86,7 +86,7 @@ function onKeydown(e: KeyboardEvent) {
   <div
     ref="scrollEl"
     class="custom-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain"
-    :class="large ? 'px-3' : 'px-1.5 py-1'"
+    :class="large ? 'px-3 pb-24' : 'px-1.5 py-1'"
     role="listbox"
     aria-label="Notes"
     @keydown="onKeydown"
