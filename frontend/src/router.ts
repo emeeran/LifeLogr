@@ -3,6 +3,17 @@ import { useUiStore } from './stores/ui'
 import { useConfirm } from './composables/useConfirm'
 import { isMobile } from './utils/runtime'
 
+// Each lazy view gets its own loader function. Don't inline
+// `isMobile ? import(a) : import(b)` in a route: Vite's build merges the two
+// imports into one preload with a single dependency list, and the phone
+// view's scoped CSS chunk is left out, so it renders unstyled (0.26.x Calendar).
+const MobileCalendarView = () => import('./components/layout/mobile/MobileCalendarView.vue')
+const CalendarGrid = () => import('./components/calendar/CalendarGrid.vue')
+const MobileTimelineView = () => import('./components/layout/mobile/MobileTimelineView.vue')
+const TimelineView = () => import('./components/timeline/TimelineView.vue')
+const MobileNotesView = () => import('./components/notes/MobileNotesView.vue')
+const NotesView = () => import('./components/notes/NotesView.vue')
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -12,18 +23,12 @@ const router = createRouter({
     {
       path: '/calendar',
       name: 'calendar',
-      component: () =>
-        isMobile
-          ? import('./components/layout/mobile/MobileCalendarView.vue')
-          : import('./components/calendar/CalendarGrid.vue'),
+      component: isMobile ? MobileCalendarView : CalendarGrid,
     },
     {
       path: '/timeline',
       name: 'timeline',
-      component: () =>
-        isMobile
-          ? import('./components/layout/mobile/MobileTimelineView.vue')
-          : import('./components/timeline/TimelineView.vue'),
+      component: isMobile ? MobileTimelineView : TimelineView,
     },
     // Phone-only surfaces: the day page (`?date=YYYY-MM-DD`) and the More
     // hub (search, media, trash, settings). Desktop has no route for them.
@@ -46,10 +51,7 @@ const router = createRouter({
       name: 'notes',
       // The mobile layout profile: single-column list + editor sheet (the
       // desktop two-pane tree rail squeezes into broken columns at 390px).
-      component: () =>
-        isMobile
-          ? import('./components/notes/MobileNotesView.vue')
-          : import('./components/notes/NotesView.vue'),
+      component: isMobile ? MobileNotesView : NotesView,
     },
     {
       path: '/media',
