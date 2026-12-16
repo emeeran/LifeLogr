@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-12-16
+
 ### Changed
 - **Writing an entry on the phone is simpler.** The entry editor has one top bar: close,
   the date (tap it to pick another day), ⋯ and Done. Below it are a full-width title and
