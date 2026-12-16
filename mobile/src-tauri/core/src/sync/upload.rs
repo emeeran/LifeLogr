@@ -150,7 +150,37 @@ pub fn media_upload(
     media_dir: Option<&std::path::Path>,
     args: &Value,
 ) -> Result<Value, WireError> {
-    upload(store, media_dir, args, Parent::Entry, "entryId")
+    upload(store, media_dir, args, Parent::Entry, "entryId", None)
+}
+
+/// `recordings_upload {entryId, filename, mime, dataB64, durationSeconds,
+/// audioFormat}`: the audio is stored and pushed like any entry attachment,
+/// and its `voice_recordings` row lands in the same transaction. The desktop
+/// receives the audio file as an attachment of the entry.
+pub fn recordings_upload(
+    store: &Store,
+    media_dir: Option<&std::path::Path>,
+    args: &Value,
+) -> Result<Value, WireError> {
+    let duration = args
+        .get("durationSeconds")
+        .and_then(Value::as_f64)
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .unwrap_or(0.0);
+    let format = args
+        .get("audioFormat")
+        .and_then(Value::as_str)
+        .map(|f| f.chars().take(16).collect::<String>())
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| "webm".to_string());
+    upload(
+        store,
+        media_dir,
+        args,
+        Parent::Entry,
+        "entryId",
+        Some((duration, format)),
+    )
 }
 
 /// `notes_media_upload {noteId, filename, mime, bytes}`.
@@ -159,7 +189,7 @@ pub fn notes_media_upload(
     media_dir: Option<&std::path::Path>,
     args: &Value,
 ) -> Result<Value, WireError> {
-    upload(store, media_dir, args, Parent::Note, "noteId")
+    upload(store, media_dir, args, Parent::Note, "noteId", None)
 }
 
 fn upload(
@@ -168,6 +198,7 @@ fn upload(
     args: &Value,
     parent: Parent,
     id_key: &str,
+    recording: Option<(f64, String)>,
 ) -> Result<Value, WireError> {
     let dir = media_dir.ok_or_else(|| WireError::internal("no media directory configured"))?;
     let parent_id = args
@@ -288,6 +319,24 @@ fn upload(
                 |r| r.get(0),
             )
             .map_err(WireError::from)?;
+        if let Some((duration, format)) = &recording {
+            tx.execute(
+                "INSERT INTO voice_recordings (uuid, entry_id, media_id, duration_seconds, \
+                 audio_format) VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4)",
+                rusqlite::params![parent_id, row_id, duration, format],
+            )
+            .map_err(WireError::from)?;
+            let rec_id = tx.last_insert_rowid();
+            tx.commit().map_err(WireError::from)?;
+            return Ok(json!({
+                "id": rec_id,
+                "entry_id": parent_id,
+                "media_id": row_id,
+                "duration_seconds": duration,
+                "audio_format": format,
+                "created_at": crate::util::iso_ts(&created_at),
+            }));
+        }
         tx.commit().map_err(WireError::from)?;
         Ok(json!({
             "id": row_id,

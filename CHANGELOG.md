@@ -11,6 +11,13 @@ offline at any time.
 
 ## [Unreleased]
 
+### Fixed
+- **Attachments work on the phone.** Opening an entry with a file showed "Couldn't load
+  attachments: Command media_list_by_entry not found", and More → Media, voice
+  recordings and a note's attachment list failed the same way. The phone app now
+  lists, opens and records attachments. An attachment you added on the phone can be
+  removed until it syncs; one that's already on the desktop is removed there.
+
 ## [0.26.3] — 2026-12-16
 
 ### Fixed

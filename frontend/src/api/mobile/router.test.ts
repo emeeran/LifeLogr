@@ -221,7 +221,14 @@ describe('mobile router — FormData handling', () => {
     await expect(req('/recordings', { method: 'POST', body: form })).resolves.toBeDefined()
     expect(invokeMock).toHaveBeenCalledWith(
       'recordings_upload',
-      expect.objectContaining({ entryId: 7, durationSeconds: 3.5, audioFormat: 'webm' }),
+      expect.objectContaining({
+        entryId: 7,
+        filename: 'r.webm',
+        mime: 'audio/webm',
+        dataB64: 'AQ==',
+        durationSeconds: 3.5,
+        audioFormat: 'webm',
+      }),
     )
   })
 

@@ -422,6 +422,14 @@ pub fn run() {
             sync_media_save,
             media_upload,
             notes_media_upload,
+            recordings_upload,
+            media_get,
+            media_list_by_entry,
+            media_list_all,
+            media_delete,
+            notes_media_list,
+            recordings_list_by_entry,
+            recordings_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LifeLogr mobile");
@@ -689,6 +697,77 @@ async fn notes_media_upload(
         json!({ "noteId": note_id, "filename": filename, "mime": mime, "dataB64": data_b64 }),
     )
     .await
+}
+
+/// A voice recording: stored and pushed like `media_upload`, plus its
+/// `voice_recordings` row.
+#[tauri::command]
+async fn recordings_upload(
+    app: tauri::AppHandle,
+    entry_id: i64,
+    filename: String,
+    mime: String,
+    data_b64: String,
+    duration_seconds: f64,
+    audio_format: String,
+) -> R {
+    sync_command(
+        app,
+        "recordings_upload",
+        json!({ "entryId": entry_id, "filename": filename, "mime": mime, "dataB64": data_b64,
+                "durationSeconds": duration_seconds, "audioFormat": audio_format }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn media_get(app: tauri::AppHandle, id: i64) -> R {
+    sync_command(app, "media_get", json!({ "id": id })).await
+}
+
+#[tauri::command]
+async fn media_list_by_entry(app: tauri::AppHandle, entry_id: i64) -> R {
+    sync_command(app, "media_list_by_entry", json!({ "entryId": entry_id })).await
+}
+
+#[tauri::command]
+async fn media_list_all(
+    app: tauri::AppHandle,
+    offset: i64,
+    limit: i64,
+    media_type: Option<String>,
+) -> R {
+    sync_command(
+        app,
+        "media_list_all",
+        json!({ "offset": offset, "limit": limit, "mediaType": media_type }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn media_delete(app: tauri::AppHandle, id: i64) -> R {
+    sync_command(app, "media_delete", json!({ "id": id })).await
+}
+
+#[tauri::command]
+async fn notes_media_list(app: tauri::AppHandle, note_id: i64) -> R {
+    sync_command(app, "notes_media_list", json!({ "noteId": note_id })).await
+}
+
+#[tauri::command]
+async fn recordings_list_by_entry(app: tauri::AppHandle, entry_id: i64) -> R {
+    sync_command(
+        app,
+        "recordings_list_by_entry",
+        json!({ "entryId": entry_id }),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn recordings_delete(app: tauri::AppHandle, id: i64) -> R {
+    sync_command(app, "recordings_delete", json!({ "id": id })).await
 }
 
 #[tauri::command]
