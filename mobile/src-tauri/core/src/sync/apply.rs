@@ -597,21 +597,35 @@ fn apply_junction(
         }
     }
 
-    let tracking: Option<String> = match row.get("tracking_value") {
-        Some(Value::String(s)) => Some(s.clone()),
-        _ => None,
-    };
-    conn.execute(
-        &format!(
-            "INSERT INTO {table} ({parent_col}, {tag_col}, tracking_value, uuid, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT({parent_col}, {tag_col}) DO UPDATE SET \
-             tracking_value = excluded.tracking_value, uuid = excluded.uuid, \
-             updated_at = excluded.updated_at",
-            table = spec.table,
-        ),
-        rusqlite::params![parent_local, tag_local, tracking, uuid, remote_updated],
-    )
+    // Only entry_tags carries a tracker reading; note_tags has no such column.
+    if spec.columns.contains(&"tracking_value") {
+        let tracking: Option<String> = match row.get("tracking_value") {
+            Some(Value::String(s)) => Some(s.clone()),
+            _ => None,
+        };
+        conn.execute(
+            &format!(
+                "INSERT INTO {table} ({parent_col}, {tag_col}, tracking_value, uuid, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT({parent_col}, {tag_col}) DO UPDATE SET \
+                 tracking_value = excluded.tracking_value, uuid = excluded.uuid, \
+                 updated_at = excluded.updated_at",
+                table = spec.table,
+            ),
+            rusqlite::params![parent_local, tag_local, tracking, uuid, remote_updated],
+        )
+    } else {
+        conn.execute(
+            &format!(
+                "INSERT INTO {table} ({parent_col}, {tag_col}, uuid, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT({parent_col}, {tag_col}) DO UPDATE SET \
+                 uuid = excluded.uuid, updated_at = excluded.updated_at",
+                table = spec.table,
+            ),
+            rusqlite::params![parent_local, tag_local, uuid, remote_updated],
+        )
+    }
     .map_err(WireError::from)?;
     Ok(RowOutcome::Applied)
 }
