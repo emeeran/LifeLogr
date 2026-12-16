@@ -307,6 +307,15 @@ impl FakeDesktop {
                 "created_at": "2026-11-21 09:00:00", "updated_at": "2026-11-21 09:00:00",
             }),
         );
+        // A note's tag link: note_tags has no tracking_value column.
+        put(
+            &mut self.entities,
+            "note_tags",
+            json!({
+                "note_id": 201, "tag_id": 55,
+                "uuid": "note-jct-one-uuid", "updated_at": "2026-11-21 09:01:00",
+            }),
+        );
         put(
             &mut self.entities,
             "note_pages",
@@ -993,6 +1002,13 @@ fn sync_engine_pair_bootstrap_pull_push_conflict_resolve() {
     .expect("note get");
     assert_eq!(note["title"], "Sync plan");
     assert_eq!(note["pages"].as_array().unwrap().len(), 1);
+    let note_tags: Vec<&str> = note["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(note_tags, vec!["life"], "the note_tags junction applied");
 
     // The phone's offline entry pushed: id_map adopted → remote_id set.
     let remote: Option<i64> = store
