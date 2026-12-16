@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.26.3] — 2026-12-16
+
 ### Fixed
 - **The phone's Calendar and Timeline are laid out again.** In the Android app they
   showed as unstyled text (the month grid ran together as one line of numbers) because
