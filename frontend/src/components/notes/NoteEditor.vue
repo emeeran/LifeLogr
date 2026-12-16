@@ -45,6 +45,7 @@ import {
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useDragDrop } from '../../composables/useDragDrop'
 import { usePasteMedia } from '../../composables/usePasteMedia'
+import { compressPhoto } from '../../utils/compressImage'
 import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
@@ -535,7 +536,8 @@ function triggerInsert(kind: 'image' | 'audio' | 'video') {
 }
 async function onFilePicked(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
-  if (f) await embedFile(f)
+  // Picked images are shrunk to a small WebP first (utils/compressImage).
+  if (f) await embedFile(await compressPhoto(f))
 }
 const { embedFile, handleDroppedPaths: embedDroppedPaths } =
   useInlineMediaEmbed<NoteMediaResponse>({

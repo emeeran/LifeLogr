@@ -6,16 +6,19 @@ import { isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { isMobile } from '../utils/runtime'
 
 export type ViewType =
+  | 'today'
   | 'calendar'
   | 'timeline'
   | 'notes'
   | 'media'
   | 'trash'
   | 'settings'
+  /** Phone-only hub (search, media, trash, settings). */
+  | 'more'
 export type DrawerPanel = 'ai' | 'attachments' | 'context'
 
 export const useUiStore = defineStore('ui', () => {
-  const activeView = useLocalStorage<ViewType>('lifelogr-view', 'calendar')
+  const activeView = useLocalStorage<ViewType>('lifelogr-view', isMobile ? 'today' : 'calendar')
   const sidebarCollapsed = useLocalStorage('lifelogr-sidebar-collapsed', false)
   // Persisted: reopening the app keeps the layout the user left it in.
   const detailPanelOpen = useLocalStorage('lifelogr-detail-panel-open', true)

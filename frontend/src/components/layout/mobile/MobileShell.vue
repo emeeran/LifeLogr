@@ -7,6 +7,8 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUiStore } from '../../../stores/ui'
 import { Plus } from 'lucide-vue-next'
+import { todayIsoKey } from '../../../composables/useFormat'
+import { isDateKey } from './mobileJournal'
 import MobileTabBar from './MobileTabBar.vue'
 import MobileSheetHost from './MobileSheetHost.vue'
 import SearchPalette from '../../search/SearchPalette.vue'
@@ -24,11 +26,19 @@ onUnmounted(stopAutoSync)
 
 // FAB only on the Journal tab (G1: ≤2 taps from open to writing) — the
 // journal surface is the calendar grid.
-const showCompose = computed(() => route.name === 'calendar' && !ui.showEditor)
+// Since the Diarium-style revamp the journal has three surfaces (day page,
+// timeline, month grid) and each carries the FAB.
+const JOURNAL_ROUTES = new Set(['today', 'timeline', 'calendar'])
+const showCompose = computed(
+  () => JOURNAL_ROUTES.has(String(route.name)) && !ui.showEditor,
+)
 
+/** New entry on the day being viewed (the Today page's `?date=`), else today
+ *  in LOCAL time — `toISOString()` is UTC and wrote to yesterday after
+ *  midnight east of UTC. */
 function compose() {
-  const today = new Date().toISOString().slice(0, 10)
-  ui.requestNewEntry(today)
+  const viewed = route.name === 'today' ? route.query.date : undefined
+  ui.requestNewEntry(isDateKey(viewed) ? viewed : todayIsoKey())
 }
 </script>
 
@@ -61,8 +71,8 @@ function compose() {
   /* dvh needs WebView 108+; the vh line above is the fallback (older
    * WebViews drop the dvh declaration, not the whole rule). */
   height: 100dvh;
-  background: var(--bg-primary, #fff);
-  color: var(--text-primary, #111);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
 }
 .mobile-content {
   flex: 1;
@@ -75,17 +85,17 @@ function compose() {
   position: fixed;
   right: 20px;
   /* Sit above the tab bar, respecting its inset. */
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  bottom: calc(84px + env(safe-area-inset-bottom));
   width: 56px;
   height: 56px;
-  border-radius: 50%;
+  border-radius: 18px;
   border: none;
-  background: var(--accent, #2563eb);
-  color: #fff;
+  background: var(--color-sidebar);
+  color: var(--color-sidebar-text);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
   z-index: 50;
 }
 .fab-enter-active,

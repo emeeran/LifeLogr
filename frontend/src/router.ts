@@ -6,26 +6,41 @@ import { isMobile } from './utils/runtime'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    // Both profiles land on the calendar — the desktop's Journal view is
-    // the month grid (capture-first on mobile via the day cells + FAB).
-    { path: '/', redirect: '/calendar' },
+    // Desktop lands on the Journal month grid; the phone lands on its
+    // day page (capture-first: today's entries + the compose FAB).
+    { path: '/', redirect: isMobile ? '/today' : '/calendar' },
     {
       path: '/calendar',
       name: 'calendar',
-      component: () => import('./components/calendar/CalendarGrid.vue'),
+      component: () =>
+        isMobile
+          ? import('./components/layout/mobile/MobileCalendarView.vue')
+          : import('./components/calendar/CalendarGrid.vue'),
     },
-    // Mobile has one journal surface (the calendar grid) — /timeline
-    // REDIRECTS to /calendar, so the route NAME lands on 'calendar' and
-    // the FAB/active-view sync follows. Desktop keeps the list view.
+    {
+      path: '/timeline',
+      name: 'timeline',
+      component: () =>
+        isMobile
+          ? import('./components/layout/mobile/MobileTimelineView.vue')
+          : import('./components/timeline/TimelineView.vue'),
+    },
+    // Phone-only surfaces: the day page (`?date=YYYY-MM-DD`) and the More
+    // hub (search, media, trash, settings). Desktop has no route for them.
     ...(isMobile
-      ? [{ path: '/timeline', redirect: '/calendar' }]
-      : [
+      ? [
           {
-            path: '/timeline',
-            name: 'timeline',
-            component: () => import('./components/timeline/TimelineView.vue'),
+            path: '/today',
+            name: 'today',
+            component: () => import('./components/layout/mobile/MobileTodayView.vue'),
           },
-        ]),
+          {
+            path: '/more',
+            name: 'more',
+            component: () => import('./components/layout/mobile/MobileMoreView.vue'),
+          },
+        ]
+      : []),
     {
       path: '/notes',
       name: 'notes',
@@ -51,7 +66,7 @@ const router = createRouter({
       name: 'settings',
       component: () => import('./components/settings/SettingsView.vue'),
     },
-    { path: '/:pathMatch(.*)*', redirect: '/calendar' },
+    { path: '/:pathMatch(.*)*', redirect: isMobile ? '/today' : '/calendar' },
   ],
 })
 
