@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const runtime = vi.hoisted(() => ({ isMobile: false }))
 vi.mock('../utils/runtime', () => runtime)
+const compress = vi.hoisted(() => ({ compressPhoto: vi.fn(async (f: File) => f) }))
+vi.mock('../utils/compressImage', () => compress)
 
 import { photoFilename, useCameraCapture } from './useCameraCapture'
 
@@ -20,6 +22,7 @@ afterEach(() => {
   runtime.isMobile = false
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+  compress.compressPhoto.mockClear()
 })
 
 describe('useCameraCapture', () => {
@@ -53,7 +56,7 @@ describe('useCameraCapture', () => {
     expect(document.querySelector('input[capture]')).not.toBeNull()
   })
 
-  it('hands the picked file to the caller and removes the input', () => {
+  it('hands the picked file to the caller and removes the input', async () => {
     stubMediaDevices(false)
     vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
     const onPhoto = vi.fn()
@@ -62,10 +65,24 @@ describe('useCameraCapture', () => {
     const input = document.querySelector<HTMLInputElement>('input[type=file]')!
     expect(input.hasAttribute('capture')).toBe(false)
     const file = new File(['x'], 'a.jpg', { type: 'image/jpeg' })
+    const small = new File(['y'], 'a.webp', { type: 'image/webp' })
+    compress.compressPhoto.mockResolvedValueOnce(small)
     Object.defineProperty(input, 'files', { value: [file] })
     input.dispatchEvent(new Event('change'))
-    expect(onPhoto).toHaveBeenCalledWith(file)
+    await vi.waitFor(() => expect(onPhoto).toHaveBeenCalledWith(small))
+    expect(compress.compressPhoto).toHaveBeenCalledWith(file)
     expect(document.querySelector('input[type=file]')).toBeNull()
+  })
+
+  it('compresses the photo before handing it over', async () => {
+    const small = new File(['y'], 'p.webp', { type: 'image/webp' })
+    compress.compressPhoto.mockResolvedValueOnce(small)
+    const onPhoto = vi.fn()
+    const cam = useCameraCapture(onPhoto)
+    const file = new File(['x'], 'p.jpg', { type: 'image/jpeg' })
+    await cam.onCaptured(file)
+    expect(compress.compressPhoto).toHaveBeenCalledWith(file)
+    expect(onPhoto).toHaveBeenCalledWith(small)
   })
 
   it('onCaptured closes the modal and forwards the photo', async () => {
