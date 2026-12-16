@@ -119,6 +119,35 @@ describe('EntryEditor desktop compose', () => {
     w.unmount()
   })
 
+  it('a typed date on an existing entry autosaves it', async () => {
+    vi.useFakeTimers()
+    try {
+      const { default: EntryEditor } = await import('./EntryEditor.vue')
+      const { useUiStore } = await import('../../stores/ui')
+      const { entriesApi } = await import('../../api/entries')
+      vi.mocked(entriesApi.get).mockResolvedValue({
+        id: 42, entry_date: '2026-12-15', title: 't', body: 'b', tags: [],
+        mood: null, is_encrypted: false, template_id: null,
+      } as never)
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      useUiStore().startEditing(42)
+      const w = mount(EntryEditor, { global: { plugins: [pinia] } })
+      await flushPromises()
+      const input = w.find('input[inputmode="numeric"]')
+      ;(input.element as HTMLInputElement).value = '01-12-2026'
+      await input.trigger('input')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(entriesApi.update).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({ entry_date: '2026-12-01' }),
+      )
+      w.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('Escape closes only the date picker, not the editor', async () => {
     const { useUiStore } = await import('../../stores/ui')
     const w = await mountNew('2026-12-15')

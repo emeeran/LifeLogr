@@ -186,8 +186,12 @@ function onDateInput(e: Event) {
   })
   const iso = parseDDMMYYYY(masked)
   if (iso) {
+    const changed = iso !== entryDate.value
     entryDate.value = iso
     dateInvalid.value = false
+    // A typed date is an edit like any other: autosave it (the picker goes
+    // through pickDate → onInput the same way).
+    if (changed) onInput()
   } else if (masked.replace(/\D/g, '').length === 8) {
     dateInvalid.value = true // complete but not a real calendar date
   }
@@ -196,7 +200,9 @@ function onDateInput(e: Event) {
 function onDateBlur() {
   const iso = parseDDMMYYYY(dateDisplay.value)
   if (iso) {
+    const changed = iso !== entryDate.value
     entryDate.value = iso
+    if (changed) onInput()
     dateInvalid.value = false
     dateDisplay.value = isoToDDMMYYYYInput(iso)
   } else if (dateDisplay.value.trim()) {
