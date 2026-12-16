@@ -10,7 +10,7 @@ import { errorMessage } from '../../../utils/errorMessage'
 import EntryEditor from '../../entry/EntryEditor.vue'
 import EntryDetail from '../../entry/EntryDetail.vue'
 import { useEntriesStore } from '../../../stores/entries'
-import { X, Check, Pencil } from 'lucide-vue-next'
+import { X, Check, Pencil, MoreHorizontal, ChevronDown } from 'lucide-vue-next'
 import { dayLabel } from './mobileJournal'
 
 const ui = useUiStore()
@@ -24,6 +24,17 @@ const showEditor = computed(() => ui.showEditor && !ui.autoOpenedEditor)
 const showDetail = computed(
   () => !ui.showEditor && ui.detailPanelOpen && !!entries.currentEntry,
 )
+
+// The editor's date as a chip; tapping it opens the system date picker.
+const editorDate = computed(() => editorRef.value?.entryDate ?? '')
+const editorDateLabel = computed(() => {
+  if (!editorDate.value) return 'Entry'
+  const d = dayLabel(editorDate.value)
+  return `${d.weekday.slice(0, 3)}, ${d.day} ${d.monthYear}`
+})
+function onPickDate(e: Event) {
+  editorRef.value?.pickDate((e.target as HTMLInputElement).value)
+}
 
 const detailDate = computed(() => dayLabel(entries.currentEntry?.entry_date ?? '1970-01-01'))
 
@@ -53,15 +64,30 @@ async function closeEditor() {
         <button class="bar-btn" :disabled="saving" aria-label="Close editor" @click="closeEditor">
           <X :size="20" />
         </button>
-        <span class="sheet-title">Entry</span>
-        <button
-          class="bar-btn primary"
-          :disabled="saving"
-          aria-label="Save entry"
-          @click="saveAndClose"
-        >
-          <Check :size="20" />
-        </button>
+        <label class="date-chip">
+          <span>{{ editorDateLabel }}</span>
+          <ChevronDown :size="14" />
+          <input
+            type="date"
+            class="date-input"
+            aria-label="Entry date"
+            :value="editorDate"
+            @change="onPickDate"
+          />
+        </label>
+        <span class="bar-end">
+          <button class="bar-btn" aria-label="More actions" @click="editorRef?.openActions()">
+            <MoreHorizontal :size="20" />
+          </button>
+          <button
+            class="bar-btn primary"
+            :disabled="saving"
+            aria-label="Done"
+            @click="saveAndClose"
+          >
+            <Check :size="22" />
+          </button>
+        </span>
       </header>
       <div class="sheet-body">
         <EntryEditor ref="editorRef" />
@@ -127,6 +153,30 @@ async function closeEditor() {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.date-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+.date-input {
+  /* The whole chip is the hit target; the native picker opens on tap. */
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+}
+.bar-end {
+  display: flex;
+  align-items: center;
 }
 .detail-header {
   background: var(--color-sidebar);

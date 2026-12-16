@@ -459,13 +459,6 @@ function togglePreview() {
       <button class="hdr-btn" aria-label="Manage notebooks" @click="menu = { kind: 'notebooks' }">
         <FolderCog :size="18" />
       </button>
-      <button
-        class="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-white shadow-sm active:scale-95"
-        aria-label="New note"
-        @click="newNote"
-      >
-        <Plus :size="20" />
-      </button>
     </div>
 
     <!-- Search -->
@@ -570,6 +563,17 @@ function togglePreview() {
     </div>
 
     <!-- Editor sheet: the SAME NoteEditor the desktop right pane hosts. -->
+    <!-- New note: the same bottom-right button the journal uses for a new
+         entry, so writing anything starts from one place. -->
+    <button
+      v-if="!store.currentNote"
+      class="compose-fab"
+      aria-label="New note"
+      @click="newNote"
+    >
+      <Plus :size="26" />
+    </button>
+
     <Transition name="sheet">
       <div v-if="store.currentNote" class="note-sheet">
         <header class="sheet-bar">
@@ -736,5 +740,25 @@ function togglePreview() {
 .sheet-leave-to {
   transform: translateX(12%);
   opacity: 0;
+}
+.compose-fab {
+  position: fixed;
+  right: 20px;
+  /* Above the tab bar — the journal's compose button position. */
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  border: none;
+  background: var(--color-sidebar);
+  color: var(--color-sidebar-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+  z-index: 50;
+}
+.compose-fab:active {
+  transform: scale(0.95);
 }
 </style>

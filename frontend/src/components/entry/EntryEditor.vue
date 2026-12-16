@@ -50,7 +50,18 @@ import {
   CalendarClock,
   Mic,
   Square,
+  Bold,
+  Italic,
+  Heading2,
+  List as ListIcon,
+  ListChecks,
+  Quote,
+  Undo2,
+  Redo2,
+  Pencil,
+  ImagePlus,
 } from 'lucide-vue-next'
+import ActionMenu, { type ActionMenuItem } from '../common/ActionMenu.vue'
 import EncryptionBadge from '../common/EncryptionBadge.vue'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
 import { ApiError, isTauri } from '../../api/client'
@@ -87,7 +98,7 @@ import { useDragDrop } from '../../composables/useDragDrop'
 import { useLocalStorage } from '@vueuse/core'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
-import { caps, isDesktop } from '../../utils/runtime'
+import { caps, isDesktop, isMobile } from '../../utils/runtime'
 import { countWords } from '../../utils/text'
 import { deriveTitle } from '../../utils/autoTitle'
 import { useAttachments } from '../../composables/useAttachments'
@@ -375,6 +386,82 @@ function onEditorKeydownCapture(e: KeyboardEvent) {
 }
 function onEditorBlur() {
   startSelCache()
+  bodyFocused.value = false
+}
+function onEditorFocus() {
+  clearSelCache()
+  bodyFocused.value = true
+}
+
+// ── Phone layout ──
+// The sheet bar (MobileSheetHost) carries close, the date, ⋯ and Done; the
+// editor shows a full-width title, a large body and one short action row.
+// While the body has focus a formatting strip sits above the keyboard, and
+// with the keyboard up the tags/attachments/action rows fold away so the
+// text gets the screen (the notes editor's writing mode).
+const bodyFocused = ref(false)
+const kbInset = ref(0)
+const kbOpen = ref(false)
+let fullHeight = { width: 0, height: 0 }
+function onViewportResize() {
+  const vv = window.visualViewport
+  if (!vv) return
+  kbInset.value = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
+  if (vv.width !== fullHeight.width) fullHeight = { width: vv.width, height: 0 } // rotated
+  fullHeight.height = Math.max(fullHeight.height, window.innerHeight, vv.height)
+  kbOpen.value = kbInset.value > 0 || fullHeight.height - vv.height > 150
+}
+onMounted(() => {
+  if (!isMobile) return
+  onViewportResize()
+  window.visualViewport?.addEventListener('resize', onViewportResize)
+  window.visualViewport?.addEventListener('scroll', onViewportResize)
+})
+onUnmounted(() => {
+  window.visualViewport?.removeEventListener('resize', onViewportResize)
+  window.visualViewport?.removeEventListener('scroll', onViewportResize)
+})
+const writing = computed(() => isMobile && bodyFocused.value && kbOpen.value)
+/** Run a formatting action from the strip without dropping the keyboard. */
+function fmt(name: string) {
+  actions[name]?.()
+}
+
+// ⋯ menu (opened from the sheet bar): the less-used actions.
+const actionsOpen = ref(false)
+const encBadge = ref<{ open: () => void } | null>(null)
+const actionItems = computed<ActionMenuItem[]>(() => {
+  const items: ActionMenuItem[] = [
+    { id: 'template', label: 'Use a template', icon: LayoutTemplate },
+  ]
+  if (aiAvailable.value) items.push({ id: 'ai', label: 'AI tools', icon: Sparkles })
+  if (aiAvailable.value && !isEncrypted.value)
+    items.push({ id: 'suggestTags', label: 'Suggest tags', icon: Tag })
+  if (hasEntry.value)
+    items.push({
+      id: 'lock',
+      label: isEncrypted.value ? 'Decrypt entry' : 'Encrypt entry',
+      icon: Lock,
+    })
+  if (!isNew.value) items.push({ id: 'delete', label: 'Delete entry', icon: Trash2, danger: true })
+  return items
+})
+function onAction(id: string) {
+  actionsOpen.value = false
+  if (id === 'template') showTemplates.value = true
+  else if (id === 'ai') ui.toggleDrawer('ai')
+  else if (id === 'suggestTags') {
+    showTagDropdown.value = true
+    void fetchSuggestedTags()
+  } else if (id === 'lock') encBadge.value?.open()
+  else if (id === 'delete') handleDelete()
+}
+
+/** The sheet bar's date picker: an ISO date from `<input type="date">`. */
+function pickDate(iso: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso === entryDate.value) return
+  setEntryDate(iso)
+  onInput()
 }
 
 const {
@@ -992,6 +1079,10 @@ defineExpose({
   hasEntry,
   entryId: computed(() => ui.editingEntryId),
   entryDate: computed(() => entryDate.value),
+  pickDate,
+  openActions: () => {
+    actionsOpen.value = true
+  },
   attachments,
   handleFileUpload,
   removeAttachment,
@@ -1489,10 +1580,22 @@ async function applySuggestedTag(name: string) {
         </div>
       </div>
     </Transition>
+    <!-- Phone: a full-width title (date, close, ⋯ and Done live in the
+         sheet bar). Folds away while writing with the keyboard up. -->
+    <input
+      v-if="isMobile && !writing"
+      v-model="title"
+      class="m-title"
+      placeholder="Title (optional)"
+      aria-label="Entry title"
+      enterkeyhint="next"
+      @input="onTitleInput"
+      @keydown.enter.prevent="textarea?.focus()"
+    />
     <!-- Header: Title + Date + New + controls -->
     <div
       class="flex items-center gap-2 px-3 py-1.5 border-b border-border"
-      v-if="!focusMode"
+      v-if="!focusMode && !isMobile"
     >
       <input
         v-model="title"
@@ -1566,7 +1669,7 @@ async function applySuggestedTag(name: string) {
     </div>
 
     <!-- Formatting toolbar (collapsible, closed by default) -->
-    <div v-if="!showPreview && !focusMode" class="border-b border-border">
+    <div v-if="!showPreview && !focusMode && !isMobile" class="border-b border-border">
       <button
         class="flex items-center gap-1 w-full px-2 py-0.5 text-[10px] text-text-muted hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"
         @click="showToolbar = !showToolbar"
@@ -1686,7 +1789,9 @@ async function applySuggestedTag(name: string) {
               class="w-full h-full resize-none bg-transparent p-4 text-text-primary outline-none leading-relaxed placeholder:text-text-muted/60"
               :style="{
                 fontFamily: 'var(--editor-font)',
-                fontSize: 'var(--editor-font-size)',
+                fontSize: isMobile
+                  ? 'max(17px, var(--editor-font-size))'
+                  : 'var(--editor-font-size)',
               }"
               placeholder="Write your thoughts..."
               @input="onEditorInput"
@@ -1697,7 +1802,7 @@ async function applySuggestedTag(name: string) {
               @keyup="cacheSelection"
               @mouseup="cacheSelection"
               @select="cacheSelection"
-              @focus="clearSelCache"
+              @focus="onEditorFocus"
               @blur="onEditorBlur"
             />
             <div
@@ -1706,7 +1811,9 @@ async function applySuggestedTag(name: string) {
               class="p-4 md-body max-w-none text-text-primary overflow-y-auto h-full"
               :style="{
                 fontFamily: 'var(--editor-font)',
-                fontSize: 'var(--editor-font-size)',
+                fontSize: isMobile
+                  ? 'max(17px, var(--editor-font-size))'
+                  : 'var(--editor-font-size)',
               }"
               v-html="renderedPreview"
               @click="onMediaPreviewClick"
@@ -1718,11 +1825,11 @@ async function applySuggestedTag(name: string) {
     </div>
 
     <!-- Voice memos embedded at the bottom of the entry -->
-    <EntryRecordings v-if="!focusMode" />
+    <EntryRecordings v-if="!focusMode && !writing" />
 
     <!-- Media attachment thumbnails, pinned at the bottom of the entry -->
     <div
-      v-if="!focusMode && hasEntry && !isEncrypted && attachments.length"
+      v-if="!focusMode && !writing && hasEntry && !isEncrypted && attachments.length"
       class="px-3 pt-2 border-t border-border"
     >
       <MediaGrid
@@ -1735,8 +1842,9 @@ async function applySuggestedTag(name: string) {
     <!-- Tags, pinned at the bottom of the entry: the chip row IS the tag
          editor (explicit tags — a #token in the body is plain text) -->
     <div
-      v-if="!focusMode && !isEncrypted"
+      v-if="!focusMode && !writing && !isEncrypted"
       class="flex flex-wrap items-center gap-1.5 px-3 pt-2 border-t border-border"
+      :class="{ 'm-tags': isMobile }"
     >
       <span
         v-for="t in entryTagChips"
@@ -1755,6 +1863,7 @@ async function applySuggestedTag(name: string) {
         <input
           v-model="tagQuery"
           class="w-24 px-2 py-0.5 rounded-full text-[11px] bg-surface-hover text-text-primary placeholder:text-text-muted/70 outline-none focus:ring-1 focus:ring-accent/50"
+          :class="{ 'm-tag-input': isMobile }"
           placeholder="+ tag"
           aria-label="Add tag"
           @focus="tagMenuActive = true; tagMenuIndex = 0"
@@ -1786,9 +1895,10 @@ async function applySuggestedTag(name: string) {
     </div>
 
     <!-- Status bar + Bottom controls -->
-    <div class="border-t border-border" v-if="!focusMode">
+    <div class="border-t border-border" v-if="!focusMode && !writing">
       <!-- Stats bar -->
       <EditorStatusBar
+        v-if="!isMobile"
         :words="stats.words"
         :save-state="saveActive"
         :has-content="!!body.trim()"
@@ -1797,8 +1907,19 @@ async function applySuggestedTag(name: string) {
       />
 
       <!-- Controls bar: Edit/Preview + Tags + Save -->
-      <div class="flex items-center gap-1.5 px-3 py-1.5 relative">
+      <div class="flex items-center gap-1.5 px-3 py-1.5 relative" :class="{ 'm-actions': isMobile }">
+        <!-- Phone: one toggle between writing and the rendered entry -->
         <button
+          v-if="isMobile"
+          class="m-act"
+          :aria-label="showPreview ? 'Edit' : 'Preview'"
+          @click="showPreview = !showPreview"
+        >
+          <Pencil v-if="showPreview" :size="20" />
+          <Eye v-else :size="20" />
+        </button>
+        <button
+          v-if="!isMobile"
           class="flex items-center gap-1 px-2 py-1 rounded text-[11px] cursor-pointer transition-colors"
           :class="
             !showPreview
@@ -1812,6 +1933,7 @@ async function applySuggestedTag(name: string) {
           <Edit3 :size="13" />
         </button>
         <button
+          v-if="!isMobile"
           class="flex items-center gap-1 px-2 py-1 rounded text-[11px] cursor-pointer transition-colors"
           :class="
             showPreview
@@ -1825,6 +1947,7 @@ async function applySuggestedTag(name: string) {
           <Eye :size="13" />
         </button>
         <button
+          v-if="!isMobile"
           class="flex items-center gap-1 px-2 py-1 rounded text-[11px] cursor-pointer transition-colors relative"
           :class="
             tagIds.length
@@ -1844,7 +1967,7 @@ async function applySuggestedTag(name: string) {
           v-if="showTagDropdown && !isEncrypted"
           class="absolute bottom-full left-0 right-0 mb-1 mx-3 bg-surface border border-border rounded-lg shadow-xl p-2 z-50"
         >
-          <p class="text-[10px] text-text-muted px-1 pb-1">
+          <p v-if="!isMobile" class="text-[10px] text-text-muted px-1 pb-1">
             Tags are managed below the editor — use the chip row to add or
             remove them.
           </p>
@@ -1876,6 +1999,7 @@ async function applySuggestedTag(name: string) {
         </div>
 
         <button
+          v-if="!isMobile"
           class="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-hover cursor-pointer transition-colors"
           title="Use template"
           aria-label="Use template"
@@ -1884,8 +2008,9 @@ async function applySuggestedTag(name: string) {
           <LayoutTemplate :size="13" />
         </button>
 
-        <span class="w-px h-4 bg-border mx-0.5" />
+        <span v-if="!isMobile" class="w-px h-4 bg-border mx-0.5" />
         <button
+          v-if="!isMobile"
           class="p-1 rounded cursor-pointer transition-colors"
           :class="
             ui.activeDrawer === 'ai'
@@ -1900,17 +2025,18 @@ async function applySuggestedTag(name: string) {
         </button>
         <button
           class="p-1 rounded cursor-pointer transition-colors"
-          :class="
+          :class="[
             ui.activeDrawer === 'attachments'
               ? 'bg-accent/20 text-accent'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-          "
+              : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover',
+            { 'm-act': isMobile },
+          ]"
           @click="openAttachDialog"
           title="Attach files"
           aria-label="Attach files"
         >
           <div class="flex items-center gap-0.5">
-            <Paperclip :size="13" />
+            <Paperclip :size="isMobile ? 20 : 13" />
             <span v-if="attachments.length" class="text-[9px] leading-none">{{
               attachments.length
             }}</span>
@@ -1918,16 +2044,17 @@ async function applySuggestedTag(name: string) {
         </button>
         <button
           class="p-1 rounded cursor-pointer transition-colors text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+          :class="{ 'm-act': isMobile }"
           title="Take photo"
           aria-label="Take photo"
           @click="camera.takePhoto()"
         >
-          <Camera :size="13" />
+          <Camera :size="isMobile ? 20 : 13" />
         </button>
         <!-- Context sidebar (local photos + ICS calendar): only rendered when
              opted in, so off ⇒ no entry point and no filesystem traffic. -->
         <button
-          v-if="ui.contextSidebarEnabled && isTauri"
+          v-if="ui.contextSidebarEnabled && isTauri && !isMobile"
           class="p-1 rounded cursor-pointer transition-colors"
           :class="
             ui.activeDrawer === 'context'
@@ -1950,6 +2077,8 @@ async function applySuggestedTag(name: string) {
         />
         <EncryptionBadge
           v-if="hasEntry"
+          ref="encBadge"
+          :hide-button="isMobile"
           :is-encrypted="isEncrypted"
           entity-label="entry"
           scope-note="Encrypts the entry's text and mood only — attached media stays as-is on disk."
@@ -1960,23 +2089,26 @@ async function applySuggestedTag(name: string) {
         />
         <button
           class="p-1 rounded cursor-pointer transition-colors disabled:opacity-50"
-          :class="
+          :class="[
             voiceRecording
               ? 'bg-danger/20 text-danger'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-          "
+              : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover',
+            { 'm-act': isMobile },
+          ]"
           :disabled="!hasEntry || voiceUploading"
           @click="toggleVoiceRecord()"
           :title="voiceRecording ? 'Stop recording' : 'Record voice memo'"
           :aria-label="voiceRecording ? 'Stop recording' : 'Record voice memo'"
         >
-          <Square v-if="voiceRecording" :size="13" />
-          <Loader v-else-if="voiceUploading" :size="13" class="animate-spin" />
-          <Mic v-else :size="13" />
+          <Square v-if="voiceRecording" :size="isMobile ? 20 : 13" />
+          <Loader v-else-if="voiceUploading" :size="isMobile ? 20 : 13" class="animate-spin" />
+          <Mic v-else :size="isMobile ? 20 : 13" />
         </button>
 
         <div class="flex-1" />
+        <span v-if="isMobile" class="m-words">{{ stats.words }} words</span>
         <button
+          v-else
           class="px-4 py-1.5 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors cursor-pointer"
           @click="save"
         >
@@ -1984,6 +2116,35 @@ async function applySuggestedTag(name: string) {
         </button>
       </div>
     </div>
+
+    <!-- Phone formatting strip: above the keyboard while writing -->
+    <div
+      v-if="isMobile && bodyFocused && !showPreview && !isEncrypted"
+      class="fmt-strip"
+      :style="kbInset ? { marginBottom: kbInset + 'px' } : undefined"
+      role="toolbar"
+      aria-label="Formatting"
+    >
+      <button aria-label="Bold" @mousedown.prevent @click="fmt('bold')"><Bold :size="18" /></button>
+      <button aria-label="Italic" @mousedown.prevent @click="fmt('italic')"><Italic :size="18" /></button>
+      <button aria-label="Heading" @mousedown.prevent @click="fmt('h2')"><Heading2 :size="18" /></button>
+      <button aria-label="Bulleted list" @mousedown.prevent @click="fmt('ul')"><ListIcon :size="18" /></button>
+      <button aria-label="Checklist" @mousedown.prevent @click="fmt('checklist')"><ListChecks :size="18" /></button>
+      <button aria-label="Quote" @mousedown.prevent @click="fmt('quote')"><Quote :size="18" /></button>
+      <button aria-label="Insert image" @mousedown.prevent @click="openAttachDialog"><ImagePlus :size="18" /></button>
+      <button aria-label="Take photo" @mousedown.prevent @click="camera.takePhoto()"><Camera :size="18" /></button>
+      <button aria-label="Undo" :disabled="!undoStack.length" @mousedown.prevent @click="fmt('undo')"><Undo2 :size="18" /></button>
+      <button aria-label="Redo" :disabled="!redoStack.length" @mousedown.prevent @click="fmt('redo')"><Redo2 :size="18" /></button>
+    </div>
+
+    <!-- Phone ⋯ menu (opened from the sheet bar) -->
+    <ActionMenu
+      v-if="actionsOpen"
+      :items="actionItems"
+      :title="title.trim() || 'Entry'"
+      @select="onAction"
+      @close="actionsOpen = false"
+    />
 
     <MediaViewer
       v-if="viewerOpen"
@@ -2139,6 +2300,84 @@ async function applySuggestedTag(name: string) {
 </template>
 
 <style scoped>
+/* ── Phone layout ── */
+.m-title {
+  width: 100%;
+  padding: 14px 16px 6px;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+.m-title::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.6;
+  font-weight: 600;
+}
+.m-body {
+  padding: 8px 16px 16px;
+  line-height: 1.6;
+}
+.m-tags {
+  padding: 8px 12px 4px;
+}
+.m-tag-input {
+  font-size: 16px; /* ≥16px stops mobile WebViews zooming on focus */
+  width: 7rem;
+  padding: 4px 10px;
+}
+.m-actions {
+  gap: 4px;
+  padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+}
+.m-act {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  padding: 0 8px;
+  color: var(--color-text-secondary);
+}
+.m-act:active {
+  background: var(--color-surface-hover);
+}
+.m-words {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  padding-right: 6px;
+}
+.fmt-strip {
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-editor);
+}
+.fmt-strip::-webkit-scrollbar {
+  display: none;
+}
+.fmt-strip button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+}
+.fmt-strip button:active {
+  background: var(--color-surface-hover);
+}
+.fmt-strip button:disabled {
+  opacity: 0.35;
+}
 .toolbar-slide-enter-active,
 .toolbar-slide-leave-active {
   transition: all 0.15s ease;
