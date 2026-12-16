@@ -216,9 +216,9 @@ describe('EntryEditor mount', () => {
 
   // ── MIC-5: mic in the bottom controls bar ──
   // The FAB was removed (MIC-1): the mic trigger lives in the editor's bottom
-  // controls bar beside Save; the recording pill stays a popover anchored
+  // controls bar; the recording pill stays a popover anchored
   // above that band (bottom-20, MIC-2).
-  it('mic sits in the bottom controls bar with Save', async () => {
+  it('mic sits in the bottom controls bar (no Save button)', async () => {
     const { default: EntryEditor } = await import('./EntryEditor.vue')
     const { useUiStore } = await import('../../stores/ui')
     const pinia = createPinia()
@@ -232,10 +232,12 @@ describe('EntryEditor mount', () => {
 
     const mic = wrapper.find('button[aria-label="Record voice memo"]')
     expect(mic.exists()).toBe(true)
-    // Same controls bar as the Save button.
-    const save = wrapper.findAll('button').find((b) => b.text() === 'Save')
-    expect(save).toBeDefined()
-    expect(mic.element.parentElement).toBe(save!.element.parentElement)
+    // Same controls bar as the attach button (entries autosave — the old
+    // Save button is gone).
+    const attach = wrapper.find('button[aria-label="Attach files"]')
+    expect(attach.exists()).toBe(true)
+    expect(mic.element.parentElement).toBe(attach.element.parentElement)
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Save')).toBe(false)
     // With a persisted entry the mic is enabled.
     expect(mic.attributes('disabled')).toBeUndefined()
     wrapper.unmount()

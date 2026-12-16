@@ -120,6 +120,22 @@ function openNewEntry(dateStr: string) {
   ui.requestNewEntry(dateStr)
 }
 
+// "Write today" / "Continue today": jump the grid to this month and open
+// today's entry (the latest one, if several) or start a new one.
+const todayHasEntry = computed(() =>
+  entries.calendarEntries.some((e) => e.entry_date === todayIsoKey()),
+)
+async function writeToday() {
+  const today = todayIsoKey()
+  cal.goToday()
+  const [y, m] = today.split('-').map(Number)
+  await entries.fetchCalendarMonth(y, m)
+  const todays = entries.calendarEntries.filter((e) => e.entry_date === today)
+  selectedDate.value = today
+  if (todays.length) ui.requestEdit(Math.max(...todays.map((e) => e.id)))
+  else ui.requestNewEntry(today)
+}
+
 // Go-to-Date both navigates the grid AND opens the picked date — same
 // resolution as clicking a cell: its entry, the picker if several, or a
 // new-entry editor if none.
@@ -151,6 +167,8 @@ async function onGoToDate(dateStr: string) {
       @next="cal.nextMonth"
       @today="cal.goToday"
       @goto="showGoToDate = true"
+      :today-has-entry="todayHasEntry"
+      @write="writeToday"
     />
 
     <!-- Tag filter -->

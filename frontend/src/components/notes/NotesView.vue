@@ -1136,9 +1136,28 @@ onMounted(async () => {
   // an empty note every time Notes opens — that littered the DB with untitled
   // notes. If there are none yet, the empty-state panel (with its "New note"
   // button) is shown.
+  if (consumeNewNoteRequest()) return
   const target = sortedNotes(store.notes)[0]
   if (target) await store.selectNote(target.id)
+  loaded.value = true
 })
+
+// Ctrl+Shift+N (AppShell) → ui.requestNewNote(). Consumed here once the
+// library has loaded, so the new note lands in a populated tree.
+const loaded = ref(false)
+function consumeNewNoteRequest(): boolean {
+  if (!ui.pendingNewNote) return false
+  ui.pendingNewNote = false
+  loaded.value = true
+  void newNote()
+  return true
+}
+watch(
+  () => ui.pendingNewNote,
+  (v) => {
+    if (v && loaded.value) consumeNewNoteRequest()
+  },
+)
 </script>
 
 <template>

@@ -108,7 +108,7 @@ describe('EntryEditor auto-title on save (TITLE-7)', () => {
     const wrapper = await mountNewEditor()
     const vm = wrapper.vm as unknown as { body: string; save: () => Promise<boolean> }
 
-    const titleInput = wrapper.find('input[placeholder="Title"]')
+    const titleInput = wrapper.find('input[aria-label="Entry title"]')
     await titleInput.setValue('My own title')
     vm.body = '# Heading that must be ignored\n\nBody.'
 

@@ -21,6 +21,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Global',
     items: [
+      { keys: ['Ctrl', 'N'], label: 'New journal entry (today)' },
+      { keys: ['Ctrl', 'Shift', 'N'], label: 'New note' },
       { keys: ['Ctrl', 'K'], label: 'Search everything' },
       { keys: ['Ctrl', '.'], label: 'Toggle Zen Mode' },
       { keys: ['Ctrl', ','], label: 'Open Settings' },

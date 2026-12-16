@@ -94,7 +94,7 @@ a free local port. Stop it with `lifelogr --stop`.
   unfiled thoughts.
 - **Editor panel** — when you open a journal entry or a note, it appears on the right
   with a title field, a markdown formatting toolbar (collapsible), the body, and a
-  bottom action bar (tags, media, AI tools, save).
+  bottom action bar (tags, media, AI tools). Entries and notes save automatically.
 - **Zen mode** — press `Ctrl+.` to hide the chrome and focus on writing; press again
   to restore (see [§22](#22-scribble-pad--zen-mode)).
 
@@ -122,9 +122,16 @@ location** (and copy the `.secret_key` so encrypted items still decrypt).
 Journal entries are **date-bound** (one per day, by default).
 
 ### Create an entry
-- Click a day in the **Calendar**, or use the **new entry** action.
-- A new entry for that date opens in the editor. If you've set a **default template**,
-  its content is pre-filled.
+- Click **Write today** at the top of the Journal page. It opens today's entry, or
+  starts one if there isn't one yet; the button reads **Continue today** when today
+  already has an entry.
+- Press **`Ctrl+N`** anywhere (even while typing) for a new entry dated today, or
+  double-click a day in the **Calendar**, or use **+** in the editor.
+- The new entry opens with the cursor in the body, so you can start typing straight
+  away. It starts blank. Click **Start from a template** under the title to use one,
+  or set a **default template** in Settings to pre-fill every new entry.
+- The editor takes about 45% of the window. Drag the divider to resize it (up to 70%);
+  double-click the divider to go back to the default.
 
 ### Entry fields
 - **Title** — optional heading. If you leave it empty, the first meaningful line of
@@ -132,7 +139,8 @@ Journal entries are **date-bound** (one per day, by default).
   **Settings → Appearance → Auto-title from first line**. A title you type is never
   overwritten; the `Auto:` chip next to the title field applies the suggestion
   immediately.
-- **Date** — the entry's date.
+- **Date** — the entry's date, above the title. Type it as dd-mm-yyyy, or click the
+  calendar icon to pick a day from a month view.
 - **Mood** — a short mood label.
 - **Body** — markdown (see [§10](#10-markdown-reference)).
 - **Summary** — a one-line summary (can be AI-generated; see [§14](#14-ai-writing-assistant)).
@@ -141,10 +149,10 @@ Journal entries are **date-bound** (one per day, by default).
 - **Media** — attach images/audio/video/documents (see [§13](#13-media--attachments)).
 
 ### Saving
-- Press **`Ctrl+S`** or click **Save**. A status indicator shows when a save is in
-  progress/complete.
-- Journal entries save on demand and on navigate. **Notes** use manual save
-  (see [§5](#5-notes-mode)).
+- Journal entries save automatically a couple of seconds after you stop typing (the
+  interval is in Settings), and when you switch entries. Press **`Ctrl+S`** to save
+  immediately. A status indicator shows when a save is in progress or complete.
+- **Notes** autosave too (see [§5](#5-notes-mode)).
 
 ### Formatting toolbar
 Bold, italic, strikethrough, inline code, code block, link, headings, bullet/numbered
@@ -338,7 +346,8 @@ Templates pre-fill new entries with structured markdown.
 - **Apply** — when creating an entry, pick a template to pre-fill; for an existing
   entry, applying a template appends its content.
 - **Default template** — set in **Settings → Appearance** so every new entry starts
-  with that template.
+  with that template. With **None** (the default), new entries start blank and show a
+  **Start from a template** button.
 
 ---
 
@@ -713,6 +722,8 @@ Open from the sidebar (gear icon). Tabs:
 
 | Action | Shortcut |
 |---|---|
+| New journal entry (today) | `Ctrl+N` (desktop app; browsers keep it for a new window) |
+| New note | `Ctrl+Shift+N` (desktop app) |
 | Global search palette | `Ctrl+K` (outside a text field) |
 | Inline code (while typing in the editor) | `Ctrl+K` |
 | Screen snip (desktop, in Notes) | `Ctrl+Shift+S` |
