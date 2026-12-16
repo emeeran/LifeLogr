@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.26.2] — 2026-12-16
+
 ### Fixed
 - **Phone sync no longer fails on tagged notes.** Once a note with a `#tag` synced from
   the desktop, every sync stopped with "table note_tags has no column named
