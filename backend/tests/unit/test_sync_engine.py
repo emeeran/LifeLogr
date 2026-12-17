@@ -236,8 +236,8 @@ async def test_push_applied_returns_desktop_stamp_for_the_next_base(db_session):
 
     updated = await sync_service.push(db_session, [{**edit, "base_updated_at": stamp}])
     assert updated[0]["status"] == "applied"
-    assert updated[0]["updated_at"] >= stamp, "updates echo their stamp too"
     await db_session.refresh(row)
+    assert updated[0]["updated_at"] == str(row.updated_at), "updates echo their stored stamp"
     assert row.title == "phone moved"
     assert str(row.entry_date) == "2026-12-12"
 

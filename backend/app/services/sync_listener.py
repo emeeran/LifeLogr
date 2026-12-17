@@ -90,7 +90,7 @@ class SyncListener:
         }
 
     def start(self, host: str | None = None, port: int | None = None) -> None:
-        if self.running:
+        if self.running or self.starting:
             return
         bound_host = host or self._lan_ip() or "0.0.0.0"
         bound_port = port or settings.SYNC_LISTENER_PORT
@@ -160,9 +160,11 @@ def ensure_sync_listener() -> None:
     """Toggle the listener to match the settings flag (called on startup +
     from the settings PATCH path)."""
     if settings.ALLOW_DEVICE_SYNC:
-        if not _listener.running:
+        if not (_listener.running or _listener.starting):
             _listener.start()
-    elif _listener.running:
+    elif _listener.running or _listener.starting:
+        # A disable that lands while a start is still binding must stop it
+        # too, or the thread binds afterwards and serves with sync off.
         _listener.stop()
 
 

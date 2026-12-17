@@ -5,7 +5,7 @@
 // Module-level state on purpose: Today, Timeline and Calendar are separate
 // routes, and swiping back to a month just seen should not refetch it.
 // `entries.lastUpdated` (bumped on every save/delete) drops the cache.
-import { reactive, ref, watch } from 'vue'
+import { effectScope, reactive, ref, watch, type EffectScope } from 'vue'
 import { entriesApi } from '../../../api/entries'
 import { mediaApi } from '../../../api/media'
 import { useEntriesStore } from '../../../stores/entries'
@@ -27,7 +27,12 @@ const months = reactive(new Map<string, MonthSlot>())
 const inflight = new Map<string, Promise<void>>()
 const thumbs = reactive(new Map<number, string | null>())
 let generation = 0
-let watching = false
+// The cache-dropping watcher lives in a detached scope: created inside the
+// first view's setup it would stop when that view unmounts, and every later
+// save would leave the cache stale. Re-created only for a new store
+// instance (a fresh Pinia, as in tests).
+let watchedStore: ReturnType<typeof useEntriesStore> | null = null
+let watchScope: EffectScope | null = null
 /** Reactive twin of `generation`: views that keep months on screen watch it
  *  to refetch after a save/delete dropped the cache (see keepMonthsLoaded). */
 const version = ref(0)
@@ -70,9 +75,11 @@ export function useJournalData() {
   const entries = useEntriesStore()
   const ui = useUiStore()
 
-  if (!watching) {
-    watching = true
-    watch(() => entries.lastUpdated, invalidate)
+  if (watchedStore !== entries) {
+    watchScope?.stop()
+    watchedStore = entries
+    watchScope = effectScope(true)
+    watchScope.run(() => watch(() => entries.lastUpdated, invalidate))
   }
 
   /** Fetch a month once (deduped); a no-op when cached or in flight. */

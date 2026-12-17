@@ -256,6 +256,8 @@ class TestEnsureToggle:
     """ensure_sync_listener drives the module singleton off the settings flag."""
 
     class _StubListener:
+        starting = False
+
         def __init__(self) -> None:
             self.calls: list[str] = []
 

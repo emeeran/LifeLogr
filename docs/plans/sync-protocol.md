@@ -127,7 +127,15 @@ envelope** — the LAN listener serves nothing else.
 }
 ```
 
-→ `{"results": [{"uuid": "…", "status": "applied|conflict|duplicate", "id_map": {…}}]}`
+→ `{"results": [{"uuid": "…", "status": "applied|conflict|duplicate", "id_map": {…}, "updated_at": "YYYY-MM-DD HH:MM:SS"}]}`
+
+`updated_at` (on `applied`) is the desktop row's stamp after the op. The
+phone adopts it as the row's `updated_at` and as the `base_updated_at` of
+any op for the same row queued behind it; otherwise the phone's next edit
+carries its own (older, or skewed) local clock as the base and comes back
+as a false conflict. Older desktops omit it; phones then keep their local
+stamp. A pull that returns a row no newer than a pending op's base is the
+phone's own last-pushed version and must not overwrite the pending edit.
 
 Conflict policy (PRD §5.2):
 * Field groups: `content` (body/mood/summary), `meta` (title/entry_date),
@@ -137,8 +145,11 @@ Conflict policy (PRD §5.2):
   LWW by `updated_at`, **loser preserved as a merge marker** on the phone
   (`merge_markers` row, both bodies kept) — resolvable in Sync activity
   (FR-22), never a silent overwrite.
-* `create` with an existing uuid → `duplicate` + `id_map` (create-wins;
-  phone adopts the desktop id mapping).
+* `create` with an existing uuid (a retried create whose answer was lost)
+  is applied as an update with the op's base, plus `id_map`. The phone gives
+  such a create, and every op queued behind it, its local pre-pull stamp as
+  the base once a pull shows the row exists, so a desktop edit made in
+  between raises a conflict instead of being overwritten.
 
 ### Media transfer (FR-20)
 

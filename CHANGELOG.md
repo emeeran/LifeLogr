@@ -21,6 +21,10 @@ offline at any time.
   switched tabs.
 - **Turning on device sync no longer reports a false failure.** Settings → Devices said
   the listener "failed to start" every time, though it was running a moment later.
+- **A sync no longer undoes a phone edit when the desktop clock runs ahead.** The
+  phone's own last-sent version coming back from the desktop could replace a newer,
+  unsent edit.
+- **Turning device sync off while it is still starting now stops it.**
 
 ## [0.28.0] — 2026-12-17
 

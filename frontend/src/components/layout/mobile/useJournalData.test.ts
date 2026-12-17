@@ -8,6 +8,7 @@ vi.mock('../../../api/entries', () => ({ entriesApi: { list: (p: never) => list(
 vi.mock('../../../api/media', () => ({ mediaApi: { listByEntry: vi.fn(), thumbUrl: vi.fn() } }))
 
 import { MONTH_PAGE, useJournalData } from './useJournalData'
+import { useEntriesStore } from '../../../stores/entries'
 
 function item(id: number, day = 1): EntryListItem {
   return {
@@ -80,5 +81,20 @@ describe('useJournalData month loading', () => {
     await vi.waitFor(() => expect(j.monthSlot(2026, 12)?.items).toHaveLength(3))
     expect(list).toHaveBeenCalledTimes(2)
     scope.stop()
+  })
+
+  it('a save still drops the cache after the first view unmounted', async () => {
+    serve(1)
+    const first = effectScope()
+    first.run(() => useJournalData()) // the first view to use the cache...
+    first.stop() // ...unmounts
+    const j = useJournalData()
+    await j.ensureMonth(2026, 12)
+    expect(j.monthSlot(2026, 12)).toBeDefined()
+
+    useEntriesStore().refreshAll()
+    useEntriesStore().refreshAll() // same millisecond: still a change
+    await nextTick()
+    expect(j.monthSlot(2026, 12)).toBeUndefined()
   })
 })

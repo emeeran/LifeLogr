@@ -52,14 +52,20 @@ def _settings_file() -> Path:
     return Path(settings.DATA_DIR) / ".runtime-settings.json"
 
 
-def persist_runtime_settings() -> None:
-    """Write current mutable settings to disk so they survive restarts."""
+def persist_runtime_settings() -> bool:
+    """Write current mutable settings to disk so they survive restarts.
+
+    Returns False (after logging) when the write fails, so a caller can say
+    the change only holds until restart.
+    """
     data = {name: getattr(settings, name) for name in PERSISTED_SETTING_FIELDS}
     try:
         Path(settings.DATA_DIR).mkdir(parents=True, exist_ok=True)
         _settings_file().write_text(json.dumps(data, indent=2))
     except Exception:
         logger.warning("Failed to persist settings", exc_info=True)
+        return False
+    return True
 
 
 def load_runtime_settings() -> None:

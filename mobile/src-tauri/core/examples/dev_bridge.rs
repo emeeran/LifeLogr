@@ -9,15 +9,20 @@
 //! desktop backend too.
 //!
 //! Dev/test only — binds 127.0.0.1, never ships in the APK (examples are not
-//! built into the shell).
+//! built into the shell). Loopback alone does not authenticate a browser
+//! page, so every call must carry the per-run token the bridge prints at
+//! start (`X-Bridge-Token`), and CORS admits only the one dev origin given
+//! on the command line; request bodies are capped.
 //!
 //! ```sh
-//! cargo run --example dev_bridge -- /tmp/phone.db 8899
+//! cargo run --example dev_bridge -- /tmp/phone.db 8899 http://127.0.0.1:5173
 //! ```
-//! Page shim (Playwright `addInitScript`, before the app loads):
+//! Page shim (Playwright `addInitScript`, before the app loads; TOKEN is
+//! the value the bridge printed):
 //! ```js
 //! window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
 //!   const r = await fetch('http://127.0.0.1:8899/invoke', { method: 'POST',
+//!     headers: { 'Content-Type': 'application/json', 'X-Bridge-Token': TOKEN },
 //!     body: JSON.stringify({ cmd, args: args ?? {} }) })
 //!   const body = await r.json(); if (!r.ok) throw body; return body } }
 //! ```
@@ -30,6 +35,20 @@ use std::time::Duration;
 use lifelogr_mobile_core::sync::transport::{BinaryReply, SyncTransport};
 use lifelogr_mobile_core::{commands, sync, Store};
 use serde_json::{json, Value};
+
+/// Largest request body accepted (phone captures travel as base64 JSON).
+const MAX_BODY: usize = 64 * 1024 * 1024;
+/// Longest request or header line, and the most header lines, accepted.
+const MAX_LINE: u64 = 8 * 1024;
+const MAX_HEADERS: usize = 100;
+
+struct Bridge<'a> {
+    store: &'a Store,
+    transport: &'a Http,
+    media_dir: &'a std::path::Path,
+    origin: String,
+    token: String,
+}
 
 struct Http(reqwest::blocking::Client);
 
@@ -82,8 +101,12 @@ impl SyncTransport for Http {
 
 fn main() {
     let mut argv = std::env::args().skip(1);
-    let db = PathBuf::from(argv.next().expect("usage: dev_bridge <db-path> [port]"));
+    let usage = "usage: dev_bridge <db-path> [port] [allowed-origin]";
+    let db = PathBuf::from(argv.next().expect(usage));
     let port: u16 = argv.next().map_or(8899, |p| p.parse().expect("port"));
+    let origin = argv
+        .next()
+        .unwrap_or_else(|| "http://127.0.0.1:5173".to_string());
     let media_dir = db.with_extension("media");
     std::fs::create_dir_all(&media_dir).expect("media dir");
     let store = Store::open(&db).expect("phone store opens");
@@ -93,39 +116,96 @@ fn main() {
             .build()
             .expect("client"),
     );
+    let mut raw = [0u8; 16];
+    getrandom::getrandom(&mut raw).expect("random token");
+    let bridge = Bridge {
+        store: &store,
+        transport: &transport,
+        media_dir: &media_dir,
+        origin,
+        token: hex::encode(raw),
+    };
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
-    eprintln!("dev_bridge: {} on http://127.0.0.1:{port}", db.display());
+    eprintln!(
+        "dev_bridge: {} on http://127.0.0.1:{port} for {}",
+        db.display(),
+        bridge.origin
+    );
+    eprintln!("dev_bridge: token {}", bridge.token);
     for stream in listener.incoming().flatten() {
-        if let Err(e) = serve(stream, &store, &transport, &media_dir) {
+        if let Err(e) = serve(stream, &bridge) {
             eprintln!("dev_bridge: {e}");
         }
     }
 }
 
-fn serve(
-    mut stream: TcpStream,
-    store: &Store,
-    transport: &Http,
-    media_dir: &std::path::Path,
-) -> std::io::Result<()> {
+fn read_line_capped(reader: &mut BufReader<TcpStream>) -> std::io::Result<String> {
+    let mut line = String::new();
+    reader.by_ref().take(MAX_LINE).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(std::io::Error::other("request line too long"));
+    }
+    Ok(line)
+}
+
+fn serve(mut stream: TcpStream, bridge: &Bridge) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    reader.read_line(&mut request_line)?;
+    let request_line = read_line_capped(&mut reader)?;
     let mut len = 0usize;
-    loop {
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
+    let mut origin: Option<String> = None;
+    let mut token: Option<String> = None;
+    let mut done = false;
+    for _ in 0..MAX_HEADERS {
+        let line = read_line_capped(&mut reader)?;
         if line.trim().is_empty() {
+            done = true;
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
+            let v = v.trim().to_string();
             if k.eq_ignore_ascii_case("content-length") {
-                len = v.trim().parse().unwrap_or(0);
+                len = v.parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("origin") {
+                origin = Some(v);
+            } else if k.eq_ignore_ascii_case("x-bridge-token") {
+                token = Some(v);
             }
         }
     }
+    if !done {
+        return reply(
+            &mut stream,
+            &bridge.origin,
+            431,
+            r#"{"detail":"too many headers"}"#,
+        );
+    }
     if request_line.starts_with("OPTIONS") {
-        return reply(&mut stream, 204, "");
+        return reply(&mut stream, &bridge.origin, 204, "");
+    }
+    if origin.is_some_and(|o| o != bridge.origin) {
+        return reply(
+            &mut stream,
+            &bridge.origin,
+            403,
+            r#"{"detail":"origin not allowed"}"#,
+        );
+    }
+    if token.as_deref() != Some(bridge.token.as_str()) {
+        return reply(
+            &mut stream,
+            &bridge.origin,
+            401,
+            r#"{"detail":"bad bridge token"}"#,
+        );
+    }
+    if len > MAX_BODY {
+        return reply(
+            &mut stream,
+            &bridge.origin,
+            413,
+            r#"{"detail":"body too large"}"#,
+        );
     }
     let mut body = vec![0; len];
     reader.read_exact(&mut body)?;
@@ -133,25 +213,32 @@ fn serve(
     let cmd = req["cmd"].as_str().unwrap_or_default();
     let args = req.get("args").cloned().unwrap_or(json!({}));
     let result = if sync::COMMANDS.contains(&cmd) {
-        sync::dispatch(store, transport, Some(media_dir), cmd, &args)
+        sync::dispatch(
+            bridge.store,
+            bridge.transport,
+            Some(bridge.media_dir),
+            cmd,
+            &args,
+        )
     } else {
-        commands::dispatch(store, cmd, &args)
+        commands::dispatch(bridge.store, cmd, &args)
     };
     match result {
-        Ok(v) => reply(&mut stream, 200, &v.to_string()),
+        Ok(v) => reply(&mut stream, &bridge.origin, 200, &v.to_string()),
         Err(e) => {
             eprintln!("dev_bridge: {cmd} → {} {}", e.status, e.detail);
             let status = u16::try_from(e.status).unwrap_or(500);
-            reply(&mut stream, status, &json!(e).to_string())
+            reply(&mut stream, &bridge.origin, status, &json!(e).to_string())
         }
     }
 }
 
-fn reply(stream: &mut TcpStream, status: u16, body: &str) -> std::io::Result<()> {
+fn reply(stream: &mut TcpStream, origin: &str, status: u16, body: &str) -> std::io::Result<()> {
     write!(
         stream,
         "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-         Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\n\
+         Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n\
+         Access-Control-Allow-Headers: content-type, x-bridge-token\r\n\
          Access-Control-Allow-Methods: POST, OPTIONS\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()

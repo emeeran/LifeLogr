@@ -111,9 +111,66 @@ async def test_device_sync_toggle_reports_the_bind_outcome_not_the_launch(
     assert body["listener_running"] is True
     assert body["detail"] == "Sync listener is running."
 
-    got = (await client.get("/api/v1/settings/device-sync")).json()
-    assert got["persisted"] is True, "the GET agrees the toggle is persisted"
     settings.ALLOW_DEVICE_SYNC = False
+
+
+async def test_device_sync_toggle_reports_a_failed_settings_write(
+    client: AsyncClient, monkeypatch
+) -> None:
+    """A settings file that cannot be written must not read as persisted."""
+    import app.routers.settings as settings_router
+    import app.services.sync_listener as listener_mod
+
+    monkeypatch.setattr(listener_mod, "ensure_sync_listener", lambda: None)
+    monkeypatch.setattr(settings_router, "persist_runtime_settings", lambda: False)
+    r = await client.put("/api/v1/settings/device-sync", json={"enabled": True})
+    assert r.json()["persisted"] is False
+    settings.ALLOW_DEVICE_SYNC = False
+
+
+async def test_device_sync_slow_start_reads_as_starting_not_failed(
+    client: AsyncClient, _isolated_data_dir: Path, monkeypatch
+) -> None:
+    import app.services.sync_listener as listener_mod
+
+    async def no_wait(timeout: float = 5.0) -> None:
+        return None
+
+    monkeypatch.setattr(listener_mod, "ensure_sync_listener", lambda: None)
+    monkeypatch.setattr(listener_mod, "wait_listener_settled", no_wait)
+    monkeypatch.setattr(listener_mod, "listener_starting", lambda: True)
+    monkeypatch.setattr(
+        listener_mod,
+        "sync_status",
+        lambda: {"enabled": True, "running": False, "host": "192.0.2.1", "port": 18766},
+    )
+    body = (await client.put("/api/v1/settings/device-sync", json={"enabled": True})).json()
+    assert body["listener_running"] is False
+    assert body["detail"] == "Sync listener is still starting."
+    settings.ALLOW_DEVICE_SYNC = False
+
+
+def test_disable_stops_a_listener_that_is_still_binding(monkeypatch) -> None:
+    """Enable then disable before the bind: the start must be cancelled, or
+    the thread binds afterwards and serves sync with the flag off."""
+    import app.services.sync_listener as listener_mod
+
+    calls: list[str] = []
+
+    class Fake:
+        running = False
+        starting = True
+
+        def start(self) -> None:
+            calls.append("start")
+
+        def stop(self) -> None:
+            calls.append("stop")
+
+    monkeypatch.setattr(listener_mod, "_listener", Fake())
+    monkeypatch.setattr(settings, "ALLOW_DEVICE_SYNC", False)
+    listener_mod.ensure_sync_listener()
+    assert calls == ["stop"]
 
 
 async def test_pair_pending_empty_is_404(client: AsyncClient) -> None:

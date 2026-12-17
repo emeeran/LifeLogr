@@ -377,21 +377,23 @@ async def get_device_sync() -> dict[str, Any]:
     (port taken, no LAN address) leaves the flag on but the listener dead —
     the panel surfaces that instead of pretending sync is reachable.
     """
-    from app.services.sync_listener import listener_running
+    from app.services.sync_listener import listener_running, listener_starting
 
     running = listener_running()
     return {
         "enabled": settings.ALLOW_DEVICE_SYNC,
         "listener_running": running,
-        # The PUT persists the flag to the runtime settings file.
-        "persisted": True,
-        "detail": _device_sync_detail(settings.ALLOW_DEVICE_SYNC, running),
+        "detail": _device_sync_detail(
+            settings.ALLOW_DEVICE_SYNC, running, starting=listener_starting()
+        ),
     }
 
 
-def _device_sync_detail(enabled: bool, running: bool) -> str:
+def _device_sync_detail(enabled: bool, running: bool, *, starting: bool = False) -> str:
     if running:
         return "Sync listener is running."
+    if enabled and starting:
+        return "Sync listener is still starting."
     if enabled:
         return "The listener is ENABLED but not running — check the logs (LAN address/port bind failure)."
     return "Sync listener is off."
@@ -406,22 +408,25 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     """
     from app.services.sync_listener import (
         ensure_sync_listener,
+        listener_starting,
         sync_status,
         wait_listener_settled,
     )
 
     settings.ALLOW_DEVICE_SYNC = bool(data.get("enabled"))
     ensure_sync_listener()
-    persist_runtime_settings()
+    persisted = persist_runtime_settings()
     # start() only launches the server thread; report the bind outcome, not
-    # the instant before it.
+    # the instant before it. A start slower than the wait reads as
+    # "still starting", never as a bind failure.
     await wait_listener_settled()
     status = sync_status()
+    starting = listener_starting()
     # One response serves both settings surfaces: the newer Sync tab reads
     # running/host/port, the older Devices panel reads listener_running/detail.
     return {
         **status,
-        "persisted": True,
+        "persisted": persisted,
         "listener_running": status["running"],
-        "detail": _device_sync_detail(status["enabled"], status["running"]),
+        "detail": _device_sync_detail(status["enabled"], status["running"], starting=starting),
     }
