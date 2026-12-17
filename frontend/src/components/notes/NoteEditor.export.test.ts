@@ -24,7 +24,7 @@ vi.mock('../../api/notes', () => ({
   },
 }))
 vi.mock('../../api/ai', async () => {
-  const { makeAiMocks } = await import('../../test-utils/apiMocks')
+  const { makeAiMocks } = await import('../../test/apiMocks')
   return makeAiMocks()
 })
 vi.mock('../../api/media', () => ({

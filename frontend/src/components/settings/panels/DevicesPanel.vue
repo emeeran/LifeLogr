@@ -10,7 +10,7 @@ import ToggleSwitch from '../shared/ToggleSwitch.vue'
 import { errorMessage } from '../../../utils/errorMessage'
 
 /**
- * Devices (mobile sync, docs/plans/sync-protocol.md): the LAN listener
+ * Devices (mobile sync, docs/design/sync-protocol.md): the LAN listener
  * toggle, the pairing window (6-digit code the phone confirms with its
  * PBKDF2 proof), and the paired-device list with immediate revocation.
  * Desktop-only surface — the phone manages its side of the pairing.

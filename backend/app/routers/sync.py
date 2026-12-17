@@ -261,7 +261,7 @@ async def media_pull(
     Enveloped JSON can't carry megabytes efficiently, so media pulls
     authenticate with HMAC(P, "media:{uuid}:{session_id}") headers instead —
     same secret, binary-safe transport (documented deviation,
-    docs/plans/sync-protocol.md §media).
+    docs/design/sync-protocol.md §media).
     """
     from app.models.media import Media as MediaModel
 

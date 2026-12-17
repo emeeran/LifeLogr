@@ -116,7 +116,7 @@ config for the Kotlin wrapper.
 
 ## Sync engine (Phase E)
 
-The phone half of `docs/plans/sync-protocol.md` lives in
+The phone half of `docs/design/sync-protocol.md` lives in
 `src-tauri/core/src/sync/`:
 
 | Module | Owns |

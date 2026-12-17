@@ -276,7 +276,7 @@ class Settings(BaseSettings):
     # the real port at start (18765, falling back to 8000-8019), which is why
     # the Host guard in main.py checks the hostname only.
     BIND_PORT: int = Field(default=18765, gt=0, le=65535)
-    # Device-sync LAN listener (D4, docs/plans/sync-protocol.md): OFF by
+    # Device-sync LAN listener (D4, docs/design/sync-protocol.md): OFF by
     # default — the app must not expose extra surfaces. When on,
     # a second uvicorn serves ONLY /api/v1/sync/* on the LAN interface
     # (every route requires an open E2EE session envelope).

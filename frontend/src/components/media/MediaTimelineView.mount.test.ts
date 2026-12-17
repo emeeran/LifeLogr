@@ -7,7 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
  */
 
 vi.mock('../../api/media', async () => {
-  const { makeMediaApiMock } = await import('../../test-utils/apiMocks')
+  const { makeMediaApiMock } = await import('../../test/apiMocks')
   return { mediaApi: makeMediaApiMock() }
 })
 

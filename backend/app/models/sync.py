@@ -1,7 +1,7 @@
 """Mobile-sync models: paired devices + hard-delete tombstones.
 
 `SyncDevice` stores the PAKE-derived verifier (never the pairing code —
-docs/plans/sync-protocol.md §1). `SyncTombstone` is populated by SQL triggers
+docs/design/sync-protocol.md §1). `SyncTombstone` is populated by SQL triggers
 on the hard-delete paths (media, voice_recordings, tags, entry_tags,
 note_tags, note_media — the tables with no soft delete) plus explicit writes
 in purge endpoints, so phone-side deletions propagate (FR-21).

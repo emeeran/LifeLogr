@@ -1,7 +1,7 @@
 //! Pull-apply: upsert desktop rows into the phone store, uuid-keyed, in
 //! dependency order, with desktop-int → local-id FK resolution.
 //!
-//! The protocol's invariants (docs/plans/sync-protocol.md §3 Changes):
+//! The protocol's invariants (docs/design/sync-protocol.md §3 Changes):
 //! * application is **idempotent by uuid** — kill-mid-pull re-pulls the same
 //!   window safely;
 //! * rows are applied **LWW by `updated_at`**: a row whose remote timestamp

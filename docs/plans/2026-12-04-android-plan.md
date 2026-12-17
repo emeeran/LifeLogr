@@ -2,7 +2,7 @@
 
 **Status:** Active · 2026-12-04 · Owner: Meeran
 **Relation to prior docs:** keeps the architecture and FR numbering of
-`docs/plans/PRD-mobile.md` and `docs/plans/sync-protocol.md`; re-scopes the
+`docs/plans/PRD-mobile.md` and `docs/design/sync-protocol.md`; re-scopes the
 PRD's v1 non-goals (N1–N4) into a ranked **parity track** so the Android app
 retains as much of the desktop feature surface as the platform allows.
 **Phase A is complete** (see §5 — this plan and the sync coverage landed
@@ -40,7 +40,7 @@ Verified at v0.21.2 (2026-12-04):
 | Piece | Where | State |
 |---|---|---|
 | Mobile PRD | `docs/plans/PRD-mobile.md` | Complete: Option D architecture, FR/N numbering, M0–M6 milestones |
-| Sync protocol contract | `docs/plans/sync-protocol.md` | v1 implemented desktop-side (PBKDF2-fallback pairing) |
+| Sync protocol contract | `docs/design/sync-protocol.md` | v1 implemented desktop-side (PBKDF2-fallback pairing) |
 | Desktop sync backend | `backend/app/routers/sync.py` — pairing, session, `secret/media`, `changes`, `push`, media manifest/pull/push, bootstrap, devices, revoke | **Live** (keyset-cursor pull fixed in 0.21.x) |
 | Sync entities + envelope crypto | `backend/app/services/sync_service.py` (`_SYNC_TABLES`; AES-256-GCM envelope, PBKDF2-HMAC-SHA256 600k pairing) | Live — Phase A extended the entity set (§5) |
 | LAN listener | `backend/app/services/sync_listener.py` (uvicorn on the LAN IP, `/sync/*` only) | Live, toggle-gated (`PUT /settings/device-sync`) |
@@ -192,7 +192,7 @@ runs parallel with E after C; F after E; G after E+F.
 - [x] **A3** `docs/schema/mobile-store.sql` refreshed: stale `reminders`
   dropped; `events`/`tasks`/`entry_events`/`entry_prompts`/
   `entry_sentiments` added with the keyset indexes.
-- [x] **A4** `docs/plans/sync-protocol.md` entity list updated;
+- [x] **A4** `docs/design/sync-protocol.md` entity list updated;
   `AGENTS.md` gained the registry-driven sync-entity conventions.
 - [x] **A5** `POST /sync/media/push`: chunked, resumable, sha256-verified
   phone→desktop media through the ordinary `MediaService.upload` pipeline

@@ -325,7 +325,7 @@ after the DB commit. Any new delete path must follow the same order.
 ### Device sync
 
 `app/services/sync_service.py` implements the desktop side of the mobile protocol
-(design: `docs/plans/sync-protocol.md`). Pulls are keyset-paginated with the
+(design: `docs/design/sync-protocol.md`). Pulls are keyset-paginated with the
 cursor `"<updated_at>|<key[,key…]>"`; deletes travel as tombstones. Schema v7 added
 the `updated_at` columns and keyset indexes required by the cursor. Calendar
 events and Tasks are retired sync entities: older phones that still ask for
@@ -633,7 +633,7 @@ follow [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 | Slow or stuck UI actions | Job progress (`GET /api/v1/jobs/{id}`), network panel |
 | Renderer crash / blank panel | Console; client errors are POSTed to `/api/v1/system/client-errors` |
 | DB inspection | `sqlite3 {DATA_DIR}/lifelogr.db` (read-only while the app runs) |
-| Sync issues | `ALLOW_DEVICE_SYNC`, `/sync/*` envelope errors, `docs/plans/sync-protocol.md` |
+| Sync issues | `ALLOW_DEVICE_SYNC`, `/sync/*` envelope errors, `docs/design/sync-protocol.md` |
 | Version/doc gate failures | `make check-version`, `make docs-check` |
 
 Practical notes:
@@ -745,8 +745,9 @@ Report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
 | `docs/DEVELOPER_HANDBOOK.md` | Developers | Setup, recipes, workflows (this file) |
 | `docs/RELEASE_PROCESS.md` | Maintainers | Release checklist |
 | `docs/SECURITY.md` | Everyone | Security policy/contact |
-| `docs/design/` | Developers | Design notes for cross-cutting features |
-| `docs/plans/` | Maintainers | Roadmaps, PRDs, protocol specs |
+| `docs/design/` | Developers | Design notes and protocol specs (media encryption, sync protocol) |
+| `docs/schema/` | Developers | Phone store schema (`mobile-store.sql`), kept in lockstep with `_SYNC_TABLES` |
+| `docs/plans/` | Maintainers | Roadmaps and PRDs |
 | `CHANGELOG.md` | Everyone (ships in app) | Every user-visible change |
 
 Documentation gates: `make docs-check` (version strings) and `make check-version`.

@@ -1,7 +1,7 @@
 import { request } from './client'
 
 /** Device sync (Settings → Devices): the desktop side of the mobile pairing
- *  contract (docs/plans/sync-protocol.md). The LAN listener serves only
+ *  contract (docs/design/sync-protocol.md). The LAN listener serves only
  *  /api/v1/sync/* behind an E2E-encrypted session; this module manages the
  *  paired-device registry from the desktop UI. */
 

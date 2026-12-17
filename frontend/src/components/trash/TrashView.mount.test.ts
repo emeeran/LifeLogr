@@ -44,12 +44,12 @@ const trashMock = vi.fn(async () => ({
 }))
 
 vi.mock('../../api/entries', async () => {
-  const { makeEntriesApiMock } = await import('../../test-utils/apiMocks')
+  const { makeEntriesApiMock } = await import('../../test/apiMocks')
   return { entriesApi: makeEntriesApiMock({ trash: trashMock }) }
 })
 
 vi.mock('../../api/media', async () => {
-  const { makeMediaApiMock } = await import('../../test-utils/apiMocks')
+  const { makeMediaApiMock } = await import('../../test/apiMocks')
   return { mediaApi: makeMediaApiMock() }
 })
 

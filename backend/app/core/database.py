@@ -995,7 +995,7 @@ async def _migrate_schema(conn: Any) -> None:
         await conn.execute(text("ALTER TABLE entries ADD COLUMN template_id INTEGER NULL"))
         await _backfill_entry_templates(conn)
 
-    # Sync identity (mobile sync, docs/plans/sync-protocol.md §2): uuid on
+    # Sync identity (mobile sync, docs/design/sync-protocol.md §2): uuid on
     # every synced table + timestamps on tags (the pull cursor needs them;
     # tags never had either). The column may already exist via create_all
     # (the models declare it) — so the NULL backfill runs on EVERY boot:

@@ -1,7 +1,7 @@
 # LifeLogr Sync Protocol (v1 draft)
 
 Status: v1 implemented desktop-side (PBKDF2-fallback pairing, as approved) ·
-2026-11-20 · PRD M2 contract (`mobile/PRD-mobile.md` §7.5–7.6). Phase A
+2026-11-20 · PRD M2 contract (`docs/plans/PRD-mobile.md` §7.5–7.6). Phase A
 (2026-12-04) extended the pull set to Calendar events, tasks and the
 enrichment mirrors, and implemented `POST /sync/media/push` (phone →
 desktop media with arrival OCR) — see `docs/plans/2026-12-04-android-plan.md`.

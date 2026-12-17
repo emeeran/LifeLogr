@@ -33,9 +33,8 @@ const activeTagName = computed(() => {
 
 const todayStr = computed(() => todayIsoKey())
 
-// Tag-filter dropdown dismissal — the codebase's popover pattern
-// (NoteColorPicker / FolderMovePicker): document listeners registered while
-// the menu is open, removed on close/unmount, outside clicks and Escape
+// Tag-filter dropdown dismissal — the usual popover pattern: document
+// listeners registered while the menu is open, removed on close/unmount, outside clicks and Escape
 // close it. The panel's own `@click.stop` only stops bubbling; without these,
 // the dropdown never closed on outside click or Esc.
 function onTagMenuPointer(e: Event) {
