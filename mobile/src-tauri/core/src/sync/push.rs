@@ -86,7 +86,11 @@ pub fn enqueue_outbox(
 }
 
 /// Ship every queued op to the desktop. Returns the number of ops applied.
-pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError> {
+///
+/// Ops for `held` entities (their pull failed or was skipped this run) stay
+/// queued for the next run.
+pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result<u64, WireError> {
+    let held_json = serde_json::to_string(held).unwrap_or_else(|_| "[]".to_string());
     let mut pushed = 0u64;
     loop {
         // Read the batch (and drop the store lock before network I/O).
@@ -95,20 +99,25 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
             let mut stmt = conn
                 .prepare(
                     "SELECT id, entity, op, local_id, payload, base_updated_at \
-                     FROM sync_outbox WHERE attempts < ?1 ORDER BY id LIMIT ?2",
+                     FROM sync_outbox WHERE attempts < ?1 \
+                     AND entity NOT IN (SELECT value FROM json_each(?3)) \
+                     ORDER BY id LIMIT ?2",
                 )
                 .map_err(WireError::from)?;
             let mapped = stmt
-                .query_map(rusqlite::params![REJECT_PARK_ATTEMPTS, BATCH], |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                    ))
-                })
+                .query_map(
+                    rusqlite::params![REJECT_PARK_ATTEMPTS, BATCH, held_json],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
+                )
                 .map_err(WireError::from)?;
             mapped.filter_map(Result::ok).collect()
         };

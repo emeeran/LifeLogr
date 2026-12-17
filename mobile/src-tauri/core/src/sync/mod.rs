@@ -447,7 +447,10 @@ fn run_now(
         // entity that did not bootstrap keeps its empty cursor and re-pulls.
         bootstrap(store, &mut engine)?
     };
-    let pushed = push::drain(store, &mut engine)?;
+    // Ops for an entity whose pull failed this run wait for the next run:
+    // the pull is what rebases a lost create's queued ops (apply.rs
+    // guard_pending_edits) and shields pending edits from their own echo.
+    let pushed = push::drain(store, &mut engine, &skipped)?;
     // Phone captures go up after the drain: their entry/note must already
     // exist on the desktop.
     let media_pushed = upload::push_pending(store, &mut engine)?;
