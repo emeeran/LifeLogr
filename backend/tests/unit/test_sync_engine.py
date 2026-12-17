@@ -193,6 +193,55 @@ async def test_push_conflicts_when_desktop_edited_since_base(db_session):
     assert results[0]["status"] == "conflict"
 
 
+async def test_push_applied_returns_desktop_stamp_for_the_next_base(db_session):
+    """An applied op echoes the row's NEW desktop ``updated_at``; the phone
+    adopts it as the base of its next edit, which must then apply — not come
+    back as a false conflict against the phone's own previous push (found by
+    the live phone↔desktop e2e: create on the phone, sync, edit again)."""
+    from app.models.entry import Entry
+
+    created = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "entries",
+                "op": "create",
+                "uuid": "entry-stamp-uuid",
+                "field_group": None,
+                "base_updated_at": None,
+                "data": {"entry_date": "2026-12-11", "title": "phone", "body": "b"},
+            }
+        ],
+    )
+    assert created[0]["status"] == "applied"
+    stamp = created[0]["updated_at"]
+    row = (
+        await db_session.execute(select(Entry).where(Entry.uuid == "entry-stamp-uuid"))
+    ).scalar_one()
+    assert stamp == str(row.updated_at), "the echoed stamp is the stored one"
+
+    # The phone's own clock (its local create time) is older than the
+    # desktop's stamp — that stale base is exactly what used to conflict.
+    stale = "2000-01-01 00:00:00"
+    edit = {
+        "entity": "entries",
+        "op": "update",
+        "uuid": "entry-stamp-uuid",
+        "field_group": "meta",
+        "data": {"title": "phone moved", "entry_date": "2026-12-12"},
+    }
+    assert (await sync_service.push(db_session, [{**edit, "base_updated_at": stale}]))[0][
+        "status"
+    ] == "conflict"
+
+    updated = await sync_service.push(db_session, [{**edit, "base_updated_at": stamp}])
+    assert updated[0]["status"] == "applied"
+    await db_session.refresh(row)
+    assert updated[0]["updated_at"] == str(row.updated_at), "updates echo their stored stamp"
+    assert row.title == "phone moved"
+    assert str(row.entry_date) == "2026-12-12"
+
+
 async def test_push_note_body_rederives_hashtags(db_session):
     tag = Tag(name="sync", uuid="tag-sync-uuid")
     db_session.add(tag)

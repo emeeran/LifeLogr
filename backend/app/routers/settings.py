@@ -81,6 +81,7 @@ class DeviceSyncSettings(BaseModel):
 
     enabled: bool
     running: bool
+    starting: bool = False
     host: str
     port: int
 
@@ -377,14 +378,27 @@ async def get_device_sync() -> dict[str, Any]:
     (port taken, no LAN address) leaves the flag on but the listener dead —
     the panel surfaces that instead of pretending sync is reachable.
     """
-    from app.services.sync_listener import listener_running
+    from app.services.sync_listener import listener_running, listener_starting
 
+    # starting before running — see SyncListener.status.
+    starting = listener_starting()
+    running = listener_running()
     return {
         "enabled": settings.ALLOW_DEVICE_SYNC,
-        "listener_running": listener_running(),
-        "persisted": False,
-        "detail": "Session-scoped until the settings persistence layer gains a sync section.",
+        "listener_running": running,
+        "starting": starting,
+        "detail": _device_sync_detail(settings.ALLOW_DEVICE_SYNC, running, starting=starting),
     }
+
+
+def _device_sync_detail(enabled: bool, running: bool, *, starting: bool = False) -> str:
+    if running:
+        return "Sync listener is running."
+    if enabled and starting:
+        return "Sync listener is still starting."
+    if enabled:
+        return "The listener is ENABLED but not running — check the logs (LAN address/port bind failure)."
+    return "Sync listener is off."
 
 
 @router.put("/device-sync")
@@ -394,21 +408,27 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     The change applies immediately and is persisted to the runtime settings
     file, so the listener comes back up on the next launch.
     """
-    from app.services.sync_listener import ensure_sync_listener, sync_status
+    from app.services.sync_listener import (
+        ensure_sync_listener,
+        sync_status,
+        wait_listener_settled,
+    )
 
     settings.ALLOW_DEVICE_SYNC = bool(data.get("enabled"))
     ensure_sync_listener()
-    persist_runtime_settings()
+    persisted = persist_runtime_settings()
+    # start() only launches the server thread; report the bind outcome, not
+    # the instant before it. A start slower than the wait reads as
+    # "still starting", never as a bind failure.
+    await wait_listener_settled()
     status = sync_status()
+    starting = status.get("starting", False)
     # One response serves both settings surfaces: the newer Sync tab reads
     # running/host/port, the older Devices panel reads listener_running/detail.
     return {
         **status,
-        "persisted": True,
+        "persisted": persisted,
+        "starting": starting,
         "listener_running": status["running"],
-        "detail": (
-            "Sync listener is running."
-            if status["running"]
-            else "The listener is ENABLED but not running — check the logs (LAN address/port bind failure)."
-        ),
+        "detail": _device_sync_detail(status["enabled"], status["running"], starting=starting),
     }

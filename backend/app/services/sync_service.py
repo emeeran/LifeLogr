@@ -1120,7 +1120,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 await db.flush()
                 loaded_rows[(entity, uuid_)] = row
                 pre_batch_updated[(entity, uuid_)] = row.updated_at
-                results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
+                results.append(await _applied(db, uuid_, row))
             else:
                 results.append({"uuid": uuid_, "status": "missing"})
             continue
@@ -1188,9 +1188,29 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     {"id": row.id},
                 )
         await db.flush()
-        results.append({"uuid": uuid_, "status": "applied", "id_map": {"id": row.id}})
+        results.append(await _applied(db, uuid_, row))
     await db.commit()
     return results
+
+
+async def _applied(db: AsyncSession, uuid_: str, row: Any) -> dict[str, Any]:
+    """An ``applied`` push result carrying the row's NEW desktop ``updated_at``.
+
+    The desktop stamps its own clock on every applied op (server default /
+    onupdate), so the phone's local ``updated_at`` is now older than the
+    desktop's. Without echoing the stamp back, the phone's next edit of the
+    same row would carry that stale base and the conflict check above would
+    flag a false conflict against the phone's own previous push. The phone
+    adopts this value as its row's base. Older phones ignore the extra key.
+    """
+    await db.refresh(row, attribute_names=["updated_at"])
+    stamp = row.updated_at
+    return {
+        "uuid": uuid_,
+        "status": "applied",
+        "id_map": {"id": row.id},
+        "updated_at": stamp.isoformat(sep=" ") if isinstance(stamp, datetime) else stamp,
+    }
 
 
 # ---------------------------------------------------------------------------

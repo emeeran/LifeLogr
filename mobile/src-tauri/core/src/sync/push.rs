@@ -49,6 +49,28 @@ pub fn enqueue_outbox(
             |r| r.get(0),
         )
         .ok();
+    // Every edit queued behind a still-pending op for the same row was made
+    // on top of the phone's own pending version, so it shares that op's
+    // base: the last desktop version the phone knew (NULL behind a pending
+    // create — the desktop row doesn't exist yet, nothing can conflict).
+    // The row's own updated_at is the phone's local edit clock, which the
+    // desktop's pre-batch stamp can be newer than (clock skew, or a create
+    // applied in the same batch) — that used to raise false conflicts.
+    let pending_base: Option<Option<String>> = if op == "create" {
+        None
+    } else {
+        conn.query_row(
+            "SELECT base_updated_at FROM sync_outbox \
+             WHERE entity = ?1 AND local_id = ?2 ORDER BY id LIMIT 1",
+            rusqlite::params![entity, local_id],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    let base_updated_at = match &pending_base {
+        Some(inherited) => inherited.as_deref(),
+        None => base_updated_at,
+    };
     let payload = json!({
         "field_group": field_group,
         "uuid": uuid,
@@ -129,6 +151,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
                 match status {
                     "applied" | "duplicate" => {
                         adopt_id_map(&conn, entity, *local_id, result)?;
+                        adopt_desktop_stamp(&conn, entity, *local_id, *outbox_id, result)?;
                         dequeue(&conn, *outbox_id)?;
                         pushed += 1;
                     }
@@ -183,6 +206,50 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine) -> Result<u64, WireError
 fn dequeue(conn: &Connection, outbox_id: i64) -> Result<(), WireError> {
     conn.execute("DELETE FROM sync_outbox WHERE id = ?1", [outbox_id])
         .map_err(WireError::from)?;
+    Ok(())
+}
+
+/// Adopt the desktop's `updated_at` from an applied push result.
+///
+/// The desktop stamps its own clock when it applies an op, so after a push
+/// its row is newer than the phone's local timestamp. The phone's next edit
+/// captures its row's `updated_at` as the conflict base — left stale, that
+/// base is older than the desktop's and the edit comes back as a false
+/// conflict against the phone's own earlier push. So:
+/// * ops for the same row queued AFTER this one (the phone's own later
+///   edits, built on this version) are rebased onto the desktop's stamp;
+/// * the row itself takes the stamp when nothing newer is queued for it
+///   (a queued edit means the local row is newer — leave it, its op was
+///   just rebased).
+///
+/// Older desktops send no `updated_at`; nothing changes then.
+fn adopt_desktop_stamp(
+    conn: &Connection,
+    entity: &str,
+    local_id: i64,
+    outbox_id: i64,
+    result: &Value,
+) -> Result<(), WireError> {
+    let Some(stamp) = result.get("updated_at").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if !matches!(entity, "entries" | "notes") {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE sync_outbox SET base_updated_at = ?1 \
+         WHERE entity = ?2 AND local_id = ?3 AND id > ?4",
+        rusqlite::params![stamp, entity, local_id, outbox_id],
+    )
+    .map_err(WireError::from)?;
+    conn.execute(
+        &format!(
+            "UPDATE {entity} SET updated_at = ?1 WHERE id = ?2 AND NOT EXISTS \
+             (SELECT 1 FROM sync_outbox WHERE entity = ?3 AND local_id = ?2 AND id > ?4)"
+        ),
+        rusqlite::params![stamp, local_id, entity, outbox_id],
+    )
+    .map_err(WireError::from)?;
     Ok(())
 }
 

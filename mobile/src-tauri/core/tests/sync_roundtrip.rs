@@ -209,9 +209,24 @@ struct FakeDesktop {
     /// Finished pushes (uuid → (meta, bytes)) and the count of push calls.
     pushed_media: HashMap<String, (Value, Vec<u8>)>,
     media_push_calls: usize,
+    /// Test hook: the desktop's clock runs AHEAD of the phone's (the real
+    /// desktop stamps its own `now()` on every applied op). Each applied op
+    /// gets a fresh, later stamp; off = the fixed legacy stamp.
+    desktop_clock_ahead: bool,
+    clock_ticks: u32,
 }
 
 impl FakeDesktop {
+    /// The `updated_at` the desktop writes for an applied op.
+    fn stamp(&mut self) -> String {
+        if self.desktop_clock_ahead {
+            self.clock_ticks += 1;
+            format!("2099-01-01 00:00:{:02}", self.clock_ticks)
+        } else {
+            "2026-12-04 12:00:00".to_string()
+        }
+    }
+
     fn new() -> Self {
         let mut d = Self {
             pairing_device_name: String::new(),
@@ -228,6 +243,8 @@ impl FakeDesktop {
             push_staging: HashMap::new(),
             pushed_media: HashMap::new(),
             media_push_calls: 0,
+            desktop_clock_ahead: false,
+            clock_ticks: 0,
         };
         d.seed();
         d
@@ -561,6 +578,7 @@ impl FakeDesktop {
                 continue;
             }
             let data = change.get("data").cloned().unwrap_or(json!({}));
+            let stamp = self.stamp();
             let rows = self.entities.entry(entity.to_string()).or_default();
             let existing = rows
                 .iter()
@@ -573,7 +591,7 @@ impl FakeDesktop {
                         let mut row = json!({
                             "id": id, "uuid": uuid,
                             "created_at": "2026-12-04 12:00:00",
-                            "updated_at": "2026-12-04 12:00:00",
+                            "updated_at": stamp,
                         });
                         if let Some(obj) = data.as_object() {
                             for (k, v) in obj {
@@ -581,9 +599,10 @@ impl FakeDesktop {
                             }
                         }
                         rows.push(row);
-                        results.push(
-                            json!({ "uuid": uuid, "status": "applied", "id_map": { "id": id } }),
-                        );
+                        results.push(json!({
+                            "uuid": uuid, "status": "applied",
+                            "id_map": { "id": id }, "updated_at": stamp,
+                        }));
                     } else {
                         results.push(json!({ "uuid": uuid, "status": "missing" }));
                     }
@@ -617,10 +636,10 @@ impl FakeDesktop {
                             rows[idx][k.as_str()] = v.clone();
                         }
                     }
-                    rows[idx]["updated_at"] = json!("2026-12-04 12:00:00");
+                    rows[idx]["updated_at"] = json!(stamp);
                     results.push(json!({
                         "uuid": uuid, "status": "applied",
-                        "id_map": { "id": rows[idx]["id"] },
+                        "id_map": { "id": rows[idx]["id"] }, "updated_at": stamp,
                     }));
                 }
             }
@@ -1211,6 +1230,270 @@ fn skipped_parent_dependents_finish_the_run() {
         )
         .unwrap();
     assert_eq!(entries_local, 1, "entries are independent of tags");
+}
+
+/// A phone row pushed once must not conflict on its next edit. The desktop
+/// stamps its own (later) clock on an applied op and echoes the stamp; the
+/// phone adopts it as the row's base — without that, the next edit's base
+/// was the phone's own older timestamp and came back as a false conflict
+/// (found by `live_desktop_e2e.rs` against the real desktop).
+#[test]
+fn pushed_rows_adopt_the_desktop_stamp_so_later_edits_apply() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    desktop.borrow_mut().desktop_clock_ahead = true;
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let created = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_create",
+        &json!({ "payload": { "entry_date": "2026-12-11", "title": "phone", "body": "b" } }),
+    )
+    .expect("create");
+    let id = created["id"].as_i64().unwrap();
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 1, "create pushed: {r}");
+    let row_stamp: String = store
+        .conn()
+        .query_row("SELECT updated_at FROM entries WHERE id = ?1", [id], |x| {
+            x.get(0)
+        })
+        .unwrap();
+    assert!(
+        row_stamp.starts_with("2099-"),
+        "row adopted the desktop stamp: {row_stamp}"
+    );
+
+    // Two edits: one synced on its own, then two queued back to back (the
+    // second's base is the phone's own first edit — rebased on push).
+    for (title, date) in [("moved", "2026-12-12"), ("moved again", "2026-12-13")] {
+        lifelogr_mobile_core::commands::dispatch(
+            &store,
+            "entries_update",
+            &json!({ "id": id, "payload": { "title": title, "entry_date": date } }),
+        )
+        .expect("edit");
+        let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+        assert_eq!(r["pushed"], 1, "edit applied, not conflicted: {r}");
+    }
+    for body in ["one", "two"] {
+        lifelogr_mobile_core::commands::dispatch(
+            &store,
+            "entries_update",
+            &json!({ "id": id, "payload": { "body": body } }),
+        )
+        .expect("queued edit");
+    }
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 2, "both queued edits applied: {r}");
+
+    // Offline create + edit before any sync: both land in one batch, the
+    // edit must not conflict with the create applied just before it.
+    let offline = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_create",
+        &json!({ "payload": { "entry_date": "2026-12-14", "title": "offline", "body": "x" } }),
+    )
+    .expect("offline create");
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": offline["id"], "payload": { "title": "offline edited" } }),
+    )
+    .expect("offline edit");
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 2, "create + edit both applied: {r}");
+
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
+    let d = desktop.borrow();
+    assert!(
+        d.entities["entries"]
+            .iter()
+            .any(|r| r["title"] == "offline edited"),
+        "offline edit reached the desktop"
+    );
+    let row = d.entities["entries"]
+        .iter()
+        .find(|r| r["title"] == "moved again")
+        .expect("desktop has the last edit");
+    assert_eq!(row["entry_date"], "2026-12-13");
+    assert_eq!(row["body"], "two");
+}
+
+/// With the desktop clock ahead, the pull before a push brings back the
+/// phone's own last-pushed version (stamped by the desktop) while a newer
+/// local edit is queued. The pull must not overwrite that pending edit —
+/// once the push applies and the row adopts the desktop stamp, the phone
+/// would otherwise keep the old body forever.
+#[test]
+fn pull_echo_does_not_clobber_a_pending_local_edit() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    desktop.borrow_mut().desktop_clock_ahead = true;
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    let created = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_create",
+        &json!({ "payload": { "entry_date": "2026-12-11", "title": "t", "body": "old" } }),
+    )
+    .expect("create");
+    let id = created["id"].as_i64().unwrap();
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": id, "payload": { "body": "new" } }),
+    )
+    .expect("edit");
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 1, "edit applied: {r}");
+    // A later run must not change anything either.
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let phone_body: String = store
+        .conn()
+        .query_row("SELECT body FROM entries WHERE id = ?1", [id], |x| x.get(0))
+        .unwrap();
+    let d = desktop.borrow();
+    let row = d.entities["entries"]
+        .iter()
+        .find(|r| r["title"] == "t")
+        .expect("desktop row");
+    assert_eq!(row["body"], "new", "desktop has the edit");
+    assert_eq!(phone_body, "new", "phone kept its own edit");
+}
+
+/// A create the desktop applied but whose answer never reached the phone
+/// stays queued. If the desktop then edits the row and the phone edits it
+/// offline, the retried create and the edit must not silently overwrite
+/// the desktop's edit: it is kept and the phone's version becomes a
+/// conflict marker.
+#[test]
+fn lost_create_answer_does_not_overwrite_a_desktop_edit() {
+    // Desktop clock ahead of the phone, then behind it.
+    lost_create_case(true, "2099-01-01 00:00:40", "2099-01-01 00:00:50");
+    lost_create_case(false, "2026-12-05 00:00:40", "2026-12-05 00:00:50");
+}
+
+/// The same lost answer without a desktop edit: the retried create and
+/// the phone's edit apply cleanly, whichever clock runs ahead.
+#[test]
+fn lost_create_answer_without_a_desktop_edit_applies() {
+    for (ahead, stamp) in [
+        (true, "2099-01-01 00:00:40"),
+        (false, "2026-12-05 00:00:40"),
+    ] {
+        let (store, desktop, uuid) = lost_create_setup(ahead, stamp, stamp, "phone");
+        let transport =
+            MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+        sync_cmd(&store, &transport, "sync_run_now", json!({}));
+        let d = desktop.borrow();
+        let row = d.entities["entries"]
+            .iter()
+            .find(|r| r["uuid"].as_str() == Some(uuid.as_str()))
+            .expect("desktop row");
+        assert_eq!(row["title"], "phone edit", "clock ahead={ahead}");
+        drop(d);
+        let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+        assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
+    }
+}
+
+/// A paired phone with one unsynced entry the desktop already holds (the
+/// create applied, its answer lost), stamped `created`/`updated` with
+/// `desktop_title`, and a queued phone title edit.
+fn lost_create_setup(
+    desktop_ahead: bool,
+    created: &str,
+    updated: &str,
+    desktop_title: &str,
+) -> (Store, RefCell<FakeDesktop>, String) {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    desktop.borrow_mut().desktop_clock_ahead = desktop_ahead;
+    {
+        let transport =
+            MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+        sync_cmd(
+            &store,
+            &transport,
+            "sync_pair",
+            json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+        );
+        sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    }
+    let created_row = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_create",
+        &json!({ "payload": { "entry_date": "2026-12-11", "title": "phone", "body": "b" } }),
+    )
+    .expect("create");
+    let id = created_row["id"].as_i64().unwrap();
+    let uuid: String = store
+        .conn()
+        .query_row("SELECT uuid FROM entries WHERE id = ?1", [id], |x| x.get(0))
+        .unwrap();
+    {
+        let mut d = desktop.borrow_mut();
+        let rid = d.next_desktop_id;
+        d.next_desktop_id += 1;
+        d.entities
+            .entry("entries".to_string())
+            .or_default()
+            .push(json!({
+                "id": rid, "uuid": uuid, "entry_date": "2026-12-11",
+                "title": desktop_title, "body": "b",
+                "created_at": created, "updated_at": updated,
+            }));
+    }
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": id, "payload": { "title": "phone edit" } }),
+    )
+    .expect("offline edit");
+    (store, desktop, uuid)
+}
+
+fn lost_create_case(desktop_ahead: bool, created: &str, updated: &str) {
+    let (store, desktop, uuid) = lost_create_setup(desktop_ahead, created, updated, "desktop edit");
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let d = desktop.borrow();
+    let row = d.entities["entries"]
+        .iter()
+        .find(|r| r["uuid"].as_str() == Some(uuid.as_str()))
+        .expect("desktop row");
+    assert_eq!(
+        row["title"], "desktop edit",
+        "desktop edit kept (clock ahead={desktop_ahead})"
+    );
+    drop(d);
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert!(
+        conflicts.as_array().is_some_and(|c| !c.is_empty()),
+        "phone version preserved as a conflict: {conflicts}"
+    );
 }
 
 /// The real desktop pages junction bootstrap with the composite STRING

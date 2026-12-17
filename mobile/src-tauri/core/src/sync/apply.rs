@@ -284,6 +284,66 @@ fn norm_ts(ts: &str) -> String {
     ts.replace('T', " ")
 }
 
+/// Protect a row's queued local edits from a pull. Returns true to skip
+/// the incoming row.
+///
+/// The row's own `updated_at` is the phone's local clock, so a desktop
+/// stamp can beat it without the desktop having changed anything: the pull
+/// that runs before every push brings back the phone's own last-pushed
+/// version. If the incoming stamp is no newer than the base the pending
+/// ops were built on, it is exactly that version, so the local edit is
+/// newer: skip it, and the push carries the edit up. A genuinely newer
+/// desktop version still applies, and the push then reports the conflict.
+///
+/// Behind a pending create the base is NULL (no desktop row known). The
+/// desktop row exists now (the create applied but its answer was lost), and
+/// the desktop treats a retried create as a base-less update. So the
+/// create and every op behind it take the desktop row's `created_at` as
+/// their base: the version the lost create made. The desktop sets
+/// `created_at` and `updated_at` in the same insert, so an untouched row
+/// applies cleanly and a desktop edit made in the meantime raises a
+/// conflict (a resolvable marker) instead of being overwritten, whichever
+/// side's clock runs ahead. A row without `created_at` gets the oldest
+/// possible base, so it always conflicts: a marker, never a silent loss.
+fn guard_pending_edits(
+    conn: &Connection,
+    table: &str,
+    local_id: i64,
+    remote_updated: &str,
+    remote_created: Option<&str>,
+) -> Result<bool, WireError> {
+    let first: Option<Option<String>> = conn
+        .query_row(
+            "SELECT base_updated_at FROM sync_outbox \
+             WHERE entity = ?1 AND local_id = ?2 ORDER BY id LIMIT 1",
+            rusqlite::params![table, local_id],
+            |r| r.get(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+        .map_err(WireError::from)?;
+    match first {
+        None => Ok(false),
+        Some(Some(base)) => Ok(remote_updated <= norm_ts(&base).as_str()),
+        Some(None) => {
+            conn.execute(
+                "UPDATE sync_outbox SET base_updated_at = ?1 WHERE entity = ?2 \
+                 AND local_id = ?3 AND base_updated_at IS NULL",
+                rusqlite::params![
+                    remote_created.map_or_else(|| "0000-00-00 00:00:00".to_string(), norm_ts),
+                    table,
+                    local_id
+                ],
+            )
+            .map_err(WireError::from)?;
+            Ok(false)
+        }
+    }
+}
+
 /// json Value → a rusqlite-bindable value (bools → 0/1 ints).
 fn sql_value(v: &Value) -> rusqlite::types::Value {
     use rusqlite::types::Value as SV;
@@ -485,6 +545,17 @@ fn apply_row(
                 )
                 .map_err(WireError::from)?;
             }
+        }
+        if matches!(spec.table, "entries" | "notes")
+            && guard_pending_edits(
+                conn,
+                spec.table,
+                *local_id,
+                &remote_updated,
+                row.get("created_at").and_then(Value::as_str),
+            )?
+        {
+            return Ok(RowOutcome::SkippedLww);
         }
         if remote_updated <= norm_ts(local_updated) {
             return Ok(RowOutcome::SkippedLww);

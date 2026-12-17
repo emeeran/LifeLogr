@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 class SyncStatus(TypedDict):
     enabled: bool
     running: bool
+    starting: bool
     host: str
     port: int
 
@@ -70,17 +71,47 @@ class SyncListener:
     def running(self) -> bool:
         return self._server is not None and self._server.started
 
+    @property
+    def starting(self) -> bool:
+        """Thread launched, server not yet bound — neither up nor failed."""
+        return (
+            self._server is not None
+            and not self._server.started
+            and self._thread is not None
+            and self._thread.is_alive()
+        )
+
+    @property
+    def active(self) -> bool:
+        """Owns a server or a live thread — binding, running, or winding down.
+
+        Independent of ``server.started``: a disable that reads ``running``
+        and then ``starting`` can miss the moment the bind completes between
+        the two reads; this check cannot.
+        """
+        return self._server is not None or (
+            self._thread is not None and self._thread.is_alive()
+        )
+
     def status(self) -> SyncStatus:
-        """State for the desktop Settings UI: flag, liveness, and address."""
+        """State for the desktop Settings UI: flag, liveness, and address.
+
+        ``starting`` is sampled BEFORE ``running``: a bind completing between
+        the reads then shows as starting+running, never as neither (which the
+        settings panels would report as a bind failure).
+        """
+        starting = self.starting
+        running = self.running
         return {
             "enabled": bool(settings.ALLOW_DEVICE_SYNC),
-            "running": self.running,
+            "running": running,
+            "starting": starting,
             "host": self.host or self._lan_ip() or "0.0.0.0",
             "port": self.port or settings.SYNC_LISTENER_PORT,
         }
 
     def start(self, host: str | None = None, port: int | None = None) -> None:
-        if self.running:
+        if self.running or self.starting:
             return
         bound_host = host or self._lan_ip() or "0.0.0.0"
         bound_port = port or settings.SYNC_LISTENER_PORT
@@ -150,15 +181,37 @@ def ensure_sync_listener() -> None:
     """Toggle the listener to match the settings flag (called on startup +
     from the settings PATCH path)."""
     if settings.ALLOW_DEVICE_SYNC:
-        if not _listener.running:
+        if not (_listener.running or _listener.starting):
             _listener.start()
-    elif _listener.running:
+    elif _listener.active:
+        # A disable that lands while a start is still binding must stop it
+        # too, or the thread binds afterwards and serves with sync off.
         _listener.stop()
 
 
 def sync_status() -> SyncStatus:
     """Current listener state for the settings API/UI."""
     return _listener.status()
+
+
+def listener_starting() -> bool:
+    """True while a just-launched listener is still binding (see ``starting``)."""
+    return _listener.starting
+
+
+async def wait_listener_settled(timeout: float = 5.0) -> None:
+    """Yield until a just-launched listener has bound or failed (bounded).
+
+    ``start`` returns as soon as the server thread is launched; reading
+    ``running`` straight away reported every fresh start as a bind failure
+    (the Devices panel toasted "listener failed to start" on each toggle).
+    """
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while listener_starting() and loop.time() < deadline:
+        await asyncio.sleep(0.05)
 
 
 def listener_running() -> bool:

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import type { EntryListItem, EntryListResponse } from '../../../types'
 
@@ -7,6 +8,7 @@ vi.mock('../../../api/entries', () => ({ entriesApi: { list: (p: never) => list(
 vi.mock('../../../api/media', () => ({ mediaApi: { listByEntry: vi.fn(), thumbUrl: vi.fn() } }))
 
 import { MONTH_PAGE, useJournalData } from './useJournalData'
+import { useEntriesStore } from '../../../stores/entries'
 
 function item(id: number, day = 1): EntryListItem {
   return {
@@ -60,5 +62,42 @@ describe('useJournalData month loading', () => {
     const slot = j.monthSlot(2026, 11)!
     expect(slot.loading).toBe(false)
     expect(slot.error).toContain('boom')
+  })
+
+  it('keepMonthsLoaded refetches the visible months after a save drops the cache', async () => {
+    // A save/delete invalidates the cache while Today/Calendar stay on
+    // screen with the SAME months; they used to show an empty day until the
+    // user switched tabs.
+    serve(2)
+    const j = useJournalData()
+    const scope = effectScope()
+    scope.run(() => j.keepMonthsLoaded(() => [[2026, 12] as const]))
+    await vi.waitFor(() => expect(j.monthSlot(2026, 12)?.items).toHaveLength(2))
+    expect(list).toHaveBeenCalledTimes(1)
+
+    serve(3) // the save added an entry
+    j.invalidate()
+    await nextTick()
+    await vi.waitFor(() => expect(j.monthSlot(2026, 12)?.items).toHaveLength(3))
+    expect(list).toHaveBeenCalledTimes(2)
+    scope.stop()
+  })
+
+  it('a save still drops the cache after the first view unmounted', async () => {
+    serve(1)
+    // A fresh store, so the watcher is created inside the first view's
+    // scope (the one from beforeEach would otherwise be reused).
+    setActivePinia(createPinia())
+    const first = effectScope()
+    first.run(() => useJournalData()) // the first view to use the cache...
+    first.stop() // ...unmounts
+    const j = useJournalData()
+    await j.ensureMonth(2026, 12)
+    expect(j.monthSlot(2026, 12)).toBeDefined()
+
+    useEntriesStore().refreshAll()
+    useEntriesStore().refreshAll() // same millisecond: still a change
+    await nextTick()
+    expect(j.monthSlot(2026, 12)).toBeUndefined()
   })
 })

@@ -27,3 +27,8 @@ scrypt = { version = "0.11", default-features = false }
 base64 = "0.22"
 getrandom = "0.2"
 hex = "0.4"
+
+[dev-dependencies]
+# Live desktop e2e (tests/live_desktop_e2e.rs, #[ignore]d) — same client
+# and features the Android shell uses for its transport.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }

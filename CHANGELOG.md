@@ -11,6 +11,21 @@ offline at any time.
 
 ## [Unreleased]
 
+### Fixed
+- **Phone edits no longer turn into sync conflicts.** After the phone sent an entry or
+  note to the desktop, editing it again on the phone (or editing a new entry before its
+  first sync) could come back as a conflict, with the desktop's older version kept.
+  The phone now adopts the desktop's timestamp for everything it has sent.
+- **The phone's Today and Calendar no longer look empty after you save.** Writing an
+  entry from Today used to show the empty "How was your day?" prompt until you
+  switched tabs.
+- **Turning on device sync no longer reports a false failure.** Settings → Devices said
+  the listener "failed to start" every time, though it was running a moment later.
+- **A sync no longer undoes a phone edit when the desktop clock runs ahead.** The
+  phone's own last-sent version coming back from the desktop could replace a newer,
+  unsent edit.
+- **Turning device sync off while it is still starting now stops it.**
+
 ## [0.28.0] — 2026-12-17
 
 ### Added

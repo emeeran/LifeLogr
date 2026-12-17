@@ -39,6 +39,9 @@ thin layer: one typed wrapper per command in
 ```bash
 make test            # cargo test — FTS5, schema, round-trip, manifest contract
 make check           # cargo fmt --check + clippy -D warnings
+# Live checks against a REAL, isolated desktop backend (see each file's header):
+LIFELOGR_E2E_API=http://127.0.0.1:8791 cargo test --test live_desktop_e2e -- --ignored
+cargo run --example dev_bridge -- /tmp/phone.db 8899 http://127.0.0.1:5173   # mobile SPA in a browser on the real core (prints a per-run token)
 ```
 
 The bundled SQLite ships FTS5 (verified by `tests/roundtrip.rs` — the plan's

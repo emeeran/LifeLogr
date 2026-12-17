@@ -121,7 +121,9 @@ export const useEntriesStore = defineStore('entries', () => {
   }
 
   function refreshAll() {
-    lastUpdated.value = Date.now()
+    // Strictly increasing: two refreshes in the same millisecond must still
+    // change the value, or watchers (the phone's month cache) miss one.
+    lastUpdated.value = Math.max(Date.now(), lastUpdated.value + 1)
   }
 
   return {

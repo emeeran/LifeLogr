@@ -86,7 +86,9 @@ async function toggleSync(next: boolean) {
   try {
     const result = await setDeviceSync(next)
     status.value = result
-    if (next && !result.running) {
+    if (next && !result.running && result.starting) {
+      emit('toast', 'info', 'Sync is on; the listener is still starting.')
+    } else if (next && !result.running) {
       emit(
         'toast',
         'info',

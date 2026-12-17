@@ -21,11 +21,7 @@ const journal = useJournalData()
 const today = todayIsoKey()
 const selected = ref(today)
 
-watch(
-  () => [cal.year.value, cal.month.value] as const,
-  ([y, m]) => void journal.ensureMonth(y, m),
-  { immediate: true },
-)
+journal.keepMonthsLoaded(() => [[cal.year.value, cal.month.value] as const])
 
 const slot = computed(() => journal.monthSlot(cal.year.value, cal.month.value))
 const monthItems = computed(() => slot.value?.items ?? [])
