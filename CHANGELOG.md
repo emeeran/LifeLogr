@@ -11,6 +11,10 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.28.1] — 2026-12-17
+
+Update the Android app too: the sync fixes are on the phone side as well.
+
 ### Fixed
 - **Phone edits no longer turn into sync conflicts.** After the phone sent an entry or
   note to the desktop, editing it again on the phone (or editing a new entry before its
@@ -24,7 +28,14 @@ offline at any time.
 - **A sync no longer undoes a phone edit when the desktop clock runs ahead.** The
   phone's own last-sent version coming back from the desktop could replace a newer,
   unsent edit.
-- **Turning device sync off while it is still starting now stops it.**
+- **A lost sync reply no longer lets a phone edit overwrite a desktop edit.** If the
+  desktop saved a new phone entry but its answer never reached the phone, a later
+  desktop edit followed by a phone edit now shows as a conflict you can resolve,
+  instead of the desktop's version being replaced. If a sync can't download the
+  desktop's changes for a kind of item, the phone now keeps its own changes to that
+  kind queued until a sync that can, so they can't overwrite anything unseen.
+- **Turning device sync off while it is still starting now stops it**, and a slow
+  start shows "still starting" rather than a failure.
 
 ## [0.28.0] — 2026-12-17
 

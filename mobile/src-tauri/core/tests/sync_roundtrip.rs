@@ -196,6 +196,9 @@ struct FakeDesktop {
     /// listed entities (pre-Phase-A build). List a PARENT (e.g. "tags") to
     /// exercise the dependents-skip path.
     reject_entities: Vec<&'static str>,
+    /// Test hook: the changes (pull) call 500s for these entities while
+    /// push still accepts them — a transient desktop-side pull failure.
+    fail_changes: Vec<&'static str>,
     /// Entities already re-served in force_refull mode — the refull fires
     /// ONCE per entity so the pull loop's cursor still advances.
     refulled: std::collections::HashSet<String>,
@@ -232,6 +235,7 @@ impl FakeDesktop {
             pairing_device_name: String::new(),
             session: None,
             reject_entities: Vec::new(),
+            fail_changes: Vec::new(),
             refulled: std::collections::HashSet::new(),
             entities: HashMap::new(),
             tombstones: vec![],
@@ -763,6 +767,9 @@ fn fake_post(
                 400,
                 json!({ "detail": format!("unknown entity: {entity}") }),
             );
+        }
+        if d.fail_changes.contains(&entity) {
+            return (500, json!({ "detail": "internal error" }));
         }
         let cursor = payload.get("cursor").and_then(Value::as_str).unwrap_or("");
         let tomb_cursor = payload
@@ -1415,6 +1422,50 @@ fn lost_create_answer_without_a_desktop_edit_applies() {
         let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
         assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
     }
+}
+
+/// The lost-create rescue needs the pull: if this run's entries pull fails,
+/// the queued ops must wait for a run whose pull succeeds, not go up with
+/// their NULL base and overwrite the desktop edit.
+#[test]
+fn queued_ops_wait_when_their_entity_pull_fails() {
+    let (store, desktop, uuid) = lost_create_setup(
+        true,
+        "2099-01-01 00:00:40",
+        "2099-01-01 00:00:50",
+        "desktop edit",
+    );
+    desktop.borrow_mut().fail_changes = vec!["entries"];
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 0, "nothing pushed after a failed pull: {r}");
+    let queued: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM sync_outbox WHERE entity = 'entries'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(queued, 2, "create + edit stay queued");
+    let title = |d: &FakeDesktop| {
+        d.entities["entries"]
+            .iter()
+            .find(|r| r["uuid"].as_str() == Some(uuid.as_str()))
+            .map(|r| r["title"].clone())
+    };
+    assert_eq!(title(&desktop.borrow()), Some(json!("desktop edit")));
+
+    // The pull works again: the rescue runs and the edit conflicts.
+    desktop.borrow_mut().fail_changes.clear();
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(title(&desktop.borrow()), Some(json!("desktop edit")));
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert!(
+        conflicts.as_array().is_some_and(|c| !c.is_empty()),
+        "phone version preserved as a conflict: {conflicts}"
+    );
 }
 
 /// A paired phone with one unsynced entry the desktop already holds (the
