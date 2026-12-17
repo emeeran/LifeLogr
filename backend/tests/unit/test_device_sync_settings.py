@@ -78,6 +78,44 @@ async def test_device_sync_toggle_persists(
     settings.ALLOW_DEVICE_SYNC = False
 
 
+async def test_device_sync_toggle_reports_the_bind_outcome_not_the_launch(
+    client: AsyncClient, _isolated_data_dir: Path, monkeypatch
+) -> None:
+    """Enabling used to read ``running`` the instant the server thread was
+    launched — always False — so every toggle answered "not running" and the
+    Devices panel toasted a bind failure. The PUT now waits for the bind."""
+    import app.services.sync_listener as listener_mod
+
+    state = {"polls": 0}
+
+    def starting() -> bool:
+        state["polls"] += 1
+        return state["polls"] < 3  # still binding for the first two polls
+
+    monkeypatch.setattr(listener_mod, "ensure_sync_listener", lambda: None)
+    monkeypatch.setattr(listener_mod, "listener_starting", starting)
+    monkeypatch.setattr(
+        listener_mod,
+        "sync_status",
+        lambda: {
+            "enabled": True,
+            "running": state["polls"] >= 3,
+            "host": "192.0.2.1",
+            "port": 18766,
+        },
+    )
+
+    r = await client.put("/api/v1/settings/device-sync", json={"enabled": True})
+    body = r.json()
+    assert state["polls"] >= 3, "the PUT waited for the listener to settle"
+    assert body["listener_running"] is True
+    assert body["detail"] == "Sync listener is running."
+
+    got = (await client.get("/api/v1/settings/device-sync")).json()
+    assert got["persisted"] is True, "the GET agrees the toggle is persisted"
+    settings.ALLOW_DEVICE_SYNC = False
+
+
 async def test_pair_pending_empty_is_404(client: AsyncClient) -> None:
     r = await client.get("/api/v1/sync/pair/pending")
     assert r.status_code == 404

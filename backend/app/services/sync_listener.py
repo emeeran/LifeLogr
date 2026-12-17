@@ -70,6 +70,16 @@ class SyncListener:
     def running(self) -> bool:
         return self._server is not None and self._server.started
 
+    @property
+    def starting(self) -> bool:
+        """Thread launched, server not yet bound — neither up nor failed."""
+        return (
+            self._server is not None
+            and not self._server.started
+            and self._thread is not None
+            and self._thread.is_alive()
+        )
+
     def status(self) -> SyncStatus:
         """State for the desktop Settings UI: flag, liveness, and address."""
         return {
@@ -159,6 +169,26 @@ def ensure_sync_listener() -> None:
 def sync_status() -> SyncStatus:
     """Current listener state for the settings API/UI."""
     return _listener.status()
+
+
+def listener_starting() -> bool:
+    """True while a just-launched listener is still binding (see ``starting``)."""
+    return _listener.starting
+
+
+async def wait_listener_settled(timeout: float = 5.0) -> None:
+    """Yield until a just-launched listener has bound or failed (bounded).
+
+    ``start`` returns as soon as the server thread is launched; reading
+    ``running`` straight away reported every fresh start as a bind failure
+    (the Devices panel toasted "listener failed to start" on each toggle).
+    """
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while listener_starting() and loop.time() < deadline:
+        await asyncio.sleep(0.05)
 
 
 def listener_running() -> bool:

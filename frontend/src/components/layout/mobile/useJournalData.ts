@@ -5,7 +5,7 @@
 // Module-level state on purpose: Today, Timeline and Calendar are separate
 // routes, and swiping back to a month just seen should not refetch it.
 // `entries.lastUpdated` (bumped on every save/delete) drops the cache.
-import { reactive, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { entriesApi } from '../../../api/entries'
 import { mediaApi } from '../../../api/media'
 import { useEntriesStore } from '../../../stores/entries'
@@ -28,6 +28,9 @@ const inflight = new Map<string, Promise<void>>()
 const thumbs = reactive(new Map<number, string | null>())
 let generation = 0
 let watching = false
+/** Reactive twin of `generation`: views that keep months on screen watch it
+ *  to refetch after a save/delete dropped the cache (see keepMonthsLoaded). */
+const version = ref(0)
 
 function monthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`
@@ -35,6 +38,7 @@ function monthKey(year: number, month: number): string {
 
 function invalidate() {
   generation++
+  version.value++
   months.clear()
   inflight.clear()
   thumbs.clear()
@@ -83,6 +87,21 @@ export function useJournalData() {
     return p
   }
 
+  /** Keep the months a view shows loaded: fetch them now, whenever the
+   *  list changes, AND after every invalidation. A save/delete drops the
+   *  cache while the view stays on screen with the same months — watching
+   *  only the month list left it showing an empty day ("How was your day?")
+   *  until the user switched tabs. */
+  function keepMonthsLoaded(source: () => ReadonlyArray<readonly [number, number]>) {
+    watch(
+      [source, version],
+      ([list]) => {
+        for (const [y, m] of list) void ensureMonth(y, m)
+      },
+      { immediate: true },
+    )
+  }
+
   function monthSlot(year: number, month: number): MonthSlot | undefined {
     return months.get(monthKey(year, month))
   }
@@ -125,5 +144,14 @@ export function useJournalData() {
     if (loaded) ui.detailPanelOpen = true
   }
 
-  return { ensureMonth, monthSlot, entriesOn, loadThumbs, thumbOf, openEntry, invalidate }
+  return {
+    ensureMonth,
+    keepMonthsLoaded,
+    monthSlot,
+    entriesOn,
+    loadThumbs,
+    thumbOf,
+    openEntry,
+    invalidate,
+  }
 }

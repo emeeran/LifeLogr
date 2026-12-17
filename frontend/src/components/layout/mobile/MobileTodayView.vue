@@ -42,17 +42,13 @@ function goTo(key: string) {
 }
 
 // Load every month the visible week touches (a week can straddle two).
-const months = computed(() => [...new Set(week.value.map((d) => d.slice(0, 7)))])
-watch(
-  months,
-  (keys) => {
-    for (const k of keys) {
-      const [y, m] = k.split('-').map(Number)
-      void journal.ensureMonth(y, m)
-    }
-  },
-  { immediate: true },
+const months = computed(() =>
+  [...new Set(week.value.map((d) => d.slice(0, 7)))].map((k) => {
+    const [y, m] = k.split('-').map(Number)
+    return [y, m] as const
+  }),
 )
+journal.keepMonthsLoaded(() => months.value)
 
 const slot = computed(() => {
   const [y, m] = date.value.split('-').map(Number)

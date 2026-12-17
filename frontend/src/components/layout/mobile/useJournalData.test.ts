@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import type { EntryListItem, EntryListResponse } from '../../../types'
 
@@ -60,5 +61,24 @@ describe('useJournalData month loading', () => {
     const slot = j.monthSlot(2026, 11)!
     expect(slot.loading).toBe(false)
     expect(slot.error).toContain('boom')
+  })
+
+  it('keepMonthsLoaded refetches the visible months after a save drops the cache', async () => {
+    // A save/delete invalidates the cache while Today/Calendar stay on
+    // screen with the SAME months; they used to show an empty day until the
+    // user switched tabs.
+    serve(2)
+    const j = useJournalData()
+    const scope = effectScope()
+    scope.run(() => j.keepMonthsLoaded(() => [[2026, 12] as const]))
+    await vi.waitFor(() => expect(j.monthSlot(2026, 12)?.items).toHaveLength(2))
+    expect(list).toHaveBeenCalledTimes(1)
+
+    serve(3) // the save added an entry
+    j.invalidate()
+    await nextTick()
+    await vi.waitFor(() => expect(j.monthSlot(2026, 12)?.items).toHaveLength(3))
+    expect(list).toHaveBeenCalledTimes(2)
+    scope.stop()
   })
 })

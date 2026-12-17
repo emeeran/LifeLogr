@@ -12,6 +12,14 @@ export default defineConfig({
     // ubuntu26.04); fall back to the system Chrome when one is available.
     channel: process.env.PLAYWRIGHT_CHANNEL,
   },
+  // The trash spec asserts on the *global* trash ("Trash is empty"), while
+  // other specs soft-delete their own entries during cleanup. Run it alone,
+  // after everything else, so a parallel worker can't drop an entry into the
+  // trash mid-assertion.
+  projects: [
+    { name: 'app', testIgnore: /trash-and-shell\.spec\.ts/ },
+    { name: 'trash', testMatch: /trash-and-shell\.spec\.ts/, dependencies: ['app'] },
+  ],
   webServer: {
     command: 'npm run dev -- --host 127.0.0.1 --port 5173',
     url: 'http://127.0.0.1:5173',

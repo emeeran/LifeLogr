@@ -379,12 +379,22 @@ async def get_device_sync() -> dict[str, Any]:
     """
     from app.services.sync_listener import listener_running
 
+    running = listener_running()
     return {
         "enabled": settings.ALLOW_DEVICE_SYNC,
-        "listener_running": listener_running(),
-        "persisted": False,
-        "detail": "Session-scoped until the settings persistence layer gains a sync section.",
+        "listener_running": running,
+        # The PUT persists the flag to the runtime settings file.
+        "persisted": True,
+        "detail": _device_sync_detail(settings.ALLOW_DEVICE_SYNC, running),
     }
+
+
+def _device_sync_detail(enabled: bool, running: bool) -> str:
+    if running:
+        return "Sync listener is running."
+    if enabled:
+        return "The listener is ENABLED but not running — check the logs (LAN address/port bind failure)."
+    return "Sync listener is off."
 
 
 @router.put("/device-sync")
@@ -394,11 +404,18 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     The change applies immediately and is persisted to the runtime settings
     file, so the listener comes back up on the next launch.
     """
-    from app.services.sync_listener import ensure_sync_listener, sync_status
+    from app.services.sync_listener import (
+        ensure_sync_listener,
+        sync_status,
+        wait_listener_settled,
+    )
 
     settings.ALLOW_DEVICE_SYNC = bool(data.get("enabled"))
     ensure_sync_listener()
     persist_runtime_settings()
+    # start() only launches the server thread; report the bind outcome, not
+    # the instant before it.
+    await wait_listener_settled()
     status = sync_status()
     # One response serves both settings surfaces: the newer Sync tab reads
     # running/host/port, the older Devices panel reads listener_running/detail.
@@ -406,9 +423,5 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
         **status,
         "persisted": True,
         "listener_running": status["running"],
-        "detail": (
-            "Sync listener is running."
-            if status["running"]
-            else "The listener is ENABLED but not running — check the logs (LAN address/port bind failure)."
-        ),
+        "detail": _device_sync_detail(status["enabled"], status["running"]),
     }
