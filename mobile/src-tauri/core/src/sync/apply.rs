@@ -298,15 +298,19 @@ fn norm_ts(ts: &str) -> String {
 /// Behind a pending create the base is NULL (no desktop row known). The
 /// desktop row exists now (the create applied but its answer was lost), and
 /// the desktop treats a retried create as a base-less update. So the
-/// create and every op behind it fall back to the local pre-pull stamp as
-/// their base. A desktop edit made in the meantime then raises a conflict
-/// (a resolvable marker) instead of being overwritten.
+/// create and every op behind it take the desktop row's `created_at` as
+/// their base: the version the lost create made. The desktop sets
+/// `created_at` and `updated_at` in the same insert, so an untouched row
+/// applies cleanly and a desktop edit made in the meantime raises a
+/// conflict (a resolvable marker) instead of being overwritten, whichever
+/// side's clock runs ahead. A row without `created_at` gets the oldest
+/// possible base, so it always conflicts: a marker, never a silent loss.
 fn guard_pending_edits(
     conn: &Connection,
     table: &str,
     local_id: i64,
     remote_updated: &str,
-    local_updated: &str,
+    remote_created: Option<&str>,
 ) -> Result<bool, WireError> {
     let first: Option<Option<String>> = conn
         .query_row(
@@ -328,7 +332,11 @@ fn guard_pending_edits(
             conn.execute(
                 "UPDATE sync_outbox SET base_updated_at = ?1 WHERE entity = ?2 \
                  AND local_id = ?3 AND base_updated_at IS NULL",
-                rusqlite::params![local_updated, table, local_id],
+                rusqlite::params![
+                    remote_created.map_or_else(|| "0000-00-00 00:00:00".to_string(), norm_ts),
+                    table,
+                    local_id
+                ],
             )
             .map_err(WireError::from)?;
             Ok(false)
@@ -539,7 +547,13 @@ fn apply_row(
             }
         }
         if matches!(spec.table, "entries" | "notes")
-            && guard_pending_edits(conn, spec.table, *local_id, &remote_updated, local_updated)?
+            && guard_pending_edits(
+                conn,
+                spec.table,
+                *local_id,
+                &remote_updated,
+                row.get("created_at").and_then(Value::as_str),
+            )?
         {
             return Ok(RowOutcome::SkippedLww);
         }

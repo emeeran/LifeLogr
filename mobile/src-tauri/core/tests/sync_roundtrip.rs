@@ -1388,30 +1388,69 @@ fn pull_echo_does_not_clobber_a_pending_local_edit() {
 /// conflict marker.
 #[test]
 fn lost_create_answer_does_not_overwrite_a_desktop_edit() {
+    // Desktop clock ahead of the phone, then behind it.
+    lost_create_case(true, "2099-01-01 00:00:40", "2099-01-01 00:00:50");
+    lost_create_case(false, "2026-12-05 00:00:40", "2026-12-05 00:00:50");
+}
+
+/// The same lost answer without a desktop edit: the retried create and
+/// the phone's edit apply cleanly, whichever clock runs ahead.
+#[test]
+fn lost_create_answer_without_a_desktop_edit_applies() {
+    for (ahead, stamp) in [
+        (true, "2099-01-01 00:00:40"),
+        (false, "2026-12-05 00:00:40"),
+    ] {
+        let (store, desktop, uuid) = lost_create_setup(ahead, stamp, stamp, "phone");
+        let transport =
+            MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+        sync_cmd(&store, &transport, "sync_run_now", json!({}));
+        let d = desktop.borrow();
+        let row = d.entities["entries"]
+            .iter()
+            .find(|r| r["uuid"].as_str() == Some(uuid.as_str()))
+            .expect("desktop row");
+        assert_eq!(row["title"], "phone edit", "clock ahead={ahead}");
+        drop(d);
+        let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+        assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
+    }
+}
+
+/// A paired phone with one unsynced entry the desktop already holds (the
+/// create applied, its answer lost), stamped `created`/`updated` with
+/// `desktop_title`, and a queued phone title edit.
+fn lost_create_setup(
+    desktop_ahead: bool,
+    created: &str,
+    updated: &str,
+    desktop_title: &str,
+) -> (Store, RefCell<FakeDesktop>, String) {
     let store = Store::open_in_memory().expect("store opens");
     let desktop = RefCell::new(FakeDesktop::new());
-    desktop.borrow_mut().desktop_clock_ahead = true;
-    let transport =
-        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
-    sync_cmd(
-        &store,
-        &transport,
-        "sync_pair",
-        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
-    );
-    sync_cmd(&store, &transport, "sync_run_now", json!({}));
-    let created = lifelogr_mobile_core::commands::dispatch(
+    desktop.borrow_mut().desktop_clock_ahead = desktop_ahead;
+    {
+        let transport =
+            MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+        sync_cmd(
+            &store,
+            &transport,
+            "sync_pair",
+            json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+        );
+        sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    }
+    let created_row = lifelogr_mobile_core::commands::dispatch(
         &store,
         "entries_create",
         &json!({ "payload": { "entry_date": "2026-12-11", "title": "phone", "body": "b" } }),
     )
     .expect("create");
-    let id = created["id"].as_i64().unwrap();
+    let id = created_row["id"].as_i64().unwrap();
     let uuid: String = store
         .conn()
         .query_row("SELECT uuid FROM entries WHERE id = ?1", [id], |x| x.get(0))
         .unwrap();
-    // The desktop holds the create (answer lost) and has since edited it.
     {
         let mut d = desktop.borrow_mut();
         let rid = d.next_desktop_id;
@@ -1421,8 +1460,8 @@ fn lost_create_answer_does_not_overwrite_a_desktop_edit() {
             .or_default()
             .push(json!({
                 "id": rid, "uuid": uuid, "entry_date": "2026-12-11",
-                "title": "desktop edit", "body": "b",
-                "created_at": "2099-01-01 00:00:40", "updated_at": "2099-01-01 00:00:50",
+                "title": desktop_title, "body": "b",
+                "created_at": created, "updated_at": updated,
             }));
     }
     lifelogr_mobile_core::commands::dispatch(
@@ -1431,6 +1470,13 @@ fn lost_create_answer_does_not_overwrite_a_desktop_edit() {
         &json!({ "id": id, "payload": { "title": "phone edit" } }),
     )
     .expect("offline edit");
+    (store, desktop, uuid)
+}
+
+fn lost_create_case(desktop_ahead: bool, created: &str, updated: &str) {
+    let (store, desktop, uuid) = lost_create_setup(desktop_ahead, created, updated, "desktop edit");
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
     sync_cmd(&store, &transport, "sync_run_now", json!({}));
 
     let d = desktop.borrow();
@@ -1438,7 +1484,10 @@ fn lost_create_answer_does_not_overwrite_a_desktop_edit() {
         .iter()
         .find(|r| r["uuid"].as_str() == Some(uuid.as_str()))
         .expect("desktop row");
-    assert_eq!(row["title"], "desktop edit", "desktop edit kept");
+    assert_eq!(
+        row["title"], "desktop edit",
+        "desktop edit kept (clock ahead={desktop_ahead})"
+    );
     drop(d);
     let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
     assert!(
