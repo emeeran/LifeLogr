@@ -11,6 +11,18 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.28.2] — 2026-12-17
+
+A housekeeping release: no change to how the app works.
+
+### Changed
+- **Leaner project tree.** Removed unused files: Windows, iOS and macOS icons the
+  Android build never used, an unused note colour picker, unlinked screenshots, and
+  finished planning notes.
+- **Tidier docs and tests.** The sync protocol spec now lives with the other design
+  docs (`docs/design/`), and the frontend test helpers share one folder.
+- **Local agent tooling is no longer tracked in git.**
+
 ## [0.28.1] — 2026-12-17
 
 Update the Android app too: the sync fixes are on the phone side as well.
