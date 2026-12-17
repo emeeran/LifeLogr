@@ -258,6 +258,10 @@ class TestEnsureToggle:
     class _StubListener:
         starting = False
 
+        @property
+        def active(self) -> bool:
+            return self.running
+
         def __init__(self) -> None:
             self.calls: list[str] = []
 

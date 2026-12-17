@@ -85,6 +85,9 @@ describe('useJournalData month loading', () => {
 
   it('a save still drops the cache after the first view unmounted', async () => {
     serve(1)
+    // A fresh store, so the watcher is created inside the first view's
+    // scope (the one from beforeEach would otherwise be reused).
+    setActivePinia(createPinia())
     const first = effectScope()
     first.run(() => useJournalData()) // the first view to use the cache...
     first.stop() // ...unmounts

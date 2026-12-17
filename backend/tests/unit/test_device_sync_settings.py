@@ -50,7 +50,7 @@ async def test_settings_response_exposes_device_sync(client: AsyncClient) -> Non
     r = await client.get("/api/v1/settings")
     assert r.status_code == 200
     block = r.json()["device_sync"]
-    assert set(block) == {"enabled", "running", "host", "port"}
+    assert set(block) == {"enabled", "running", "starting", "host", "port"}
     assert isinstance(block["enabled"], bool)
     assert isinstance(block["running"], bool)
     assert isinstance(block["host"], str)
@@ -146,6 +146,7 @@ async def test_device_sync_slow_start_reads_as_starting_not_failed(
     )
     body = (await client.put("/api/v1/settings/device-sync", json={"enabled": True})).json()
     assert body["listener_running"] is False
+    assert body["starting"] is True
     assert body["detail"] == "Sync listener is still starting."
     settings.ALLOW_DEVICE_SYNC = False
 
@@ -158,8 +159,11 @@ def test_disable_stops_a_listener_that_is_still_binding(monkeypatch) -> None:
     calls: list[str] = []
 
     class Fake:
+        # Binding finished between two reads: no longer "starting", not yet
+        # observed "running" — only the thread/server ownership is reliable.
         running = False
-        starting = True
+        starting = False
+        active = True
 
         def start(self) -> None:
             calls.append("start")

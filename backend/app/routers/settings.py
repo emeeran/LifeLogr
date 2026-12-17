@@ -81,6 +81,7 @@ class DeviceSyncSettings(BaseModel):
 
     enabled: bool
     running: bool
+    starting: bool = False
     host: str
     port: int
 
@@ -380,12 +381,12 @@ async def get_device_sync() -> dict[str, Any]:
     from app.services.sync_listener import listener_running, listener_starting
 
     running = listener_running()
+    starting = listener_starting()
     return {
         "enabled": settings.ALLOW_DEVICE_SYNC,
         "listener_running": running,
-        "detail": _device_sync_detail(
-            settings.ALLOW_DEVICE_SYNC, running, starting=listener_starting()
-        ),
+        "starting": starting,
+        "detail": _device_sync_detail(settings.ALLOW_DEVICE_SYNC, running, starting=starting),
     }
 
 
@@ -427,6 +428,7 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     return {
         **status,
         "persisted": persisted,
+        "starting": starting,
         "listener_running": status["running"],
         "detail": _device_sync_detail(status["enabled"], status["running"], starting=starting),
     }

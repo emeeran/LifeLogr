@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 class SyncStatus(TypedDict):
     enabled: bool
     running: bool
+    starting: bool
     host: str
     port: int
 
@@ -80,11 +81,24 @@ class SyncListener:
             and self._thread.is_alive()
         )
 
+    @property
+    def active(self) -> bool:
+        """Owns a server or a live thread — binding, running, or winding down.
+
+        Independent of ``server.started``: a disable that reads ``running``
+        and then ``starting`` can miss the moment the bind completes between
+        the two reads; this check cannot.
+        """
+        return self._server is not None or (
+            self._thread is not None and self._thread.is_alive()
+        )
+
     def status(self) -> SyncStatus:
         """State for the desktop Settings UI: flag, liveness, and address."""
         return {
             "enabled": bool(settings.ALLOW_DEVICE_SYNC),
             "running": self.running,
+            "starting": self.starting,
             "host": self.host or self._lan_ip() or "0.0.0.0",
             "port": self.port or settings.SYNC_LISTENER_PORT,
         }
@@ -162,7 +176,7 @@ def ensure_sync_listener() -> None:
     if settings.ALLOW_DEVICE_SYNC:
         if not (_listener.running or _listener.starting):
             _listener.start()
-    elif _listener.running or _listener.starting:
+    elif _listener.active:
         # A disable that lands while a start is still binding must stop it
         # too, or the thread binds afterwards and serves with sync off.
         _listener.stop()

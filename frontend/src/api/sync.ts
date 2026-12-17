@@ -9,6 +9,8 @@ import { request } from './client'
 export interface DeviceSyncStatus {
   enabled: boolean
   running: boolean
+  /** Launched but not yet bound — neither up nor failed. */
+  starting?: boolean
   host: string
   port: number
 }
@@ -18,7 +20,10 @@ export interface DeviceSyncState {
   enabled: boolean
   /** False when the flag is on but the LAN listener failed to bind. */
   listener_running?: boolean
-  persisted: boolean
+  /** Launched but not yet bound — neither up nor failed. */
+  starting?: boolean
+  /** PUT only: whether the settings file write succeeded. */
+  persisted?: boolean
   detail: string
 }
 

@@ -67,7 +67,7 @@ async function load(): Promise<void> {
     ])
     enabled.value = state.enabled
     devices.value = list
-    if (state.enabled && state.listener_running === false) {
+    if (state.enabled && state.listener_running === false && !state.starting) {
       emit('toast', 'error', 'Device sync is enabled but the listener is not running — check the logs')
     }
   } catch (e: unknown) {
@@ -82,7 +82,9 @@ async function toggle(next: boolean): Promise<void> {
   try {
     const state = await deviceSyncApi.setState(next)
     enabled.value = state.enabled
-    if (state.enabled && state.listener_running === false) {
+    if (state.enabled && state.listener_running === false && state.starting) {
+      emit('toast', 'info', 'Device sync listener is still starting')
+    } else if (state.enabled && state.listener_running === false) {
       emit(
         'toast',
         'error',
