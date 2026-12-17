@@ -20,7 +20,7 @@ class EntryPrompt(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # Mobile-sync identity (docs/plans/sync-protocol.md §2): 32-hex, set on
+    # Mobile-sync identity (docs/design/sync-protocol.md §2): 32-hex, set on
     # insert; legacy rows are backfilled by the boot migration.
     uuid: Mapped[str | None] = mapped_column(
         String(36), default=lambda: uuid4().hex, unique=True, nullable=True

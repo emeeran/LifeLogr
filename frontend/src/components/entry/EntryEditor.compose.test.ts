@@ -10,23 +10,23 @@ import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('../../api/entries', async () => {
-  const { makeEntriesApiMock } = await import('../../test-utils/apiMocks')
+  const { makeEntriesApiMock } = await import('../../test/apiMocks')
   return { entriesApi: makeEntriesApiMock() }
 })
 vi.mock('../../api/media', async () => {
-  const { makeMediaApiMock } = await import('../../test-utils/apiMocks')
+  const { makeMediaApiMock } = await import('../../test/apiMocks')
   return { mediaApi: makeMediaApiMock() }
 })
 vi.mock('../../api/ai', async () => {
-  const { makeAiMocks } = await import('../../test-utils/apiMocks')
+  const { makeAiMocks } = await import('../../test/apiMocks')
   return makeAiMocks()
 })
 vi.mock('../../api/encryption', async () => {
-  const { makeEncryptionMocks } = await import('../../test-utils/apiMocks')
+  const { makeEncryptionMocks } = await import('../../test/apiMocks')
   return makeEncryptionMocks()
 })
 vi.mock('../../api/recordings', async () => {
-  const { makeRecordingsApiMock } = await import('../../test-utils/apiMocks')
+  const { makeRecordingsApiMock } = await import('../../test/apiMocks')
   return { recordingsApi: makeRecordingsApiMock() }
 })
 const TEMPLATES = vi.hoisted(() => [
@@ -34,11 +34,11 @@ const TEMPLATES = vi.hoisted(() => [
   { id: 9, name: 'Gratitude', body: '- \n', is_builtin: true },
 ])
 vi.mock('../../api/templates', async () => {
-  const { makeTemplatesApiMock } = await import('../../test-utils/apiMocks')
+  const { makeTemplatesApiMock } = await import('../../test/apiMocks')
   return { templatesApi: makeTemplatesApiMock({ list: vi.fn(async () => TEMPLATES) }) }
 })
 vi.mock('../../api/tags', async () => {
-  const { makeTagsApiMock } = await import('../../test-utils/apiMocks')
+  const { makeTagsApiMock } = await import('../../test/apiMocks')
   return { tagsApi: makeTagsApiMock() }
 })
 

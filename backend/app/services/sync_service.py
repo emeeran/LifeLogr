@@ -1,4 +1,4 @@
-"""Mobile-sync engine (desktop side) — docs/plans/sync-protocol.md.
+"""Mobile-sync engine (desktop side) — docs/design/sync-protocol.md.
 
 Trust chain (v1, the owner-approved PBKDF2 pairing fallback):
   pairing code (6-digit, shown on desktop QR screen, never stored)

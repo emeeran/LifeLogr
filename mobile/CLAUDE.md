@@ -4,7 +4,7 @@ Loaded when working under `mobile/`. Project-wide rules (including the synced-en
 registry contract) stay in the root `AGENTS.md`.
 
 - **Mobile sync engine (Phase E):** the phone half of
-  `docs/plans/sync-protocol.md` is `mobile/src-tauri/core/src/sync/` with a
+  `docs/design/sync-protocol.md` is `mobile/src-tauri/core/src/sync/` with a
   transport-injected dispatch (`sync::dispatch`) separate from the store
   commands. Mutating entries/notes commands MUST enqueue a `sync_outbox` op
   (inside the same transaction) or their changes never reach the desktop;

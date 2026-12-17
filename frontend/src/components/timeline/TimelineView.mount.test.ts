@@ -33,7 +33,7 @@ vi.mock('@tanstack/vue-virtual', async () => {
 })
 
 vi.mock('../../api/entries', async () => {
-  const { makeEntriesApiMock } = await import('../../test-utils/apiMocks')
+  const { makeEntriesApiMock } = await import('../../test/apiMocks')
   // get/create/update stay unresolved: nothing in this view should wait on them.
   return {
     entriesApi: makeEntriesApiMock({ get: vi.fn(), create: vi.fn(), update: vi.fn() }),
@@ -41,17 +41,17 @@ vi.mock('../../api/entries', async () => {
 })
 
 vi.mock('../../api/media', async () => {
-  const { makeMediaApiMock } = await import('../../test-utils/apiMocks')
+  const { makeMediaApiMock } = await import('../../test/apiMocks')
   return { mediaApi: makeMediaApiMock() }
 })
 
 vi.mock('../../api/tags', async () => {
-  const { makeTagsApiMock } = await import('../../test-utils/apiMocks')
+  const { makeTagsApiMock } = await import('../../test/apiMocks')
   return { tagsApi: makeTagsApiMock() }
 })
 
 vi.mock('../../api/templates', async () => {
-  const { makeTemplatesApiMock } = await import('../../test-utils/apiMocks')
+  const { makeTemplatesApiMock } = await import('../../test/apiMocks')
   return { templatesApi: makeTemplatesApiMock() }
 })
 

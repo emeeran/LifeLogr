@@ -116,7 +116,7 @@ lifelogr/                    # repo root (github.com/emeeran/LifeLogr)
 │   ├── scripts/pyinstaller.spec   # bundles the Python backend → lifelogr-backend
 │   └── Makefile             # build-frontend / build-backend / build-sidecar / build
 ├── scripts/                 # build-web-deb.sh · check_version.py · …
-├── docs/                    # this file + design ADRs + manual/ + plans/
+├── docs/                    # this file + design/ + schema/ + manual/ + plans/
 ├── Makefile                 # top-level dev targets
 ├── Dockerfile · docker-compose.yml   # optional containerized deployment
 └── .github/workflows/       # ci.yml (gate) · build.yml (release artifacts)
@@ -367,7 +367,7 @@ integrity check.
 
 ### 4.9 Device sync — delta pull (`app/services/sync_service.py`, `routers/sync.py`)
 
-The desktop side of the mobile-sync protocol (design: `docs/plans/sync-protocol.md`).
+The desktop side of the mobile-sync protocol (design: `docs/design/sync-protocol.md`).
 Traffic is enveloped: a 6-digit pairing code derives the session key
 (PBKDF2-HMAC-SHA256, 600k iterations), every session body is sealed with AES-256-GCM
 using `device_id:counter` as AAD, and the LAN listener serves nothing but `/sync/*`

@@ -3,8 +3,7 @@
  *
  * The `v-if="showTagMenu"` panel only stopped click propagation — outside
  * pointerdowns and Escape never closed it. The grid now uses the codebase's
- * popover pattern (NoteColorPicker / FolderMovePicker): document listeners
- * while open, removed on close/unmount.
+ * popover pattern: document listeners while open, removed on close/unmount.
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'

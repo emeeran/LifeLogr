@@ -106,3 +106,6 @@ mobile/target/
 *.apk
 *.aab
 *.idsig
+
+# Command Code local taste/memory (agent tooling, not product)
+.commandcode/

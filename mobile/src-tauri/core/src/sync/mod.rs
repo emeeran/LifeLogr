@@ -1,5 +1,5 @@
 //! The sync engine (Phase E) — the phone half of
-//! `docs/plans/sync-protocol.md` v1, talking to the desktop's
+//! `docs/design/sync-protocol.md` v1, talking to the desktop's
 //! `routers/sync.py`.
 //!
 //! Trust chain, byte-exact with the desktop's `sync_service.py`:

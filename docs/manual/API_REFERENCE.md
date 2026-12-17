@@ -562,7 +562,7 @@ delta-sync protocol. It runs on a **separate LAN listener** (bound to the
 machine's LAN IP, port `SYNC_LISTENER_PORT` — default **18766**) which is
 **off by default** (`PUT /settings/device-sync {"enabled": true}`) and serves
 *only* this router, so nothing else is exposed on the LAN. Full protocol:
-`docs/plans/sync-protocol.md`.
+`docs/design/sync-protocol.md`.
 
 ### Pairing & session (unenveloped)
 | Method | Path | Purpose |
