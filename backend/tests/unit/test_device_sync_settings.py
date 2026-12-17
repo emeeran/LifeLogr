@@ -138,11 +138,16 @@ async def test_device_sync_slow_start_reads_as_starting_not_failed(
 
     monkeypatch.setattr(listener_mod, "ensure_sync_listener", lambda: None)
     monkeypatch.setattr(listener_mod, "wait_listener_settled", no_wait)
-    monkeypatch.setattr(listener_mod, "listener_starting", lambda: True)
     monkeypatch.setattr(
         listener_mod,
         "sync_status",
-        lambda: {"enabled": True, "running": False, "host": "192.0.2.1", "port": 18766},
+        lambda: {
+            "enabled": True,
+            "running": False,
+            "starting": True,
+            "host": "192.0.2.1",
+            "port": 18766,
+        },
     )
     body = (await client.put("/api/v1/settings/device-sync", json={"enabled": True})).json()
     assert body["listener_running"] is False
@@ -207,3 +212,44 @@ async def test_pair_pending_returns_window_without_code(client: AsyncClient) -> 
     )
     assert confirm.status_code == 200
     assert (await client.get("/api/v1/sync/pair/pending")).status_code == 404
+
+
+def test_status_never_reports_neither_starting_nor_running_mid_bind(monkeypatch) -> None:
+    """A bind that completes between the two reads must not read as
+    "not starting, not running" (the panels would show a bind failure)."""
+    import threading
+
+    from app.services.sync_listener import SyncListener
+
+    class Server:
+        started = False
+
+    listener = SyncListener()
+    listener._server = Server()  # type: ignore[assignment]
+    alive = threading.Event()
+    listener._thread = threading.Thread(target=alive.wait, daemon=True)
+    listener._thread.start()
+
+    real_running = SyncListener.running.fget  # type: ignore[attr-defined]
+    real_starting = SyncListener.starting.fget  # type: ignore[attr-defined]
+    reads: list[str] = []
+
+    def running(self: SyncListener) -> bool:
+        value = real_running(self)
+        reads.append("running")
+        self._server.started = True  # the bind lands right after this read
+        return value
+
+    def starting(self: SyncListener) -> bool:
+        value = real_starting(self)
+        reads.append("starting")
+        self._server.started = True  # ...or right after this one
+        return value
+
+    monkeypatch.setattr(SyncListener, "running", property(running))
+    monkeypatch.setattr(SyncListener, "starting", property(starting))
+    try:
+        status = listener.status()
+    finally:
+        alive.set()
+    assert status["running"] or status["starting"], status

@@ -380,8 +380,9 @@ async def get_device_sync() -> dict[str, Any]:
     """
     from app.services.sync_listener import listener_running, listener_starting
 
-    running = listener_running()
+    # starting before running — see SyncListener.status.
     starting = listener_starting()
+    running = listener_running()
     return {
         "enabled": settings.ALLOW_DEVICE_SYNC,
         "listener_running": running,
@@ -409,7 +410,6 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     """
     from app.services.sync_listener import (
         ensure_sync_listener,
-        listener_starting,
         sync_status,
         wait_listener_settled,
     )
@@ -422,7 +422,7 @@ async def set_device_sync(data: dict[str, Any]) -> dict[str, Any]:
     # "still starting", never as a bind failure.
     await wait_listener_settled()
     status = sync_status()
-    starting = listener_starting()
+    starting = status.get("starting", False)
     # One response serves both settings surfaces: the newer Sync tab reads
     # running/host/port, the older Devices panel reads listener_running/detail.
     return {

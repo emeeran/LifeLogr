@@ -11,8 +11,9 @@
 //! Dev/test only — binds 127.0.0.1, never ships in the APK (examples are not
 //! built into the shell). Loopback alone does not authenticate a browser
 //! page, so every call must carry the per-run token the bridge prints at
-//! start (`X-Bridge-Token`), and CORS admits only the one dev origin given
-//! on the command line; request bodies are capped.
+//! start (`X-Bridge-Token`) AND the one dev `Origin` given on the command
+//! line (a missing Origin is refused too); CORS admits only that origin,
+//! and request bodies are capped.
 //!
 //! ```sh
 //! cargo run --example dev_bridge -- /tmp/phone.db 8899 http://127.0.0.1:5173
@@ -183,7 +184,9 @@ fn serve(mut stream: TcpStream, bridge: &Bridge) -> std::io::Result<()> {
     if request_line.starts_with("OPTIONS") {
         return reply(&mut stream, &bridge.origin, 204, "");
     }
-    if origin.is_some_and(|o| o != bridge.origin) {
+    // Every call comes from the dev page's fetch, which always sends Origin:
+    // a missing one is not the page, so it is refused like a wrong one.
+    if origin.as_deref() != Some(bridge.origin.as_str()) {
         return reply(
             &mut stream,
             &bridge.origin,

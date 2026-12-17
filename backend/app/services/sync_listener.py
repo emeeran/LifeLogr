@@ -94,11 +94,18 @@ class SyncListener:
         )
 
     def status(self) -> SyncStatus:
-        """State for the desktop Settings UI: flag, liveness, and address."""
+        """State for the desktop Settings UI: flag, liveness, and address.
+
+        ``starting`` is sampled BEFORE ``running``: a bind completing between
+        the reads then shows as starting+running, never as neither (which the
+        settings panels would report as a bind failure).
+        """
+        starting = self.starting
+        running = self.running
         return {
             "enabled": bool(settings.ALLOW_DEVICE_SYNC),
-            "running": self.running,
-            "starting": self.starting,
+            "running": running,
+            "starting": starting,
             "host": self.host or self._lan_ip() or "0.0.0.0",
             "port": self.port or settings.SYNC_LISTENER_PORT,
         }
