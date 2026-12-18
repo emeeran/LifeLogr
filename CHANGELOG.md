@@ -26,8 +26,9 @@ offline at any time.
   encrypted and the other page tabs stayed readable and editable. Pages are now
   encrypted with the note's passphrase, and can't be added, edited or deleted until
   it is unlocked (tabs can still be renamed). Unsaved edits are saved before the
-  note is locked, and any recovery drafts of it are removed. Notes locked before this release: unlock and lock again to protect their
-  pages. The phone can't lock or unlock a note that has pages; do that on the desktop.
+  note is locked, and any recovery drafts of it are removed. Notes locked before
+  this release: unlock and lock again to protect their pages. The phone can't lock
+  or unlock a note that has pages; do that on the desktop.
 
 ## [0.28.2] — 2026-12-17
 
