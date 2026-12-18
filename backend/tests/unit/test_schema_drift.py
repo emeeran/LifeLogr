@@ -18,7 +18,7 @@ from pathlib import Path
 from sqlalchemy import inspect
 
 import app.models  # noqa: F401 — registers every ORM model in Base.metadata
-from app.services.sync_service import _SYNC_TABLES
+from app.services.sync_service import _SYNC_TABLES, DESKTOP_ONLY_COLUMNS
 
 # Mobile-only columns the phone adds to every synced entity: the sync
 # identity (uuid/remote_id), the LWW stamps, and the phone's thumbnail
@@ -56,7 +56,7 @@ def test_every_synced_entity_exists_in_the_mobile_schema() -> None:
 def test_synced_entity_columns_cover_the_desktop_model() -> None:
     sql_tables = _sql_tables()
     for entity, model in _SYNC_TABLES.items():
-        model_columns = {c.name for c in inspect(model).columns}
+        model_columns = {c.name for c in inspect(model).columns} - DESKTOP_ONLY_COLUMNS
         sql_columns = sql_tables[entity]
         missing = model_columns - sql_columns
         assert not missing, (
@@ -64,7 +64,10 @@ def test_synced_entity_columns_cover_the_desktop_model() -> None:
             f"columns {sorted(missing)} — the phone store cannot mirror them"
         )
         extra = (
-            sql_columns - model_columns - _MOBILE_ONLY_COLUMNS - _ORM_UNMAPPED_COLUMNS.get(entity, set())
+            sql_columns
+            - model_columns
+            - _MOBILE_ONLY_COLUMNS
+            - _ORM_UNMAPPED_COLUMNS.get(entity, set())
         )
         assert not extra, (
             f"docs/schema/mobile-store.sql table `{entity}` has columns "

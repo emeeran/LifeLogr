@@ -16,7 +16,8 @@ offline at any time.
   both change the same part of an entry or note between syncs, the newer edit
   is kept on both devices automatically, instead of the desktop always winning
   and leaving a conflict to resolve on the phone. Changes to different parts
-  (say, the title on one device and the text on the other) are both kept.
+  (say, the title on one device and the text on the other) are always both
+  kept, whichever was made first.
   Update the Android app too; an older phone still gets the old behaviour.
 
 ### Fixed

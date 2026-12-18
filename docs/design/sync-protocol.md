@@ -143,19 +143,28 @@ Conflict policy (PRD §5.2):
   `tags`, `flags` (pin/active).
 * Only-desktop-changed → apply push. Only-phone-changed → nothing (pull
   already covered it).
-* Both changed since the op's base → **the most recent edit wins**, per
-  field group: the op's `edited_at` against the desktop row's pre-batch
-  `updated_at` (second precision, UTC; a tie goes to the desktop).
-  * Phone newer → the group is applied and the result carries
-    `"merged": true`. The desktop row may also hold the desktop's own edits
-    to other groups, so the phone rolls the row's `updated_at` back to the
-    op's base (unless later ops for it are queued) and the next pull
-    re-applies the merged desktop row.
-  * Desktop newer → `"status": "superseded"`: the desktop keeps its
-    version and re-stamps the row; the phone drops the op, logs
-    `push-superseded`, and rolls the row back the same way so the next pull
-    takes the desktop's version.
-  * Recency relies on both clocks being roughly right.
+* The desktop keeps a change stamp per field group (`sync_{content,meta,
+  flags}_at` on entries/notes, desktop-only, never pulled), set by an ORM
+  flush hook on every write. If the row changed since the op's base:
+  * the desktop didn't touch the op's group since the base → the op
+    applies;
+  * both sides changed the group → **the most recent edit wins**: the op's
+    `edited_at` against the group's stamp (second precision, UTC; a tie
+    goes to the desktop). Recency relies on both clocks being roughly
+    right.
+  * Op applied → the result carries `"merged": true`: the desktop row may
+    also hold the desktop's edits to other groups, so the phone rolls the
+    row's `updated_at` back to the op's base and the next pull re-applies
+    the merged row. While later ops for the row are still queued, the
+    request rides on the last one's payload (`repull_base`) and runs when
+    it drains.
+  * Desktop wins → `"status": "superseded"`: the desktop keeps its version;
+    the phone drops the op, logs `push-superseded` and re-pulls the same
+    way.
+  * Either way the desktop re-stamps the row at least one second past its
+    previous stamp, so it lands after the phone's pull cursor.
+* The push takes the database write lock before snapshotting the batch's
+  rows, so a desktop save can't slip in between comparison and apply.
 * Older phones send no `edited_at`: the desktop wins the group and answers
   `conflict`; the phone keeps its version as a merge marker
   (`merge_markers`), resolvable in Sync activity (FR-22). A phone talking to

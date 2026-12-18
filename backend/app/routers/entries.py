@@ -826,7 +826,13 @@ async def backfill_titles(
 
     updated = 0
     for entry_id, derived, body, mood, latitude, longitude, sync_hash in candidates:
-        values: dict[str, Any] = {"title": derived}
+        # Bulk UPDATEs skip the ORM flush hook: stamp the meta group (and the
+        # row, for the phone's pull cursor) by hand.
+        values: dict[str, Any] = {
+            "title": derived,
+            "updated_at": sa_func.now(),
+            "sync_meta_at": sa_func.now(),
+        }
         if sync_hash is not None:
             values["sync_hash"] = _entry_text_hash(derived, body, mood, latitude, longitude)
         await db.execute(update(Entry).where(Entry.id == entry_id).values(**values))
@@ -903,9 +909,11 @@ async def deduplicate_entries(db: AsyncSession = Depends(get_db)) -> Any:
 
     # One bulk UPDATE + a single commit (previously one UPDATE per id).
     await db.execute(
-        text("UPDATE entries SET is_deleted = 1, deleted_at = :now WHERE id IN :ids").bindparams(
-            bindparam("ids", expanding=True)
-        ),
+        text(
+            "UPDATE entries SET is_deleted = 1, deleted_at = :now, "
+            "updated_at = CURRENT_TIMESTAMP, sync_flags_at = CURRENT_TIMESTAMP "
+            "WHERE id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
         {"now": datetime.now(timezone.utc), "ids": ids_to_delete},
     )
 

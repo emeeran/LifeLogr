@@ -43,6 +43,7 @@ from app.core.config import settings
 from app.models.entry import Entry
 from app.models.entry_event import EntryEvent
 from app.models.media import Media
+from app.models.sync_stamps import FIELD_GROUPS, stamp_column
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
 from app.models.recording import VoiceRecording
@@ -478,8 +479,18 @@ _SYNC_TABLES: dict[str, Any] = {
 _RETIRED_ENTITIES = frozenset({"events", "tasks"})
 
 
+# Desktop-only bookkeeping columns: never sent to (or mirrored by) the phone.
+DESKTOP_ONLY_COLUMNS = frozenset(
+    stamp_column(g) for groups in FIELD_GROUPS.values() for g in groups
+)
+
+
 def _row_to_dict(row: Any, model: Any) -> dict[str, Any]:
-    return {c.name: getattr(row, c.name) for c in model.__table__.columns}
+    return {
+        c.name: getattr(row, c.name)
+        for c in model.__table__.columns
+        if c.name not in DESKTOP_ONLY_COLUMNS
+    }
 
 
 # Pull page size: the phone pages with the returned cursor until an empty
@@ -1020,35 +1031,8 @@ async def _ocr_pushed_image(data: bytes, lang: str) -> str | None:
 # Push: apply phone changes with field-group LWW (§3)
 # ---------------------------------------------------------------------------
 
-_FIELD_GROUPS = {
-    "entries": {
-        "content": ("body", "mood", "summary"),
-        "meta": ("title", "entry_date"),
-        # H5: encryption state travels as flags — the phone's encrypt/
-        # decrypt commands push ciphertext bodies + these flags so both
-        # rows converge (the at-rest formats are identical).
-        "flags": (
-            "is_pinned",
-            "is_deleted",
-            "deleted_at",
-            "is_encrypted",
-            "encrypted_at",
-            "encryption_salt",
-        ),
-    },
-    "notes": {
-        "content": ("body",),
-        "meta": ("title",),
-        "flags": (
-            "is_pinned",
-            "is_deleted",
-            "deleted_at",
-            "is_encrypted",
-            "encrypted_at",
-            "encryption_salt",
-        ),
-    },
-}
+# Field groups and their per-group change stamps: app/models/sync_stamps.py.
+_FIELD_GROUPS = FIELD_GROUPS
 
 # Column types the phone's push data needs coerced from JSON strings.
 _DATE_COLUMNS = {"entries": {"entry_date"}}
@@ -1090,7 +1074,13 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
     # apply bumps updated_at — comparing against the live value would mark
     # the second op a conflict against the phone's own earlier op.
     pre_batch_updated: dict[tuple[str, str], Any] = {}
+    # Same snapshot for each field group's own change stamp.
+    pre_batch_groups: dict[tuple[str, str], dict[str, Any]] = {}
     loaded_rows: dict[tuple[str, str], Any] = {}
+    # Take the write lock before the snapshot: a desktop save committing
+    # between snapshot and apply would otherwise be judged against a stale
+    # stamp and could be overwritten by an older phone edit.
+    await db.execute(text("UPDATE entries SET id = id WHERE 0"))
     wanted: dict[str, set[str]] = defaultdict(set)
     for change in changes_in:
         entity = str(change.get("entity") or "")
@@ -1108,6 +1098,9 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
             for row in rows:
                 key = (entity, row.uuid)
                 pre_batch_updated[key] = row.updated_at
+                pre_batch_groups[key] = {
+                    g: getattr(row, stamp_column(g)) for g in _FIELD_GROUPS[entity]
+                }
                 loaded_rows[key] = row
 
     results: list[dict[str, Any]] = []
@@ -1157,7 +1150,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
             and base_updated
             and _ts_key(desktop_updated) > _ts_key(base_updated)
         ):
-            # Both sides changed the row since the phone's base (§3).
+            # The desktop changed the row since the phone's base (§3).
             edited_at = change.get("edited_at")
             if not edited_at:
                 # Older phones send no edit time: desktop wins the group and
@@ -1170,11 +1163,19 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     }
                 )
                 continue
-            if _ts_key(edited_at) <= _ts_key(desktop_updated):
-                # The most recent edit wins: the desktop's is newer (a tie
-                # goes to the desktop). Re-stamp the row so the phone's next
-                # pull brings the desktop's version back over its own.
-                row.updated_at = func.now()
+            # When did the desktop last change THIS group? Rows that predate
+            # the stamps fall back to the row-wide stamp.
+            group_changed = (
+                pre_batch_groups.get((entity, uuid_), {}).get(field_group or "") or desktop_updated
+            )
+            if _ts_key(group_changed) > _ts_key(base_updated) and _ts_key(edited_at) <= _ts_key(
+                group_changed
+            ):
+                # Both sides changed this group and the desktop's edit is the
+                # more recent one (a tie goes to the desktop): it wins.
+                # Re-stamp the row past the phone's pull cursor so the next
+                # pull brings the desktop's version back over the phone's.
+                row.updated_at = _stamp_after(desktop_updated)
                 results.append(
                     {
                         "uuid": uuid_,
@@ -1183,9 +1184,10 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     }
                 )
                 continue
-            # The phone's edit is newer: it wins the group (applied below).
-            # ``merged`` tells the phone the desktop row also carries the
-            # desktop's own edits to other groups, so it re-pulls the row.
+            # The phone's edit wins the group: either the desktop didn't
+            # touch it, or the phone's edit is newer. The desktop row also
+            # holds the desktop's own edits to other groups, so ``merged``
+            # tells the phone to re-pull the row.
             merged = True
         if entity == "notes" and await _changes_note_lock_with_pages(db, row, data):
             # Pages are encrypted with their note on the desktop, but the phone
@@ -1241,6 +1243,9 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     ),
                     {"id": row.id},
                 )
+        if merged:
+            # Past the phone's pull cursor even within the same second.
+            row.updated_at = _stamp_after(desktop_updated)
         await db.flush()
         applied = await _applied(db, uuid_, row)
         if merged:
@@ -1248,6 +1253,16 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         results.append(applied)
     await db.commit()
     return results
+
+
+def _stamp_after(previous: Any) -> Any:
+    """SQL for "now", but at least one second after ``previous``.
+
+    The phone's pull cursor already sits at the row's previous stamp; a
+    re-stamp in the same second (or behind a future-dated stamp) would leave
+    the row at or behind the cursor and the next pull would skip it.
+    """
+    return func.max(func.datetime("now"), func.datetime(_ts_key(previous), "+1 second"))
 
 
 def _ts_key(value: Any) -> str:

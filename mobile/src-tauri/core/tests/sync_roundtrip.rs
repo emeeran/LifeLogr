@@ -2997,3 +2997,40 @@ fn sync_conflict_most_recent_phone_edit_wins_and_keeps_desktop_groups() {
     let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
     assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
 }
+
+/// A merged op whose row still has a later edit queued, beyond the current
+/// push batch: the re-pull request rides on that later op and fires when it
+/// drains, so the desktop's own edit to another group still reaches the phone.
+#[test]
+fn sync_merged_repull_waits_for_later_queued_edits() {
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "title": "desktop's title",
+        "updated_at": "2026-12-05 00:00:00",
+    }));
+    // 49 unrelated creates fill the rest of the first push batch (50), so
+    // the row's second edit goes up in the next batch.
+    for i in 0..49 {
+        lifelogr_mobile_core::commands::dispatch(
+            &store,
+            "entries_create",
+            &json!({ "payload": { "entry_date": "2026-12-10", "title": format!("filler {i}"), "body": "x" } }),
+        )
+        .expect("filler create");
+    }
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": id, "payload": { "body": "phone's second version" } }),
+    )
+    .expect("second phone edit");
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let (body, title) = local_entry(&store, id);
+    assert_eq!(body, "phone's second version");
+    assert_eq!(title, "desktop's title", "the deferred re-pull ran");
+    let st = sync_cmd(&store, &transport, "sync_status", json!({}));
+    assert_eq!(st["pending_outbox"], 0);
+}

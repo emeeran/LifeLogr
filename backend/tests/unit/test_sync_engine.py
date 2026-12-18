@@ -57,9 +57,7 @@ async def test_media_manifest_pages_by_id(db_session):
     assert [i["storage_path"] for i in first["items"]] == ["images/0.png", "images/1.png"]
     assert first["next_after_id"] == first["items"][-1]["id"]
 
-    second = await sync_service.media_manifest(
-        db_session, after_id=first["next_after_id"], limit=2
-    )
+    second = await sync_service.media_manifest(db_session, after_id=first["next_after_id"], limit=2)
     assert [i["storage_path"] for i in second["items"]] == ["images/2.png"]
     assert second["next_after_id"] is None
 
@@ -68,9 +66,7 @@ async def test_media_manifest_pages_by_id(db_session):
     (settings.MEDIA_DIR / "images/1.png").unlink()
     first = await sync_service.media_manifest(db_session, limit=2)
     assert [i["storage_path"] for i in first["items"]] == ["images/0.png"]
-    second = await sync_service.media_manifest(
-        db_session, after_id=first["next_after_id"], limit=2
-    )
+    second = await sync_service.media_manifest(db_session, after_id=first["next_after_id"], limit=2)
     assert [i["storage_path"] for i in second["items"]] == ["images/2.png"]
 
 
@@ -95,9 +91,7 @@ async def test_pair_init_reuses_active_loopback_window_for_lan(db_session):
 
     secret = derive_pairing_secret(loop["code"], loop["salt"])
     proof = proof_of(secret, f"{loop['pairing_id']}:pixel")
-    confirmed = await sync_service.pair_confirm(
-        db_session, loop["pairing_id"], loop["code"], proof
-    )
+    confirmed = await sync_service.pair_confirm(db_session, loop["pairing_id"], loop["code"], proof)
     assert confirmed["device_id"] > 0
 
 
@@ -126,9 +120,7 @@ async def test_changes_tombstone_cursor_filters_delivered_tombstones(db_session)
     assert page["tombstone_cursor"] == t_new
 
     # The phone's high-water mark suppresses already-processed tombstones.
-    page = await sync_service.changes(
-        db_session, "", "entries", tombstone_cursor=t_old
-    )
+    page = await sync_service.changes(db_session, "", "entries", tombstone_cursor=t_old)
     delivered = {t["uuid"] for t in page["tombstones"]}
     assert delivered == {"new-uuid"}
 
@@ -264,6 +256,64 @@ async def test_push_recency_is_per_field_group(db_session):
     assert entry.title == "phone title"
 
 
+async def test_push_keeps_an_older_phone_edit_to_another_group(db_session):
+    """The desktop changed only the title after the phone's base; the
+    phone's (older) body edit touches a different group, so it still
+    applies — recency only decides between edits to the same group."""
+    entry = await _note_entry_fixture(db_session)
+    await db_session.refresh(entry)
+    base = entry.updated_at.isoformat(sep=" ")
+    later = _later_dt(entry.updated_at)
+    entry.title = "desktop title"
+    await db_session.flush()
+    # Pin the stamps a second later than the base (same-second test clock).
+    entry.updated_at = later
+    entry.sync_meta_at = later
+    await db_session.commit()
+
+    op = {**_stale_edit(entry.uuid, "2026-01-01 00:00:00"), "base_updated_at": base}
+    results = await sync_service.push(db_session, [op])
+    assert results[0]["status"] == "applied"
+    assert results[0]["merged"] is True
+    await db_session.refresh(entry)
+    assert entry.body == "phone version"
+    assert entry.title == "desktop title"
+
+
+async def test_push_restamps_past_the_previous_stamp(db_session):
+    """A superseded or merged row is re-stamped past its previous stamp, even
+    when that stamp is in the future, so the phone's next pull re-serves it."""
+    from datetime import datetime
+
+    entry = await _note_entry_fixture(db_session)
+    entry.body = "desktop body"
+    await db_session.flush()
+    future = datetime(2099, 1, 1)
+    entry.updated_at = future
+    entry.sync_content_at = future
+    await db_session.commit()
+
+    results = await sync_service.push(db_session, [_stale_edit(entry.uuid, "2026-01-01 00:00:00")])
+    assert results[0]["status"] == "superseded"
+    await db_session.refresh(entry)
+    assert entry.updated_at > future
+
+
+async def test_desktop_edits_stamp_only_their_field_group(db_session):
+    entry = await _note_entry_fixture(db_session)
+    await db_session.refresh(entry)
+    stamp = entry.sync_content_at
+    assert stamp is not None, "new rows get stamps"
+    entry.sync_content_at = entry.sync_meta_at = stamp.replace(year=2000)
+    await db_session.commit()
+
+    entry.title = "renamed"
+    await db_session.commit()
+    await db_session.refresh(entry)
+    assert entry.sync_meta_at.year != 2000, "the title change stamped meta"
+    assert entry.sync_content_at.year == 2000, "content untouched"
+
+
 async def test_push_applied_returns_desktop_stamp_for_the_next_base(db_session):
     """An applied op echoes the row's NEW desktop ``updated_at``; the phone
     adopts it as the base of its next edit, which must then apply — not come
@@ -337,8 +387,10 @@ async def test_push_note_body_rederives_hashtags(db_session):
     names = extract_hashtags("now with #sync")
     assert names == ["sync"]
     rows = (
-        await db_session.execute(select(NoteTag).where(NoteTag.note_id == note.id))
-    ).scalars().all()
+        (await db_session.execute(select(NoteTag).where(NoteTag.note_id == note.id)))
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
     assert (await db_session.get(Tag, rows[0].tag_id)).name == "sync"
 
@@ -421,8 +473,6 @@ def _later_dt(current):
     return current + timedelta(seconds=1)
 
 
-
-
 async def test_phone_cannot_lock_or_unlock_a_note_with_pages(db_session):
     """An older phone locks/unlocks by pushing the body and the is_encrypted
     flag, but can't push pages. For a note with pages both halves answer
@@ -446,10 +496,22 @@ async def test_phone_cannot_lock_or_unlock_a_note_with_pages(db_session):
     def lock_ops(uuid: str) -> list[dict]:
         base = "2026-12-30 00:00:00"  # newer than the desktop: no plain conflict
         return [
-            {"entity": "notes", "op": "update", "uuid": uuid, "field_group": "content",
-             "base_updated_at": base, "data": {"body": token}},
-            {"entity": "notes", "op": "update", "uuid": uuid, "field_group": "flags",
-             "base_updated_at": base, "data": {"is_encrypted": True}},
+            {
+                "entity": "notes",
+                "op": "update",
+                "uuid": uuid,
+                "field_group": "content",
+                "base_updated_at": base,
+                "data": {"body": token},
+            },
+            {
+                "entity": "notes",
+                "op": "update",
+                "uuid": uuid,
+                "field_group": "flags",
+                "base_updated_at": base,
+                "data": {"is_encrypted": True},
+            },
         ]
 
     results = await sync_service.push(db_session, lock_ops("paged-uuid"))
@@ -464,3 +526,36 @@ async def test_phone_cannot_lock_or_unlock_a_note_with_pages(db_session):
     assert [r["status"] for r in results] == ["applied", "applied"]
     await db_session.refresh(bare)
     assert bare.body == token and bare.is_encrypted
+
+
+async def test_boot_migration_adds_and_backfills_group_stamps(db_session):
+    """A database from before the stamps gains the columns at boot, and
+    every existing row's stamps start at its updated_at."""
+    from sqlalchemy import text
+
+    from app.core.database import _migrate_schema
+
+    engine = db_session.bind
+    async with engine.begin() as conn:
+        for table in ("entries", "notes"):
+            for group in ("content", "meta", "flags"):
+                await conn.execute(text(f"ALTER TABLE {table} DROP COLUMN sync_{group}_at"))
+        await conn.execute(
+            text(
+                "INSERT INTO entries (uuid, entry_date, title, body, is_deleted, "
+                "is_encrypted, created_at, updated_at) VALUES ('legacy-stamp', "
+                "'2026-12-01', 't', 'b', 0, 0, '2026-12-02 03:04:05', '2026-12-02 03:04:05')"
+            )
+        )
+        await _migrate_schema(conn)
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT sync_content_at, sync_meta_at, sync_flags_at FROM entries "
+                    "WHERE uuid = 'legacy-stamp'"
+                )
+            )
+        ).one()
+        cols = {r[1] for r in (await conn.execute(text("PRAGMA table_info(notes)"))).all()}
+    assert set(row) == {"2026-12-02 03:04:05"}
+    assert {"sync_content_at", "sync_meta_at", "sync_flags_at"} <= cols
