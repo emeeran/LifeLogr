@@ -11,6 +11,20 @@ offline at any time.
 
 ## [Unreleased]
 
+### Changed
+- **Phone sync: the most recent edit wins.** When the phone and the desktop
+  both change the same part of an entry or note between syncs, the newer edit
+  is kept on both devices automatically, instead of the desktop always winning
+  and leaving a conflict to resolve on the phone. Changes to different parts
+  (say, the title on one device and the text on the other) are both kept.
+  Update the Android app too; an older phone still gets the old behaviour.
+
+### Fixed
+- **AI provider "Test" and model list no longer fail with a server error**
+  when a saved API key can't be read by this installation (for example after
+  a reinstall created a new app key). They now say to re-enter the key in
+  Settings → AI.
+
 ## [0.29.0] — 2026-12-18
 
 Update the Android app too: it now refuses to lock or unlock notes that have pages,

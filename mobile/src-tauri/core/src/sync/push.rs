@@ -94,11 +94,12 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
     let mut pushed = 0u64;
     loop {
         // Read the batch (and drop the store lock before network I/O).
-        let rows: Vec<(i64, String, String, i64, String, Option<String>)> = {
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(i64, String, String, i64, String, Option<String>, String)> = {
             let conn = store.conn();
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, entity, op, local_id, payload, base_updated_at \
+                    "SELECT id, entity, op, local_id, payload, base_updated_at, created_at \
                      FROM sync_outbox WHERE attempts < ?1 \
                      AND entity NOT IN (SELECT value FROM json_each(?3)) \
                      ORDER BY id LIMIT ?2",
@@ -115,6 +116,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                             r.get(3)?,
                             r.get(4)?,
                             r.get(5)?,
+                            r.get(6)?,
                         ))
                     },
                 )
@@ -126,7 +128,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
         }
         let changes: Vec<Value> = rows
             .iter()
-            .map(|(_, entity, op, _, payload, base)| {
+            .map(|(_, entity, op, _, payload, base, edited_at)| {
                 let p: Value = serde_json::from_str(payload).unwrap_or_else(|_| json!({}));
                 json!({
                     "entity": entity,
@@ -134,6 +136,9 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                     "uuid": p.get("uuid").cloned().unwrap_or(Value::Null),
                     "field_group": p.get("field_group").cloned().unwrap_or(Value::Null),
                     "base_updated_at": base,
+                    // When the edit was made (UTC): on a conflict the
+                    // desktop keeps whichever side edited most recently.
+                    "edited_at": edited_at,
                     "data": p.get("data").cloned().unwrap_or(json!({})),
                 })
             })
@@ -147,7 +152,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
 
         {
             let conn = store.conn();
-            for ((outbox_id, entity, _op, local_id, payload, base), result) in
+            for ((outbox_id, entity, _op, local_id, payload, base, _), result) in
                 rows.iter().zip(results.iter())
             {
                 let status = result
@@ -161,12 +166,32 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                     "applied" | "duplicate" => {
                         adopt_id_map(&conn, entity, *local_id, result)?;
                         adopt_desktop_stamp(&conn, entity, *local_id, *outbox_id, result)?;
+                        if result.get("merged").and_then(Value::as_bool) == Some(true) {
+                            // The phone's newer edit won, but the desktop row
+                            // also holds the desktop's own edits to other
+                            // groups: re-take the whole row on the next pull.
+                            repull_row(&conn, entity, *local_id, *outbox_id, base.as_deref())?;
+                        }
                         dequeue(&conn, *outbox_id)?;
                         pushed += 1;
                     }
+                    "superseded" => {
+                        // The desktop's edit was more recent, so it won
+                        // (most recent wins). It re-stamped its row; take
+                        // that version on the next pull.
+                        repull_row(&conn, entity, *local_id, *outbox_id, base.as_deref())?;
+                        conn.execute(
+                            "INSERT INTO sync_log (direction, entity, count, detail) \
+                             VALUES ('push-superseded', ?1, 1, ?2)",
+                            rusqlite::params![entity, "a newer desktop edit won"],
+                        )
+                        .map_err(WireError::from)?;
+                        dequeue(&conn, *outbox_id)?;
+                    }
                     "conflict" => {
-                        // Desktop won the group; the phone's version is
-                        // preserved in the marker (protocol §3, FR-22).
+                        // An older desktop (no edit-time comparison) won the
+                        // group; the phone's version is preserved in the
+                        // marker (protocol §3, FR-22).
                         mark_conflict(&conn, entity, *local_id, payload, base.as_deref())?;
                         dequeue(&conn, *outbox_id)?;
                     }
@@ -210,6 +235,36 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
         }
     }
     Ok(pushed)
+}
+
+/// Make the next pull re-apply the desktop's version of a row.
+///
+/// Rolls the row's `updated_at` back to the op's base (the last desktop
+/// version the phone knew, older than the desktop's current stamp) so the
+/// pull's LWW check takes the desktop row. Skipped while later edits for the
+/// row are still queued: those are newer and must not be overwritten.
+fn repull_row(
+    conn: &Connection,
+    entity: &str,
+    local_id: i64,
+    outbox_id: i64,
+    base: Option<&str>,
+) -> Result<(), WireError> {
+    let Some(base) = base.filter(|b| !b.is_empty()) else {
+        return Ok(());
+    };
+    if !matches!(entity, "entries" | "notes") {
+        return Ok(());
+    }
+    conn.execute(
+        &format!(
+            "UPDATE {entity} SET updated_at = ?1 WHERE id = ?2 AND NOT EXISTS \
+             (SELECT 1 FROM sync_outbox WHERE entity = ?3 AND local_id = ?2 AND id > ?4)"
+        ),
+        rusqlite::params![base, local_id, entity, outbox_id],
+    )
+    .map_err(WireError::from)?;
+    Ok(())
 }
 
 fn dequeue(conn: &Connection, outbox_id: i64) -> Result<(), WireError> {

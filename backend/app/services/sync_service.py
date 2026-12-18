@@ -1079,7 +1079,7 @@ async def _changes_note_lock_with_pages(db: AsyncSession, note: Any, data: dict[
 
 
 async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Apply phone-side changes; per-field-group LWW with merge markers.
+    """Apply phone-side changes; per-field-group, most-recent-edit-wins.
 
     v1 push covers entries + notes (the user-authored entities with soft
     delete); attachments/tags propagate phone→desktop via dedicated creates
@@ -1151,22 +1151,42 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
 
         desktop_updated = pre_batch_updated.get((entity, uuid_))
         base_updated = base
+        merged = False
         if (
             desktop_updated is not None
             and base_updated
-            and str(desktop_updated) > str(base_updated)
+            and _ts_key(desktop_updated) > _ts_key(base_updated)
         ):
-            # Both sides changed the same field group → conflict marker (§3):
-            # desktop wins the field, phone's version is preserved in the
-            # marker for the Sync-activity resolution UI (never silent loss).
-            results.append(
-                {
-                    "uuid": uuid_,
-                    "status": "conflict",
-                    "desktop": {"id": row.id},
-                }
-            )
-            continue
+            # Both sides changed the row since the phone's base (§3).
+            edited_at = change.get("edited_at")
+            if not edited_at:
+                # Older phones send no edit time: desktop wins the group and
+                # the phone keeps its version in a conflict marker.
+                results.append(
+                    {
+                        "uuid": uuid_,
+                        "status": "conflict",
+                        "desktop": {"id": row.id},
+                    }
+                )
+                continue
+            if _ts_key(edited_at) <= _ts_key(desktop_updated):
+                # The most recent edit wins: the desktop's is newer (a tie
+                # goes to the desktop). Re-stamp the row so the phone's next
+                # pull brings the desktop's version back over its own.
+                row.updated_at = func.now()
+                results.append(
+                    {
+                        "uuid": uuid_,
+                        "status": "superseded",
+                        "desktop": {"id": row.id},
+                    }
+                )
+                continue
+            # The phone's edit is newer: it wins the group (applied below).
+            # ``merged`` tells the phone the desktop row also carries the
+            # desktop's own edits to other groups, so it re-pulls the row.
+            merged = True
         if entity == "notes" and await _changes_note_lock_with_pages(db, row, data):
             # Pages are encrypted with their note on the desktop, but the phone
             # can't push page changes, so a phone lock/unlock of a note with
@@ -1222,9 +1242,23 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     {"id": row.id},
                 )
         await db.flush()
-        results.append(await _applied(db, uuid_, row))
+        applied = await _applied(db, uuid_, row)
+        if merged:
+            applied["merged"] = True
+        results.append(applied)
     await db.commit()
     return results
+
+
+def _ts_key(value: Any) -> str:
+    """A timestamp as a comparable "YYYY-MM-DD HH:MM:SS" (UTC) string.
+
+    Desktop stamps are naive-UTC datetimes, phone stamps SQLite
+    ``CURRENT_TIMESTAMP`` text; both sides sync at second precision.
+    """
+    if isinstance(value, datetime):
+        value = value.isoformat(sep=" ")
+    return str(value).replace("T", " ")[:19]
 
 
 async def _applied(db: AsyncSession, uuid_: str, row: Any) -> dict[str, Any]:

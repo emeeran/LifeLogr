@@ -217,6 +217,9 @@ struct FakeDesktop {
     /// gets a fresh, later stamp; off = the fixed legacy stamp.
     desktop_clock_ahead: bool,
     clock_ticks: u32,
+    /// Test hook: the current desktop — on a stale base the most recent
+    /// edit wins (`edited_at` vs the desktop's stamp) instead of a conflict.
+    recent_wins: bool,
 }
 
 impl FakeDesktop {
@@ -249,6 +252,7 @@ impl FakeDesktop {
             media_push_calls: 0,
             desktop_clock_ahead: false,
             clock_ticks: 0,
+            recent_wins: false,
         };
         d.seed();
         d
@@ -626,13 +630,30 @@ impl FakeDesktop {
                         .get("base_updated_at")
                         .and_then(Value::as_str)
                         .map(str::to_string);
+                    let mut merged = false;
                     if let Some(base) = base {
                         if !base.is_empty() && desktop_updated > base {
-                            results.push(json!({
-                                "uuid": uuid, "status": "conflict",
-                                "desktop": { "id": rows[idx]["id"] },
-                            }));
-                            continue;
+                            let edited_at = change.get("edited_at").and_then(Value::as_str);
+                            match edited_at {
+                                Some(e) if self.recent_wins && e > desktop_updated.as_str() => {
+                                    merged = true;
+                                }
+                                Some(_) if self.recent_wins => {
+                                    rows[idx]["updated_at"] = json!(stamp);
+                                    results.push(json!({
+                                        "uuid": uuid, "status": "superseded",
+                                        "desktop": { "id": rows[idx]["id"] },
+                                    }));
+                                    continue;
+                                }
+                                _ => {
+                                    results.push(json!({
+                                        "uuid": uuid, "status": "conflict",
+                                        "desktop": { "id": rows[idx]["id"] },
+                                    }));
+                                    continue;
+                                }
+                            }
                         }
                     }
                     if let Some(obj) = data.as_object() {
@@ -644,6 +665,7 @@ impl FakeDesktop {
                     results.push(json!({
                         "uuid": uuid, "status": "applied",
                         "id_map": { "id": rows[idx]["id"] }, "updated_at": stamp,
+                        "merged": merged,
                     }));
                 }
             }
@@ -2854,4 +2876,124 @@ fn phone_will_not_lock_or_unlock_a_note_with_pages() {
         json!({ "id": plain["id"].as_i64().unwrap(), "passphrase": "pw" }),
     )
     .expect("lock without pages");
+}
+
+/// Pair, pull the seed, then make one phone edit and one desktop edit to the
+/// seeded entry. Returns the store, the desktop, and the entry's local id.
+fn recent_wins_setup(desktop_edit: Value) -> (Store, RefCell<FakeDesktop>, i64) {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    {
+        let mut d = desktop.borrow_mut();
+        d.desktop_clock_ahead = true;
+        d.recent_wins = true;
+    }
+    {
+        let transport =
+            MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+        sync_cmd(
+            &store,
+            &transport,
+            "sync_pair",
+            json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+        );
+        sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    }
+    let id: i64 = store
+        .conn()
+        .query_row(
+            "SELECT id FROM entries WHERE uuid = 'entry-one-uuid'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": id, "payload": { "body": "phone's version" } }),
+    )
+    .expect("phone edit");
+    {
+        let mut d = desktop.borrow_mut();
+        for r in d.entities.get_mut("entries").unwrap() {
+            if r["uuid"].as_str() == Some("entry-one-uuid") {
+                for (k, v) in desktop_edit.as_object().unwrap() {
+                    r[k.as_str()] = v.clone();
+                }
+            }
+        }
+    }
+    (store, desktop, id)
+}
+
+fn local_entry(store: &Store, id: i64) -> (String, String) {
+    store
+        .conn()
+        .query_row("SELECT body, title FROM entries WHERE id = ?1", [id], |x| {
+            Ok((x.get(0)?, x.get(1)?))
+        })
+        .unwrap()
+}
+
+/// Both sides edit the same entry; the desktop's edit is the more recent
+/// one, so it wins on both sides — no conflict marker, nothing queued.
+#[test]
+fn sync_conflict_most_recent_desktop_edit_wins() {
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "body": "desktop's version",
+        "updated_at": "2099-01-01 00:00:00",
+    }));
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    assert_eq!(local_entry(&store, id).0, "desktop's version");
+    let d_body = desktop.borrow().entities["entries"]
+        .iter()
+        .find(|r| r["uuid"].as_str() == Some("entry-one-uuid"))
+        .unwrap()["body"]
+        .clone();
+    assert_eq!(d_body, json!("desktop's version"));
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
+    let st = sync_cmd(&store, &transport, "sync_status", json!({}));
+    assert_eq!(st["pending_outbox"], 0);
+    let pushed = &desktop.borrow().push_results_seen;
+    assert!(
+        pushed.iter().all(|c| c["edited_at"].is_string()),
+        "every op carries its edit time: {pushed:?}"
+    );
+}
+
+/// Both sides edit the entry; the phone's edit is the more recent one, so
+/// its body wins — and the desktop's edit to another group (the title)
+/// still reaches the phone on the next pull.
+#[test]
+fn sync_conflict_most_recent_phone_edit_wins_and_keeps_desktop_groups() {
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "body": "desktop's version",
+        "title": "desktop's title",
+        // Newer than the phone's base, older than the phone's edit.
+        "updated_at": "2026-12-05 00:00:00",
+    }));
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 1, "the newer phone edit applied: {r}");
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let (body, title) = local_entry(&store, id);
+    assert_eq!(body, "phone's version");
+    assert_eq!(title, "desktop's title", "the merged row was re-pulled");
+    let d = desktop.borrow();
+    let row = d.entities["entries"]
+        .iter()
+        .find(|r| r["uuid"].as_str() == Some("entry-one-uuid"))
+        .unwrap();
+    assert_eq!(row["body"], json!("phone's version"));
+    assert_eq!(row["title"], json!("desktop's title"));
+    drop(d);
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
 }

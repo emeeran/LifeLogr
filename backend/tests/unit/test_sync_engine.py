@@ -193,6 +193,77 @@ async def test_push_conflicts_when_desktop_edited_since_base(db_session):
     assert results[0]["status"] == "conflict"
 
 
+def _stale_edit(uuid_, edited_at, group="content", data=None):
+    return {
+        "entity": "entries",
+        "op": "update",
+        "uuid": uuid_,
+        "field_group": group,
+        "base_updated_at": "2000-01-01 00:00:00",  # the desktop edited since
+        "edited_at": edited_at,
+        "data": data or {"body": "phone version"},
+    }
+
+
+async def test_push_newer_phone_edit_wins_a_conflict(db_session):
+    """Both sides edited since the phone's base: the most recent edit wins.
+    The phone's edit is newer, so it is applied and flagged ``merged`` (the
+    phone re-pulls the row to pick up the desktop's other groups)."""
+    entry = await _note_entry_fixture(db_session)
+    entry.title = "desktop title"
+    await db_session.commit()
+    await db_session.refresh(entry)
+    newer = _later_dt(entry.updated_at).isoformat(sep=" ")
+
+    results = await sync_service.push(db_session, [_stale_edit(entry.uuid, newer)])
+    assert results[0]["status"] == "applied"
+    assert results[0]["merged"] is True
+    await db_session.refresh(entry)
+    assert entry.body == "phone version"
+    assert entry.title == "desktop title", "the desktop's other group survives"
+
+
+async def test_push_older_phone_edit_is_superseded(db_session):
+    """The desktop's edit is newer (or the same second): the desktop keeps
+    its version, the op answers ``superseded`` and the row is re-stamped so
+    the phone's next pull takes the desktop's version back."""
+    entry = await _note_entry_fixture(db_session)
+    entry.body = "desktop body"
+    await db_session.commit()
+    await db_session.refresh(entry)
+    before = entry.updated_at
+
+    for edited_at in ("2026-01-01 00:00:00", before.isoformat(sep=" ")):
+        results = await sync_service.push(db_session, [_stale_edit(entry.uuid, edited_at)])
+        assert results[0]["status"] == "superseded", edited_at
+        await db_session.refresh(entry)
+        assert entry.body == "desktop body"
+        assert entry.updated_at >= before
+
+
+async def test_push_recency_is_per_field_group(db_session):
+    """Two ops for one row in one batch: each group is judged by its own
+    edit time against the desktop's pre-batch stamp."""
+    entry = await _note_entry_fixture(db_session)
+    entry.body = "desktop body"
+    await db_session.commit()
+    await db_session.refresh(entry)
+    older = "2026-01-01 00:00:00"
+    newer = _later_dt(entry.updated_at).isoformat(sep=" ")
+
+    results = await sync_service.push(
+        db_session,
+        [
+            _stale_edit(entry.uuid, older),
+            _stale_edit(entry.uuid, newer, "meta", {"title": "phone title"}),
+        ],
+    )
+    assert [r["status"] for r in results] == ["superseded", "applied"]
+    await db_session.refresh(entry)
+    assert entry.body == "desktop body"
+    assert entry.title == "phone title"
+
+
 async def test_push_applied_returns_desktop_stamp_for_the_next_base(db_session):
     """An applied op echoes the row's NEW desktop ``updated_at``; the phone
     adopts it as the base of its next edit, which must then apply — not come

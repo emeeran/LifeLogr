@@ -231,3 +231,29 @@ async def test_model_not_found_gets_friendly_error(db_session):
         await OllamaService()._generate("hello")
     assert "retired" in str(exc.value)
     assert "Settings" in str(exc.value)
+
+
+@pytest.mark.parametrize("route", ["test", "models"])
+async def test_undecryptable_key_is_a_400_not_a_crash(client, db_session, route):
+    """A key saved under another installation key gets an actionable 400.
+
+    Reproduces a reinstall that generated a new ``.secret_key``: the stored
+    token is well-formed but fails AES-GCM authentication. The Test button and
+    the model list used to raise an unhandled ``InvalidTag`` (HTTP 500).
+    """
+    import base64
+    import os
+
+    provider = await AIProviderService(db_session).create(
+        AIProviderCreate(name="Groq", preset="groq", base_url="https://g/v1", model="m")
+    )
+    foreign = base64.b64encode(b"\x02" + os.urandom(12) + os.urandom(40)).decode()
+    provider.api_key_encrypted = foreign
+    await db_session.commit()
+
+    if route == "test":
+        r = await client.post(f"/api/v1/ai/providers/{provider.id}/test")
+    else:
+        r = await client.get(f"/api/v1/ai/providers/{provider.id}/models")
+    assert r.status_code == 400
+    assert "Re-enter the key" in r.json()["detail"]

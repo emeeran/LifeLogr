@@ -126,7 +126,7 @@ class OllamaServiceError(Exception):
     """
 
 
-def _provider_api_key(provider: Any) -> str | None:
+def provider_api_key(provider: Any) -> str | None:
     """The stored API key of a cloud provider, or ``None`` when it has none.
 
     A key saved under another installation key (``.secret_key`` replaced, a
@@ -245,7 +245,7 @@ class OllamaService:
         system = build_system_message(entry_context)
         provider = await get_active_provider()
         if provider is not None and provider.preset != "ollama":
-            api_key = _provider_api_key(provider)
+            api_key = provider_api_key(provider)
             return await self._generate_openai(
                 provider.base_url,
                 api_key,
@@ -483,7 +483,7 @@ class OllamaService:
         """Perform the actual embedding HTTP call (see :meth:`embed`)."""
         try:
             if provider is not None and provider.preset != "ollama":
-                api_key = _provider_api_key(provider)
+                api_key = provider_api_key(provider)
                 return await self._embed_openai(
                     provider.base_url, api_key, provider.model, text, timeout=_embed_timeout()
                 )

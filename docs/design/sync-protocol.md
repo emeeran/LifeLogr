@@ -122,12 +122,13 @@ envelope** — the LAN listener serves nothing else.
     "entity": "entries", "op": "update", "uuid": "…",
     "base_updated_at": "2026-11-20T10:00:00",
     "field_group": "content",          // content|meta|tags|flags
+    "edited_at": "2026-11-20 10:05:00", // when the phone made the edit (UTC)
     "data": { "body": "…", "mood": "…" }
   }]
 }
 ```
 
-→ `{"results": [{"uuid": "…", "status": "applied|conflict|duplicate", "id_map": {…}, "updated_at": "YYYY-MM-DD HH:MM:SS"}]}`
+→ `{"results": [{"uuid": "…", "status": "applied|superseded|conflict|duplicate", "id_map": {…}, "updated_at": "YYYY-MM-DD HH:MM:SS", "merged": true}]}`
 
 `updated_at` (on `applied`) is the desktop row's stamp after the op. The
 phone adopts it as the row's `updated_at` and as the `base_updated_at` of
@@ -141,10 +142,24 @@ Conflict policy (PRD §5.2):
 * Field groups: `content` (body/mood/summary), `meta` (title/entry_date),
   `tags`, `flags` (pin/active).
 * Only-desktop-changed → apply push. Only-phone-changed → nothing (pull
-  already covered it). Both, different groups → merge. Both, same group →
-  LWW by `updated_at`, **loser preserved as a merge marker** on the phone
-  (`merge_markers` row, both bodies kept) — resolvable in Sync activity
-  (FR-22), never a silent overwrite.
+  already covered it).
+* Both changed since the op's base → **the most recent edit wins**, per
+  field group: the op's `edited_at` against the desktop row's pre-batch
+  `updated_at` (second precision, UTC; a tie goes to the desktop).
+  * Phone newer → the group is applied and the result carries
+    `"merged": true`. The desktop row may also hold the desktop's own edits
+    to other groups, so the phone rolls the row's `updated_at` back to the
+    op's base (unless later ops for it are queued) and the next pull
+    re-applies the merged desktop row.
+  * Desktop newer → `"status": "superseded"`: the desktop keeps its
+    version and re-stamps the row; the phone drops the op, logs
+    `push-superseded`, and rolls the row back the same way so the next pull
+    takes the desktop's version.
+  * Recency relies on both clocks being roughly right.
+* Older phones send no `edited_at`: the desktop wins the group and answers
+  `conflict`; the phone keeps its version as a merge marker
+  (`merge_markers`), resolvable in Sync activity (FR-22). A phone talking to
+  an older desktop gets `conflict` the same way.
 * `create` with an existing uuid (a retried create whose answer was lost)
   is applied as an update with the op's base, plus `id_map`. The phone gives
   such a create, and every op queued behind it, its local pre-pull stamp as
