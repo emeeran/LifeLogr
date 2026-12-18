@@ -135,4 +135,37 @@ describe('NoteEditor mount', () => {
     expect(wrapper.text()).toContain('Page B')
     wrapper.unmount()
   })
+
+  it('draws a colour band behind the title only in band mode', async () => {
+    const { default: NoteEditor } = await import('./NoteEditor.vue')
+    const mountWith = () =>
+      mount(NoteEditor, {
+        props: { note: makeNote({ color: '#e11d48' }), folders: [], allTags: [] },
+        global: {
+          plugins: [createPinia()],
+          stubs: {
+            AiDrawerPanel: true,
+            SnipOverlay: true,
+            WebClipModal: true,
+            MediaViewer: true,
+            Teleport: true,
+          },
+        },
+      })
+
+    localStorage.removeItem('lifelogr-notes-colour-style')
+    const dot = mountWith()
+    await flushPromises()
+    expect(dot.find('.note-header').classes()).not.toContain('banded')
+    dot.unmount()
+
+    localStorage.setItem('lifelogr-notes-colour-style', 'band')
+    const band = mountWith()
+    await flushPromises()
+    const header = band.find('.note-header')
+    expect(header.classes()).toContain('banded')
+    expect(header.attributes('style')).toContain('#e11d48')
+    band.unmount()
+    localStorage.removeItem('lifelogr-notes-colour-style')
+  })
 })

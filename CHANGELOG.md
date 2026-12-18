@@ -11,6 +11,12 @@ offline at any time.
 
 ## [Unreleased]
 
+### Added
+- **Colour bands in Notes (desktop).** Settings → Appearance → Note colour labels →
+  **Band** shows a notebook's, note's or page's colour as a tinted band behind its
+  name in the tree and note list, on every page tab, and behind the open note's
+  title. **Dot** (the default) keeps the small markers.
+
 ## [0.28.2] — 2026-12-17
 
 A housekeeping release: no change to how the app works.

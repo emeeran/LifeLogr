@@ -12,6 +12,8 @@ import { Lock, Pin } from 'lucide-vue-next'
 import { useLongPress } from '../../composables/useLongPress'
 import { highlightParts, plainSnippet, shortDate } from '../../utils/noteMarkdown'
 import { noteColorValue } from '../../utils/noteColors'
+import { useNoteColourStyle } from '../../composables/useNoteColourStyle'
+import { isMobile } from '../../utils/runtime'
 import type { NoteListItem } from '../../types'
 
 const props = withDefaults(
@@ -43,6 +45,10 @@ const virtualizer = useVirtualizer(
     overscan: 8,
   })),
 )
+
+// Band mode (Settings → Appearance) tints the whole card, desktop only.
+const { band: bandPref } = useNoteColourStyle()
+const band = computed(() => bandPref.value && !isMobile)
 
 function tint(n: NoteListItem): string | null {
   return noteColorValue(n.color) ?? props.folderColor?.(n.folder_id) ?? null
@@ -107,7 +113,11 @@ function onKeydown(e: KeyboardEvent) {
       >
         <button
           class="note-card"
-          :class="{ large, active: notes[vr.index].id === activeId }"
+          :class="{
+            large,
+            active: notes[vr.index].id === activeId,
+            banded: band && !!tint(notes[vr.index]),
+          }"
           role="option"
           :aria-selected="notes[vr.index].id === activeId"
           :style="tint(notes[vr.index]) ? { '--card-tint': tint(notes[vr.index])! } : undefined"
@@ -175,11 +185,19 @@ function onKeydown(e: KeyboardEvent) {
 }
 .note-card:hover,
 .note-card:focus-visible {
-  background: var(--color-surface-hover);
+  background-color: var(--color-surface-hover);
   outline: none;
 }
 .note-card.active {
-  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+/* Band mode: a tinted card behind the name; the ::before edge stays solid.
+   A background-image, so hover/active background-colours still show. */
+.note-card.banded {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--card-tint) 14%, transparent),
+    color-mix(in srgb, var(--card-tint) 14%, transparent)
+  );
 }
 .note-card.large {
   padding: 10px 12px 10px 15px;

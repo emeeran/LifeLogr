@@ -16,7 +16,10 @@ import {
   LayoutTemplate,
   Target,
   Keyboard,
+  Palette,
 } from 'lucide-vue-next'
+import { useNoteColourStyle } from '../../../composables/useNoteColourStyle'
+import { isMobile } from '../../../utils/runtime'
 import SettingsSection from '../shared/SettingsSection.vue'
 import SettingRow from '../shared/SettingRow.vue'
 import ToggleSwitch from '../shared/ToggleSwitch.vue'
@@ -78,6 +81,8 @@ const autoTitle = useLocalStorage<boolean>('lifelogr-auto-title', true)
 // Notes autosave (same interval as the journal). Off = notes persist only on
 // Ctrl+S / Save, with a reminder in the status bar.
 const notesAutosave = useLocalStorage<boolean>('lifelogr-notes-autosave', true)
+// How colour labels look in Notes (desktop): small dots or tinted bands.
+const { style: noteColourStyle } = useNoteColourStyle()
 
 const shortcuts = [
   { keys: 'Ctrl + K', desc: 'Open search palette' },
@@ -106,6 +111,7 @@ function resetAppearanceDefaults() {
 function resetEditorDefaults() {
   autosaveInterval.value = 2
   notesAutosave.value = true
+  noteColourStyle.value = 'dot'
   ocrLanguage.value = 'eng'
   ui.defaultTitle = ''
   ui.dailyWordGoal = 0
@@ -194,6 +200,21 @@ onMounted(() => {
         description="Off: notes are saved only when you press Ctrl+S or Save."
       >
         <ToggleSwitch v-model="notesAutosave" label="Auto-save notes" />
+      </SettingRow>
+      <SettingRow
+        v-if="!isMobile"
+        :icon="Palette"
+        label="Note colour labels"
+        description="Band shows a notebook's, note's or page's colour as a tinted band behind its name, page tab and title. Dot keeps the small marker."
+      >
+        <select
+          v-model="noteColourStyle"
+          class="settings-select w-36"
+          aria-label="Note colour labels"
+        >
+          <option value="dot">Dot</option>
+          <option value="band">Band</option>
+        </select>
       </SettingRow>
       <SettingRow
         :icon="Eye"

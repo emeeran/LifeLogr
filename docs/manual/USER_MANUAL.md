@@ -229,6 +229,10 @@ Notes are standalone, non-date-bound documents organized into **folders**.
 - A notebook's colour shows as a stripe on its row; notes show a dot. A note without
   its own colour inherits its notebook's. The colour name is also part of the row's
   accessible name, so colour is never the only signal.
+- Prefer something bolder? **Settings → Appearance → Note colour labels → Band**
+  (desktop) shows each colour as a tinted band instead: behind notebook and note
+  names in the tree, on note cards, on every page tab (each page keeps its own
+  colour, and the **Main** tab takes the note's), and behind the open note's title.
 - Colours are stored on the note/notebook itself, so they survive export, import and
   backup.
 
