@@ -57,6 +57,7 @@ import {
   noteColorLabel,
   noteColorValue,
 } from '../../utils/noteColors'
+import { useNoteColourStyle } from '../../composables/useNoteColourStyle'
 import {
   computeReorder,
   isDescendant,
@@ -545,6 +546,8 @@ function emitNoteTree(
 
 // ── Colour labels (Note.color / NoteFolder.color) ──
 /** Raw stored colour of a notebook (hex or null). */
+// Colour labels drawn as dots/stripes (default) or as bands behind names.
+const { band } = useNoteColourStyle()
 function folderColorRaw(folderId: number | null | undefined): string | null {
   if (folderId == null) return null
   return store.folders.find((f) => f.id === folderId)?.color ?? null
@@ -1327,6 +1330,12 @@ watch(
             >
               <button
                 class="tree-row flex-1"
+                :class="{ banded: band && !!folderTint(flatTree[vr.index].folderId) }"
+                :style="
+                  band && folderTint(flatTree[vr.index].folderId)
+                    ? { '--band': folderTint(flatTree[vr.index].folderId)! }
+                    : undefined
+                "
                 role="treeitem"
                 :data-tree-key="flatTree[vr.index].key"
                 :draggable="flatTree[vr.index].folderId != null"
@@ -1352,7 +1361,7 @@ watch(
                 @click="toggleExpand(flatTree[vr.index].key!)"
               >
                 <span
-                  v-if="folderTint(flatTree[vr.index].folderId)"
+                  v-if="!band && folderTint(flatTree[vr.index].folderId)"
                   class="folder-stripe"
                   :style="{
                     background: folderTint(flatTree[vr.index].folderId)!,
@@ -1466,8 +1475,14 @@ watch(
                 'drop-into':
                   dropTarget?.kind === 'note' &&
                   dropTarget.id === flatTree[vr.index].note!.id,
+                banded: band && !!noteTint(flatTree[vr.index].note!),
               }"
-              :style="rowIndent(flatTree[vr.index].depth)"
+              :style="[
+                rowIndent(flatTree[vr.index].depth),
+                band && noteTint(flatTree[vr.index].note!)
+                  ? { '--band': noteTint(flatTree[vr.index].note!)! }
+                  : {},
+              ]"
               @contextmenu.prevent="
                 openNoteMenu(flatTree[vr.index].note!, $event.clientX, $event.clientY)
               "
@@ -1509,7 +1524,7 @@ watch(
                   @dblclick="startRenameNote(flatTree[vr.index].note!)"
                 >
                   <span
-                    v-if="noteTint(flatTree[vr.index].note!)"
+                    v-if="!band && noteTint(flatTree[vr.index].note!)"
                     class="note-dot"
                     :style="{
                       background: noteTint(flatTree[vr.index].note!)!,
@@ -1715,7 +1730,7 @@ watch(
     color 0.15s;
 }
 .tree-row:hover {
-  background: var(--color-surface-hover);
+  background-color: var(--color-surface-hover);
   color: var(--color-text-primary);
 }
 /* Drop target highlight while a note/notebook is dragged over a row. */
@@ -1740,6 +1755,17 @@ watch(
   height: 13px;
   border-radius: 2px;
   margin-right: 1px;
+}
+/* Band mode (Settings → Appearance): the colour becomes a tinted band behind
+   the name with a solid left edge. It is a background-image, so the hover and
+   active background-colours still show through. */
+.tree-row.banded,
+.note-leaf.banded {
+  background-image: linear-gradient(
+    to right,
+    var(--band) 0 3px,
+    color-mix(in srgb, var(--band) 16%, transparent) 3px
+  );
 }
 .note-dot {
   flex: 0 0 auto;
@@ -1771,11 +1797,11 @@ watch(
     color 0.15s;
 }
 .note-leaf:hover {
-  background: var(--color-surface-hover);
+  background-color: var(--color-surface-hover);
   color: var(--color-text-primary);
 }
 .note-leaf.active {
-  background: rgba(88, 117, 247, 0.15);
+  background-color: rgba(88, 117, 247, 0.15);
   color: var(--color-accent);
   font-weight: 500;
 }

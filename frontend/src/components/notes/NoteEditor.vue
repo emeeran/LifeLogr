@@ -39,9 +39,11 @@ import {
 } from 'lucide-vue-next'
 import {
   COLOR_SWATCHES,
+  pageTint,
   colorPatchValue,
   noteColorValue,
 } from '../../utils/noteColors'
+import { useNoteColourStyle } from '../../composables/useNoteColourStyle'
 import { useMarkdownPreview } from '../../composables/useMarkdownPreview'
 import { useDragDrop } from '../../composables/useDragDrop'
 import { usePasteMedia } from '../../composables/usePasteMedia'
@@ -131,6 +133,19 @@ const activePage = computed(
   () => props.note.pages.find((p) => p.id === activePageId.value) ?? null,
 )
 const isMain = computed(() => activePageId.value === null)
+
+// Colour band behind the title (Settings → Appearance → "Band", desktop only):
+// the main page shows the note's colour (else its notebook's), a page shows
+// its own tab colour, so the header matches the tab you are on.
+const { band: bandPref } = useNoteColourStyle()
+const headerTint = computed<string | null>(() => {
+  if (!bandPref.value || isMobile) return null
+  if (activePage.value) return pageTint(activePage.value)
+  return (
+    noteColorValue(props.note.color) ??
+    noteColorValue(store.folders.find((f) => f.id === props.note.folder_id)?.color)
+  )
+})
 
 // ── Local editable buffers (resynced on note/page identity change only, so
 //    our own autosave responses don't clobber in-flight typing) ──
@@ -1272,7 +1287,12 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
 
     <!-- Header: title + view controls + note menu. On mobile it is just the
          title (the sheet bar owns preview / ⋯), and it folds away while typing. -->
-    <div v-show="!writing" class="note-header">
+    <div
+      v-show="!writing"
+      class="note-header"
+      :class="{ banded: !!headerTint }"
+      :style="headerTint ? { '--band': headerTint } : undefined"
+    >
       <input
         v-model="title"
         :placeholder="isMain ? 'Untitled note' : 'Page title'"
@@ -1724,6 +1744,14 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
   gap: 0.3rem;
   padding: 0.45rem 0.6rem 0.45rem 0.9rem;
   border-bottom: 1px solid var(--color-border);
+}
+/* Band mode: a tinted header with a solid colour edge on the left. */
+.note-header.banded {
+  background-image: linear-gradient(
+    to right,
+    var(--band) 0 4px,
+    color-mix(in srgb, var(--band) 14%, transparent) 4px
+  );
 }
 .title-input {
   flex: 1;

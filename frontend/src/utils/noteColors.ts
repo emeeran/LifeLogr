@@ -86,3 +86,9 @@ export const COLOR_SWATCHES: readonly { value: string; label: string }[] = [
 export function colorPatchValue(value: string | null | undefined): string {
   return value ?? ''
 }
+
+/** A page's tab colour: its own label, else a stable palette colour picked by
+ *  id, so tabs are distinct at a glance before the user labels any of them. */
+export function pageTint(page: { id: number; color?: string | null }): string {
+  return noteColorValue(page.color) ?? NOTE_COLORS[page.id % NOTE_COLORS.length].value
+}

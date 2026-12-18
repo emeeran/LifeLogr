@@ -15,10 +15,11 @@ import { useLongPress } from '../../composables/useLongPress'
 import { errorMessage } from '../../utils/errorMessage'
 import {
   COLOR_SWATCHES,
-  NOTE_COLORS,
   colorPatchValue,
   noteColorValue,
+  pageTint,
 } from '../../utils/noteColors'
+import { useNoteColourStyle } from '../../composables/useNoteColourStyle'
 import { isMobile } from '../../utils/runtime'
 import type { NoteResponse, NotePageResponse } from '../../types'
 
@@ -36,11 +37,16 @@ const emit = defineEmits<{
 const store = useNotesStore()
 const toast = useToastStore()
 
-/** Pages without an explicit colour get a stable palette colour, so tabs are
- *  distinct at a glance before the user labels any of them. */
-function pageTint(p: NotePageResponse): string {
-  return noteColorValue(p.color) ?? NOTE_COLORS[p.id % NOTE_COLORS.length].value
-}
+// Colour labels as bands (Settings → Appearance): every leaf gets a tinted
+// band, and the Main tab carries the note's own colour (else its notebook's).
+// Bands are desktop-only; the phone keeps the dots.
+const { band: bandPref } = useNoteColourStyle()
+const band = computed(() => bandPref.value && !isMobile)
+const mainTint = computed(
+  () =>
+    noteColorValue(props.note.color) ??
+    noteColorValue(store.folders.find((f) => f.id === props.note.folder_id)?.color),
+)
 
 // ── Inline rename ────────────────────────────────────────────────────────────
 const editingPageId = ref<number | null>(null)
@@ -154,12 +160,18 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
 </script>
 
 <template>
-  <div class="page-tabs" :class="{ touch: isMobile }" role="tablist" aria-label="Pages">
+  <div
+    class="page-tabs"
+    :class="{ touch: isMobile, band }"
+    role="tablist"
+    aria-label="Pages"
+  >
     <button
       class="ptab"
       role="tab"
       :aria-selected="activePageId === null"
-      :class="{ active: activePageId === null }"
+      :class="{ active: activePageId === null, tinted: band && !!mainTint }"
+      :style="band && mainTint ? { '--ptab-color': mainTint } : undefined"
       title="Main page"
       @click="emit('select', null)"
     >
@@ -172,7 +184,7 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
       role="tab"
       :aria-selected="activePageId === p.id"
       tabindex="0"
-      :class="{ active: activePageId === p.id }"
+      :class="{ active: activePageId === p.id, tinted: band }"
       :style="{ '--ptab-color': pageTint(p) }"
       :draggable="!isMobile && editingPageId !== p.id"
       :title="
@@ -205,7 +217,7 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
         @keydown.esc.prevent="editingPageId = null"
       />
       <template v-else>
-        <span class="ptab-dot" :style="{ background: pageTint(p) }" />
+        <span v-if="!band" class="ptab-dot" :style="{ background: pageTint(p) }" />
         <span class="truncate">{{ p.title?.trim() || 'Untitled' }}</span>
         <button
           v-if="!isMobile"
@@ -273,7 +285,7 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
   max-width: 200px;
 }
 .ptab:hover {
-  background: var(--color-surface-hover);
+  background-color: var(--color-surface-hover);
   color: var(--color-text-primary);
 }
 .ptab.active {
@@ -283,6 +295,24 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
   font-weight: 500;
   margin-bottom: -1px;
   box-shadow: inset 0 2px 0 var(--ptab-color, var(--color-accent));
+}
+/* Band mode: each leaf is a tinted tab with a solid colour edge on top. The
+   tint is a background-image so hover/active background-colours still show. */
+.ptab.tinted {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ptab-color) 18%, transparent),
+    color-mix(in srgb, var(--ptab-color) 18%, transparent)
+  );
+  box-shadow: inset 0 3px 0 var(--ptab-color);
+  color: var(--color-text-secondary);
+}
+.ptab.tinted.active {
+  background-color: var(--color-surface);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ptab-color) 28%, transparent),
+    color-mix(in srgb, var(--ptab-color) 28%, transparent)
+  );
+  color: var(--color-text-primary);
 }
 .ptab-dot {
   width: 6px;
