@@ -593,6 +593,61 @@ async def test_phone_lock_is_decided_as_one(db_session):
     assert not entry.is_encrypted
 
 
+async def test_phone_lock_halves_cannot_split_across_seconds_or_batches(db_session):
+    """The lock's two ops can carry different edit times (a second boundary)
+    and arrive in different batches. The flag follows the body's outcome, so
+    a superseded body never leaves the row marked encrypted, and an applied
+    body is always followed by its flag."""
+    import base64
+    from datetime import datetime
+
+    token = base64.b64encode(b"n" * 12 + b"c" * 40).decode()  # ciphertext-shaped
+
+    async def scenario(uuid_, desktop_edit_at, body_at, flag_at):
+        from app.models.entry import Entry
+        from datetime import date
+
+        base_dt = datetime(2026, 1, 1)
+        entry = Entry(uuid=uuid_, entry_date=date(2026, 1, 1), title="t", body="plain")
+        db_session.add(entry)
+        await db_session.flush()
+        entry.updated_at = entry.sync_content_at = entry.sync_flags_at = base_dt
+        await db_session.commit()
+        entry.body = "desktop plaintext"
+        await db_session.flush()
+        entry.updated_at = entry.sync_content_at = desktop_edit_at
+        await db_session.commit()
+        base = "2026-01-01 00:00:00"
+        body_op = {
+            **_stale_edit(uuid_, body_at, "content", {"body": token}),
+            "base_updated_at": base,
+        }
+        flag_op = {
+            **_stale_edit(uuid_, flag_at, "flags", {"is_encrypted": True}),
+            "base_updated_at": base,
+        }
+        # Separate pushes: the halves land in different batches.
+        r1 = await sync_service.push(db_session, [body_op])
+        r2 = await sync_service.push(db_session, [flag_op])
+        await db_session.refresh(entry)
+        return r1[0]["status"], r2[0]["status"], entry
+
+    # Body ties the desktop edit (desktop wins), flag is a second later.
+    desktop_at = datetime(2026, 1, 1, 0, 0, 10)
+    s1, s2, entry = await scenario(
+        "lock-split-a", desktop_at, "2026-01-01 00:00:10", "2026-01-01 00:00:11"
+    )
+    assert (s1, s2) == ("superseded", "superseded")
+    assert entry.body == "desktop plaintext" and not entry.is_encrypted
+
+    # Body is newer than the desktop edit: both halves apply.
+    s1, s2, entry = await scenario(
+        "lock-split-b", desktop_at, "2026-01-01 00:00:20", "2026-01-01 00:00:20"
+    )
+    assert (s1, s2) == ("applied", "applied")
+    assert entry.body == token and entry.is_encrypted
+
+
 async def test_retried_phone_edit_is_not_mistaken_for_a_desktop_edit(db_session):
     """The desktop applied a phone edit but the answer was lost. The retry,
     and the phone's later edit queued behind it, still carry the old base.

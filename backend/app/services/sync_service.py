@@ -1188,18 +1188,31 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
             # the stamps fall back to the row-wide stamp.
             stamps = pre_batch_groups.get((entity, uuid_), {})
             group_changed = stamps.get(field_group or "") or desktop_updated
+            follows_body: bool | None = None
             if _changes_lock_state(row, data):
-                # Lock/unlock pushes the body and the flags as two ops. Decide
-                # both against the later of the two groups' stamps so they
-                # can't split (a plaintext body marked encrypted, or the
-                # reverse).
+                # A phone lock/unlock is two ops, always queued body first,
+                # then the is_encrypted flag. The body is decided by recency
+                # against the later of the content and flags stamps; the flag
+                # then FOLLOWS the body: it applies only if the row's body now
+                # has the matching shape (ciphertext when locking). The halves
+                # can't split, whatever their edit times or batches.
+                from app.services.encryption_service import looks_like_ciphertext
+
                 group_changed = max(
                     (stamps.get(g) or desktop_updated for g in ("content", "flags")),
                     key=_ts_key,
                 )
-            if _ts_key(group_changed) > _ts_key(base_updated) and _ts_key(edited_at) <= _ts_key(
-                group_changed
-            ):
+                if "is_encrypted" in data and bool(data["is_encrypted"]) != bool(row.is_encrypted):
+                    follows_body = looks_like_ciphertext(row.body or "") == bool(
+                        data["is_encrypted"]
+                    )
+            desktop_wins = (
+                not follows_body
+                if follows_body is not None
+                else _ts_key(group_changed) > _ts_key(base_updated)
+                and _ts_key(edited_at) <= _ts_key(group_changed)
+            )
+            if desktop_wins:
                 # Both sides changed this group and the desktop's edit is the
                 # more recent one (a tie goes to the desktop): it wins.
                 # Re-stamp the row past the phone's pull cursor so the next

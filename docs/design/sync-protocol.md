@@ -169,9 +169,11 @@ Conflict policy (PRD §5.2):
   * Either way the desktop re-stamps the row at least one second past its
     previous stamp, and the phone rewinds the entity's pull cursor to the
     op's base when it rolls the row back, so the next pull serves the row.
-  * A lock/unlock (ciphertext body + `is_encrypted` flag as two ops) is
-    decided once, against the later of the content and flags stamps, so the
-    halves can't split.
+  * A lock/unlock is two ops, always queued body first, then the
+    `is_encrypted` flag. The body is decided by recency against the later of
+    the content and flags stamps; the flag follows the body: it applies only
+    if the row's body has the matching shape (ciphertext when locking). The
+    halves can't split, whatever their edit times or batches.
 * The push takes the database write lock before snapshotting the batch's
   rows, so a desktop save can't slip in between comparison and apply.
 * Older phones send no `edited_at`: the desktop wins the group and answers
