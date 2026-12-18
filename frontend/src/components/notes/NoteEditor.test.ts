@@ -168,4 +168,47 @@ describe('NoteEditor mount', () => {
     band.unmount()
     localStorage.removeItem('lifelogr-notes-colour-style')
   })
+
+  it('keeps every page of a locked note locked, and refuses new pages', async () => {
+    const { default: NoteEditor } = await import('./NoteEditor.vue')
+    const note = makeNote({
+      is_encrypted: true,
+      body: 'ciphertext-main',
+      pages: [
+        {
+          id: 7,
+          note_id: 1,
+          title: 'Page B',
+          body: 'ciphertext-page',
+          sort_order: 1,
+          color: null,
+          created_at: '2026-01-01T00:00:00',
+          updated_at: '2026-01-01T00:00:00',
+        },
+      ],
+    } as Partial<NoteResponse>)
+    const wrapper = mount(NoteEditor, {
+      props: { note, folders: [], allTags: [] },
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          AiDrawerPanel: true,
+          SnipOverlay: true,
+          WebClipModal: true,
+          MediaViewer: true,
+          Teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    ;(wrapper.vm as unknown as { activePageId: number | null }).activePageId = 7
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('This note is encrypted')
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('ciphertext-page')
+    const add = wrapper.find('button[aria-label="Add page"]')
+    expect(add.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
 })

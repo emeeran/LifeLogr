@@ -1232,6 +1232,39 @@ fn global_search_covers_entries_and_notes() {
 }
 
 #[test]
+fn folder_delete_lifts_subfolders_to_its_parent() {
+    let store = store();
+    let mk = |name: &str, parent: Option<i64>| {
+        cmd(
+            &store,
+            "notes_folders_create",
+            json!({ "payload": { "name": name, "parent_id": parent } }),
+        )
+        .expect("folder")["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let root = mk("Root", None);
+    let doomed = mk("Doomed", Some(root));
+    let sub = mk("Sub", Some(doomed));
+
+    cmd(&store, "notes_folders_delete", json!({ "id": doomed })).expect("delete");
+
+    let folders = cmd(&store, "notes_folders_list", json!({})).expect("folders");
+    let sub_row = folders
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == json!(sub))
+        .expect("sub-folder survives");
+    assert_eq!(
+        sub_row["parent_id"],
+        json!(root),
+        "a sub-folder moves up one level, not to the top"
+    );
+}
+
+#[test]
 fn notes_nesting_inherits_folder_and_reparents_children() {
     let store = store();
     let folder_a = cmd(
@@ -1434,4 +1467,49 @@ fn search_results_carry_rank_updated_at_and_centered_snippets() {
         "the snippet is centred on the match: {snippet}"
     );
     assert!(snippet.starts_with('…'), "leading context is ellipsised");
+}
+
+#[test]
+fn locked_note_refuses_plaintext_page_writes() {
+    let store = store();
+    let note = cmd(
+        &store,
+        "notes_create",
+        json!({ "payload": { "title": "Locked", "body": "b" } }),
+    )
+    .expect("note");
+    let nid = note["id"].as_i64().unwrap();
+    let page = cmd(
+        &store,
+        "notes_pages_create",
+        json!({ "noteId": nid, "payload": { "title": "Tab", "body": "p" } }),
+    )
+    .expect("page");
+    let pid = page["id"].as_i64().unwrap();
+    // As if the desktop locked it and the pull brought the flag over.
+    store
+        .conn()
+        .execute("UPDATE notes SET is_encrypted = 1 WHERE id = ?1", [nid])
+        .unwrap();
+
+    let err = cmd(
+        &store,
+        "notes_pages_create",
+        json!({ "noteId": nid, "payload": { "body": "leak" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409, "no new plaintext page in a locked note");
+    let err = cmd(
+        &store,
+        "notes_pages_update",
+        json!({ "noteId": nid, "pageId": pid, "payload": { "body": "leak" } }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409, "no plaintext page body in a locked note");
+    cmd(
+        &store,
+        "notes_pages_update",
+        json!({ "noteId": nid, "pageId": pid, "payload": { "title": "Renamed" } }),
+    )
+    .expect("renaming a tab is still fine");
 }

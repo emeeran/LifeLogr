@@ -9,12 +9,12 @@ import os
 from datetime import datetime, timezone
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.embedding import NoteEmbedding
 from app.models.entry import Entry
-from app.models.note import Note
+from app.models.note import Note, NotePage
 from app.services.entry_service import get_entry_or_raise
 from app.services.note_service import get_note_or_raise
 
@@ -179,8 +179,21 @@ class EncryptionService:
 
     # ── Notes ──────────────────────────────────────────────────────────────
 
+    async def _note_pages(self, note_id: int) -> list[NotePage]:
+        return list(
+            (await self.db.execute(select(NotePage).where(NotePage.note_id == note_id)))
+            .scalars()
+            .all()
+        )
+
     async def encrypt_note(self, note_id: int, passphrase: str) -> Note:
-        """Encrypt a note's body in-place. Title is kept readable (like entries)."""
+        """Encrypt a note's body and every page body in-place, with one key.
+
+        Titles (the note's and its pages') stay readable, like entries. Pages
+        used to be left in plaintext, so a locked note's tabs were still
+        readable and editable; the note service now also refuses page writes
+        while the note is locked.
+        """
         note = await get_note_or_raise(self.db, note_id)
         if note.is_encrypted:
             raise ValueError("Note is already encrypted")
@@ -188,6 +201,8 @@ class EncryptionService:
         # KDF + AES off the event loop — see encrypt_entry.
         key = await asyncio.to_thread(self._derive_key_scrypt, passphrase, salt)
         note.body = await asyncio.to_thread(self._encrypt, note.body.encode(), key)
+        for page in await self._note_pages(note.id):
+            page.body = await asyncio.to_thread(self._encrypt, (page.body or "").encode(), key)
         note.encryption_salt = _KDF_V2_PREFIX + base64.b64encode(salt).decode()
         note.is_encrypted = True
         note.encrypted_at = datetime.now(timezone.utc)
@@ -201,7 +216,13 @@ class EncryptionService:
         return note
 
     async def decrypt_note(self, note_id: int, passphrase: str) -> Note:
-        """Decrypt a note's body in-place."""
+        """Decrypt a note's body and its pages in-place.
+
+        The body is decrypted first, so a wrong passphrase fails before any
+        page is touched. After that a page that will not decrypt is one
+        locked before pages were encrypted (its body is still plaintext), so
+        it is left as it is rather than failing the unlock.
+        """
         note = await get_note_or_raise(self.db, note_id)
         if not note.is_encrypted:
             raise ValueError("Note is not encrypted")
@@ -209,6 +230,15 @@ class EncryptionService:
             self._derive_key_for_decrypt, passphrase, note.encryption_salt
         )
         note.body = (await asyncio.to_thread(self._decrypt, note.body, key)).decode()
+        for page in await self._note_pages(note.id):
+            try:
+                page.body = (await asyncio.to_thread(self._decrypt, page.body, key)).decode()
+            except ValueError:
+                logger.info(
+                    "Page %d of note %d was not encrypted (locked before page encryption)",
+                    page.id,
+                    note.id,
+                )
         note.encryption_salt = None
         note.is_encrypted = False
         note.encrypted_at = None

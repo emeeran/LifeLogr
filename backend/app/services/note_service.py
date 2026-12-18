@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 from sqlalchemy.sql.expression import Select as Select
 
-from app.core.exceptions import NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.schemas.note import (
     FoldersReorder,
@@ -333,7 +333,11 @@ class NoteService:
 
     async def create_page(self, note_id: int, data: NotePageCreate) -> NotePage:
         """Append a new page tab to a note (sort_order = current max + 1)."""
-        await self.get(note_id)  # raises NotFoundError if the note doesn't exist
+        note = await self.get(note_id)  # raises NotFoundError if the note doesn't exist
+        if note.is_encrypted:
+            # Locking encrypts every page with the note's passphrase; a page
+            # added now would sit in plaintext inside a locked note.
+            raise ConflictError("Unlock the note before adding pages.")
         max_order = (
             await self.db.execute(
                 select(func.coalesce(func.max(NotePage.sort_order), -1)).where(
@@ -356,6 +360,12 @@ class NoteService:
     async def update_page(self, note_id: int, page_id: int, data: NotePageUpdate) -> NotePage:
         """Patch the mutable fields of one page (scoped to its note)."""
         page = await self._get_page(note_id, page_id)
+        if data.body is not None:
+            note = await self.get(note_id)
+            if note.is_encrypted:
+                # The stored body is ciphertext; a plaintext write would both
+                # leak and corrupt it. Titles stay editable, like the note's.
+                raise ConflictError("Unlock the note before editing its pages.")
         if data.title is not None:
             page.title = data.title
         if data.body is not None:
@@ -610,9 +620,29 @@ class NoteService:
         return False
 
     async def soft_delete_folder(self, folder_id: int) -> None:
-        """Soft-delete a folder. Notes keep their folder_id (visible in 'All Notes');
-        the DB-level SET NULL only fires on a hard delete."""
+        """Soft-delete a notebook without hiding what was in it.
+
+        Its notes (trashed ones too, so a restore lands somewhere visible) move
+        to Unfiled, and its sub-notebooks move up to the deleted notebook's own
+        parent. Before, notes kept a folder_id that pointed at a deleted
+        notebook, so they showed under neither Unfiled nor any notebook, and
+        sub-notebooks vanished from the tree with it. The phone's
+        ``notes_folders_delete`` does the same in one transaction.
+
+        ``updated_at`` is bumped explicitly (bulk UPDATEs skip the ORM
+        ``onupdate``) so the phone's incremental pull sees every moved row.
+        """
         folder = await self._get_folder(folder_id)
+        await self.db.execute(
+            update(Note)
+            .where(Note.folder_id == folder_id)
+            .values(folder_id=None, updated_at=func.now())
+        )
+        await self.db.execute(
+            update(NoteFolder)
+            .where(NoteFolder.parent_id == folder_id)
+            .values(parent_id=folder.parent_id, updated_at=func.now())
+        )
         folder.is_deleted = True
         folder.deleted_at = datetime.now(timezone.utc)
         await self.db.commit()

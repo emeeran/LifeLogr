@@ -133,6 +133,9 @@ const activePage = computed(
   () => props.note.pages.find((p) => p.id === activePageId.value) ?? null,
 )
 const isMain = computed(() => activePageId.value === null)
+// A locked note hides every tab's text, not just Main: locking encrypts the
+// pages' bodies with the note's passphrase too.
+const bodyLocked = computed(() => props.note.is_encrypted)
 
 // Colour band behind the title (Settings → Appearance → "Band", desktop only):
 // the main page shows the note's colour (else its notebook's), a page shows
@@ -221,7 +224,7 @@ const drafts = useDraftRecovery({
   body: () => body.value,
   savedTitle: () => loadedTitle.value,
   savedBody: () => loadedBody.value,
-  encrypted: () => isMain.value && props.note.is_encrypted,
+  encrypted: () => bodyLocked.value,
   applyDraft: (d) => {
     title.value = d.title
     body.value = d.body
@@ -246,7 +249,7 @@ const draftPrompt = computed(() => {
 const tagsStore = useTagsStore()
 const tagOptions = computed(() => props.allTags)
 const bodyTagNames = computed(() => new Set(extractHashtags(body.value)))
-const canTag = computed(() => !(isMain.value && props.note.is_encrypted))
+const canTag = computed(() => !bodyLocked.value)
 const {
   active: tagAcActive,
   rows: tagAcRows,
@@ -328,7 +331,7 @@ const autosaveMs = computed(() => {
 })
 function scheduleAutosave() {
   if (!autosaveEnabled.value || !isDirty.value) return
-  if (isMain.value && props.note.is_encrypted) return
+  if (bodyLocked.value) return
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
     saveTimer = null
@@ -494,6 +497,10 @@ async function selectPage(id: number | null) {
 
 // ── Page CRUD ────────────────────────────────────────────────────────────────
 async function addPage() {
+  if (bodyLocked.value) {
+    toast.info('Unlock the note to add pages.')
+    return
+  }
   await saveNow()
   const p = await store.createPage({ title: '', body: '' })
   if (p) activePageId.value = p.id
@@ -645,9 +652,9 @@ const { snipping, snipSrc, startSnip, endSnip, onSnipCropped } =
   useScreenSnip<NoteMediaResponse>({
     enabled: isDesktop,
     ocrEnabled: caps.ocr,
-    // Pages aren't encrypted; only the encrypted main body can't take new text.
+    // A locked note's text (Main and pages) is ciphertext: nothing to clip into.
     canStart: () => {
-      if (isMain.value && props.note.is_encrypted) {
+      if (bodyLocked.value) {
         toast.info('Decrypt the note before clipping into it.')
         return false
       }
@@ -707,7 +714,7 @@ const showWebClip = ref(false)
 
 async function startWebClip(url: string) {
   showWebClip.value = false
-  if (isMain.value && props.note.is_encrypted) {
+  if (bodyLocked.value) {
     toast.info('Decrypt the note before clipping into it.')
     return
   }
@@ -911,7 +918,7 @@ function onPreviewClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
   const box = target?.closest?.('input[type="checkbox"]') as HTMLInputElement | null
   if (box && previewEl.value) {
-    if (isMain.value && props.note.is_encrypted) return
+    if (bodyLocked.value) return
     const boxes = Array.from(previewEl.value.querySelectorAll('input[type="checkbox"]'))
     const index = boxes.indexOf(box)
     if (index >= 0) {
@@ -975,7 +982,7 @@ function decoratePreview() {
     a.classList.toggle('missing', !findNoteByTitle(t))
     a.title = findNoteByTitle(t) ? `Open “${t}”` : `Create “${t}”`
   }
-  const editable = !(isMain.value && props.note.is_encrypted)
+  const editable = !bodyLocked.value
   for (const box of Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))) {
     box.disabled = !editable
     box.classList.add('task-box')
@@ -985,7 +992,7 @@ function decoratePreview() {
 // ── Outline ──
 const outlineOpen = useLocalStorage<boolean>('lifelogr-notes-outline', false)
 const outline = computed<OutlineItem[]>(() =>
-  isMain.value && props.note.is_encrypted ? [] : extractOutline(body.value),
+  bodyLocked.value ? [] : extractOutline(body.value),
 )
 function jumpTo(item: OutlineItem) {
   if (viewMode.value === 'preview') {
@@ -1126,7 +1133,7 @@ const actionItems = computed<ActionMenuItem[]>(() => {
       ? outline.value.map((h, i) => ({ id: `jump:${i}`, label: h.text, depth: h.level - 1 }))
       : [{ id: 'none', label: 'No headings yet', disabled: true }]
   }
-  const locked = isMain.value && props.note.is_encrypted
+  const locked = bodyLocked.value
   const items: ActionMenuItem[] = [
     {
       id: 'pin',
@@ -1254,7 +1261,7 @@ onBeforeUnmount(() => {
     clearTimeout(saveTimer)
     saveTimer = null
   }
-  if (autosaveEnabled.value && isDirty.value && !(isMain.value && props.note.is_encrypted)) {
+  if (autosaveEnabled.value && isDirty.value && !bodyLocked.value) {
     void doSave()
   }
 })
@@ -1297,7 +1304,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
         v-model="title"
         :placeholder="isMain ? 'Untitled note' : 'Page title'"
         :aria-label="isMain ? 'Note title' : 'Page title'"
-        :disabled="isMain && note.is_encrypted"
+        :disabled="bodyLocked"
         class="title-input"
         @input="onTitleInput"
       />
@@ -1443,7 +1450,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
     <!-- Body: editor | preview (| outline) -->
     <div class="flex-1 overflow-hidden flex min-h-0">
       <div
-        v-if="isMain && note.is_encrypted"
+        v-if="bodyLocked"
         class="flex-1 flex items-center justify-center px-3 text-center text-xs text-text-muted"
       >
         <template v-if="isMobile">
@@ -1494,7 +1501,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
         />
       </template>
       <NoteOutline
-        v-if="outlineOpen && !isMobile && !(isMain && note.is_encrypted)"
+        v-if="outlineOpen && !isMobile && !bodyLocked"
         :items="outline"
         @jump="jumpTo"
         @close="outlineOpen = false"
@@ -1565,7 +1572,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
 
     <!-- Mobile formatting strip — sits above the on-screen keyboard -->
     <div
-      v-if="isMobile && bodyFocused && showEditorPane && !(isMain && note.is_encrypted)"
+      v-if="isMobile && bodyFocused && showEditorPane && !bodyLocked"
       class="fmt-strip"
       :style="kbInset ? { marginBottom: kbInset + 'px' } : undefined"
       role="toolbar"

@@ -129,6 +129,65 @@ class TestNoteEncryption:
             "body"
         ] == "Top secret content"
 
+    async def test_lock_encrypts_pages_and_unlock_restores_them(self, client: AsyncClient):
+        """Locking a note must hide its page tabs too, and refuse plaintext
+        page writes until it is unlocked."""
+        note = await _create_note(client, title="Secret", body="main text")
+        base = f"/api/v1/notes/{note['id']}"
+        page = (
+            await client.post(f"{base}/pages", json={"title": "Tab", "body": "page secret"})
+        ).json()
+
+        r = await client.post(f"{base}/encryption/encrypt", json={"passphrase": "pw123"})
+        assert r.status_code == 200
+        locked = (await client.get(base)).json()
+        stored = next(p for p in locked["pages"] if p["id"] == page["id"])
+        assert stored["body"] != "page secret"
+        assert "page secret" not in stored["body"]
+        assert stored["title"] == "Tab"  # titles stay readable
+
+        # No plaintext writes into a locked note: new pages, page bodies.
+        r = await client.post(f"{base}/pages", json={"title": "New", "body": "leak"})
+        assert r.status_code == 409
+        r = await client.patch(f"{base}/pages/{page['id']}", json={"body": "leak"})
+        assert r.status_code == 409
+        # Renaming a tab is still fine.
+        r = await client.patch(f"{base}/pages/{page['id']}", json={"title": "Renamed"})
+        assert r.status_code == 200
+
+        r = await client.post(f"{base}/encryption/decrypt", json={"passphrase": "pw123"})
+        assert r.status_code == 200
+        unlocked = (await client.get(base)).json()
+        assert unlocked["body"] == "main text"
+        assert [p["body"] for p in unlocked["pages"]] == ["page secret"]
+
+    async def test_unlock_keeps_pages_locked_before_page_encryption(
+        self, client: AsyncClient, db_session
+    ):
+        """A note locked by an older version has plaintext pages; unlocking it
+        must not fail on them, and a wrong passphrase must change nothing."""
+        from sqlalchemy import update
+
+        from app.models.note import NotePage
+
+        note = await _create_note(client, title="Old", body="old main")
+        base = f"/api/v1/notes/{note['id']}"
+        page = (await client.post(f"{base}/pages", json={"body": "plain page"})).json()
+        await client.post(f"{base}/encryption/encrypt", json={"passphrase": "pw"})
+        # Simulate the old behaviour: the page stayed plaintext.
+        await db_session.execute(
+            update(NotePage).where(NotePage.id == page["id"]).values(body="plain page")
+        )
+        await db_session.commit()
+
+        r = await client.post(f"{base}/encryption/decrypt", json={"passphrase": "wrong"})
+        assert r.status_code == 400
+        r = await client.post(f"{base}/encryption/decrypt", json={"passphrase": "pw"})
+        assert r.status_code == 200
+        unlocked = (await client.get(base)).json()
+        assert unlocked["body"] == "old main"
+        assert [p["body"] for p in unlocked["pages"]] == ["plain page"]
+
     async def test_encrypt_already_encrypted_errors(self, client: AsyncClient):
         note = await _create_note(client, body="x")
         await client.post(

@@ -183,7 +183,8 @@ Notes are standalone, non-date-bound documents organized into **folders**.
 - **Row menus** — right-click any notebook or note in the rail (or Tab to its **⋯**
   button and press Enter) for every action in one place: new note / sub-notebook,
   rename, colour, **Move to…** (every valid parent plus **Top level** / **Unfiled**),
-  pin and delete. The **Notebook** dropdown in the editor's status bar moves the open note.
+  pin and delete. Deleting a notebook deletes nothing inside it: its notes move to
+  **Unfiled** and its sub-notebooks move up one level. The **Notebook** dropdown in the editor's status bar moves the open note.
 - **Tree or List** — the two buttons in the rail header switch between the notebook
   tree and a **list with previews** (title, snippet, date, tags), sortable by last
   edited, created or title. Search results show matches highlighted.
@@ -539,6 +540,11 @@ Protect sensitive items with **AES-256-GCM** encryption (passphrase-derived key 
 memory-hard **scrypt** KDF, per-item salt).
 
 - **Encrypt** an entry or note from its editor controls — set a passphrase.
+- Locking a note also encrypts every **page** tab with the same passphrase (page titles
+  stay readable, like the note's title). While it is locked you can't add pages or
+  edit page text; unlock it first. A note with pages can be locked or unlocked on the
+  desktop only — the phone shows its pages as locked. Notes locked by an older version kept
+  their pages readable: unlock and lock them again to protect the pages.
 - A **lock icon** shows it's encrypted; the body is ciphertext at rest.
 - **Decrypt** by entering the same passphrase.
 - You can also encrypt/decrypt just a **text selection**.

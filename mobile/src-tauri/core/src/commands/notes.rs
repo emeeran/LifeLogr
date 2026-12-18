@@ -1018,15 +1018,17 @@ pub fn folders_delete(store: &Store, args: &Value) -> CmdResult {
     // All three writes in ONE transaction: a crash mid-way can no longer
     // leave a deleted folder with its notes still filed under it.
     let tx = guard.transaction().map_err(WireError::from)?;
-    // Desktop: soft-deleting a folder un-files its notes (children
-    // folders become roots).
+    // Same rule as the desktop's `soft_delete_folder`: the folder's notes
+    // move to Unfiled and its sub-folders move up to its own parent (not to
+    // the top level), so nothing inside it is hidden.
     tx.execute(
         "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE folder_id = ?1",
         [id],
     )
     .map_err(WireError::from)?;
     tx.execute(
-        "UPDATE note_folders SET parent_id = NULL WHERE parent_id = ?1",
+        "UPDATE note_folders SET parent_id = (SELECT parent_id FROM note_folders WHERE id = ?1) \
+         WHERE parent_id = ?1",
         [id],
     )
     .map_err(WireError::from)?;
@@ -1080,8 +1082,13 @@ pub fn pages_create(store: &Store, args: &Value) -> CmdResult {
     let color = opt_len(payload.get("color"), "color", COLOR_MAX_CHARS)?;
 
     store.with(|conn| {
-        if get_note_row(conn, note_id, false)?.is_none() {
+        let Some(note) = get_note_row(conn, note_id, false)? else {
             return Err(WireError::not_found("Note not found"));
+        };
+        if note.is_encrypted {
+            // A locked note's pages are encrypted with its passphrase; a new
+            // page would sit in plaintext inside it (desktop rule too).
+            return Err(WireError::conflict("Unlock the note before adding pages."));
         }
         let next: i64 = conn
             .query_row(
@@ -1139,8 +1146,14 @@ pub fn pages_update(store: &Store, args: &Value) -> CmdResult {
     };
 
     store.with(|conn| {
-        if get_note_row(conn, note_id, false)?.is_none() {
+        let Some(note) = get_note_row(conn, note_id, false)? else {
             return Err(WireError::not_found("Note not found"));
+        };
+        if note.is_encrypted && body.is_some() {
+            // The stored page body is ciphertext; titles stay editable.
+            return Err(WireError::conflict(
+                "Unlock the note before editing its pages.",
+            ));
         }
         // 404 if the page isn't on this note.
         let ok: bool = conn

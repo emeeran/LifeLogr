@@ -17,6 +17,17 @@ offline at any time.
   name in the tree and note list, on every page tab, and behind the open note's
   title. **Dot** (the default) keeps the small markers.
 
+### Fixed
+- **Deleting a notebook no longer hides what was in it.** Its notes now move to
+  Unfiled and its sub-notebooks move up a level. Before, they disappeared from the
+  notebook tree (the notes were only reachable from All Notes). Notes and notebooks
+  already stranded this way are put back when the app starts.
+- **Locking a note now protects its pages too.** Before, only the Main tab was
+  encrypted and the other page tabs stayed readable and editable. Pages are now
+  encrypted with the note's passphrase, and can't be added or edited until it is
+  unlocked. Notes locked before this release: unlock and lock again to protect their
+  pages. The phone can't lock or unlock a note that has pages; do that on the desktop.
+
 ## [0.28.2] — 2026-12-17
 
 A housekeeping release: no change to how the app works.

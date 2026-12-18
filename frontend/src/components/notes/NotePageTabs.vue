@@ -230,7 +230,13 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
         </button>
       </template>
     </div>
-    <button class="ptab ptab-add" title="Add page" aria-label="Add page" @click="emit('add')">
+    <button
+      class="ptab ptab-add"
+      :title="note.is_encrypted ? 'Unlock the note to add pages' : 'Add page'"
+      aria-label="Add page"
+      :disabled="note.is_encrypted"
+      @click="emit('add')"
+    >
       <Plus :size="13" />
     </button>
     <ActionMenu
@@ -338,6 +344,10 @@ function onTabClick(p: NotePageResponse, e: MouseEvent) {
 }
 .ptab-add {
   padding: 4px 6px;
+}
+.ptab-add:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .rename-input {
   width: 110px;
