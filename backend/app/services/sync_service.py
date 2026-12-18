@@ -1038,21 +1038,35 @@ _FIELD_GROUPS = FIELD_GROUPS
 _DATE_COLUMNS = {"entries": {"entry_date"}}
 
 
-async def _changes_note_lock_with_pages(db: AsyncSession, note: Any, data: dict[str, Any]) -> bool:
-    """Would this pushed note change lock or unlock a note that has pages?
+def _changes_lock_state(row: Any, data: dict[str, Any]) -> bool:
+    """Is this pushed op one half of a phone lock/unlock of the row?
 
     A phone lock/unlock arrives as two ops: the body (ciphertext on lock,
     plaintext on unlock) and the ``is_encrypted`` flag. Either half alone
-    would leave the note inconsistent, so both are caught: a flag toggle, or a
+    would leave the row inconsistent, so both are caught: a flag toggle, or a
     body whose shape (ciphertext or not) disagrees with the desktop's state.
     """
     from app.services.encryption_service import looks_like_ciphertext
 
-    locked = bool(note.is_encrypted)
+    locked = bool(row.is_encrypted)
     toggles = "is_encrypted" in data and bool(data["is_encrypted"]) != locked
     body = data.get("body")
     reshapes = isinstance(body, str) and looks_like_ciphertext(body) != locked
-    if not (toggles or reshapes):
+    return toggles or reshapes
+
+
+def _parse_edit_time(value: Any) -> datetime | None:
+    """A phone ``edited_at`` as a naive-UTC datetime, or None if malformed."""
+    try:
+        return datetime.strptime(_ts_key(value), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        logger.warning("sync: ignoring malformed edited_at %r", value)
+        return None
+
+
+async def _changes_note_lock_with_pages(db: AsyncSession, note: Any, data: dict[str, Any]) -> bool:
+    """Would this pushed note change lock or unlock a note that has pages?"""
+    if not _changes_lock_state(note, data):
         return False
     pages = (
         await db.execute(
@@ -1127,6 +1141,13 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     coerced[k] = v
                 row = model(**coerced)
                 row.uuid = uuid_
+                created_at = (
+                    _parse_edit_time(change["edited_at"]) if change.get("edited_at") else None
+                )
+                if created_at is not None:
+                    # Every group of a phone-created row was written then.
+                    for group in _FIELD_GROUPS[entity]:
+                        setattr(row, stamp_column(group), created_at)
                 # Phone-created entries go through no EntryService path —
                 # keep the denormalized word count in step with the body so
                 # the calendar's word-count goal stays exact for them too.
@@ -1165,9 +1186,17 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 continue
             # When did the desktop last change THIS group? Rows that predate
             # the stamps fall back to the row-wide stamp.
-            group_changed = (
-                pre_batch_groups.get((entity, uuid_), {}).get(field_group or "") or desktop_updated
-            )
+            stamps = pre_batch_groups.get((entity, uuid_), {})
+            group_changed = stamps.get(field_group or "") or desktop_updated
+            if _changes_lock_state(row, data):
+                # Lock/unlock pushes the body and the flags as two ops. Decide
+                # both against the later of the two groups' stamps so they
+                # can't split (a plaintext body marked encrypted, or the
+                # reverse).
+                group_changed = max(
+                    (stamps.get(g) or desktop_updated for g in ("content", "flags")),
+                    key=_ts_key,
+                )
             if _ts_key(group_changed) > _ts_key(base_updated) and _ts_key(edited_at) <= _ts_key(
                 group_changed
             ):
@@ -1246,6 +1275,13 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
         if merged:
             # Past the phone's pull cursor even within the same second.
             row.updated_at = _stamp_after(desktop_updated)
+        edit_time = _parse_edit_time(change["edited_at"]) if change.get("edited_at") else None
+        if edit_time is not None and field_group in _FIELD_GROUPS[entity]:
+            # The group now holds the phone's edit: stamp it with when that
+            # edit was MADE, not when it arrived. A retry after a lost answer
+            # (or the phone's later queued edit) is then judged against the
+            # phone's own edit time, not mistaken for a newer desktop edit.
+            setattr(row, stamp_column(field_group), edit_time)
         await db.flush()
         applied = await _applied(db, uuid_, row)
         if merged:

@@ -225,7 +225,8 @@ async def test_push_older_phone_edit_is_superseded(db_session):
     await db_session.refresh(entry)
     before = entry.updated_at
 
-    for edited_at in ("2026-01-01 00:00:00", before.isoformat(sep=" ")):
+    tie = entry.sync_content_at.isoformat(sep=" ")  # same second as the desktop edit
+    for edited_at in ("2026-01-01 00:00:00", tie):
         results = await sync_service.push(db_session, [_stale_edit(entry.uuid, edited_at)])
         assert results[0]["status"] == "superseded", edited_at
         await db_session.refresh(entry)
@@ -559,3 +560,99 @@ async def test_boot_migration_adds_and_backfills_group_stamps(db_session):
         cols = {r[1] for r in (await conn.execute(text("PRAGMA table_info(notes)"))).all()}
     assert set(row) == {"2026-12-02 03:04:05"}
     assert {"sync_content_at", "sync_meta_at", "sync_flags_at"} <= cols
+
+
+async def test_phone_lock_is_decided_as_one(db_session):
+    """A phone lock arrives as a ciphertext body + the is_encrypted flag. The
+    desktop edited the body after the phone's lock: both halves lose
+    together, so the desktop never holds plaintext marked encrypted."""
+    import base64
+
+    entry = await _note_entry_fixture(db_session)
+    await db_session.refresh(entry)
+    base = entry.updated_at.isoformat(sep=" ")
+    later = _later_dt(_later_dt(entry.updated_at))
+    entry.body = "desktop plaintext"
+    await db_session.flush()
+    entry.updated_at = entry.sync_content_at = later
+    await db_session.commit()
+
+    token = base64.b64encode(b"n" * 12 + b"c" * 40).decode()  # ciphertext-shaped
+    locked_at = "2026-01-01 00:00:00"  # before the desktop's edit
+    ops = [
+        {**_stale_edit(entry.uuid, locked_at, "content", {"body": token}), "base_updated_at": base},
+        {
+            **_stale_edit(entry.uuid, locked_at, "flags", {"is_encrypted": True}),
+            "base_updated_at": base,
+        },
+    ]
+    results = await sync_service.push(db_session, ops)
+    assert [r["status"] for r in results] == ["superseded", "superseded"]
+    await db_session.refresh(entry)
+    assert entry.body == "desktop plaintext"
+    assert not entry.is_encrypted
+
+
+async def test_retried_phone_edit_is_not_mistaken_for_a_desktop_edit(db_session):
+    """The desktop applied a phone edit but the answer was lost. The retry,
+    and the phone's later edit queued behind it, still carry the old base.
+    The group is stamped with the phone's edit time, so neither is taken for
+    a newer desktop edit: the later phone edit ends up on the desktop."""
+    from datetime import datetime
+
+    entry = await _note_entry_fixture(db_session)
+    # The phone's base and both edits lie well before the desktop receives
+    # them (an offline phone), so receipt time is clearly "later".
+    old = datetime(2026, 1, 1)
+    entry.updated_at = entry.sync_content_at = old
+    await db_session.commit()
+    base = "2026-01-01 00:00:00"
+    first, second = "2026-01-01 00:00:10", "2026-01-01 00:00:20"
+
+    def op(edited_at, body):
+        return {
+            **_stale_edit(entry.uuid, edited_at, "content", {"body": body}),
+            "base_updated_at": base,
+        }
+
+    assert (await sync_service.push(db_session, [op(first, "p1")]))[0]["status"] == "applied"
+    # Answer lost: the phone retries P1 and sends P2, both on the old base.
+    results = await sync_service.push(db_session, [op(first, "p1"), op(second, "p2")])
+    assert results[1]["status"] == "applied", results
+    await db_session.refresh(entry)
+    assert entry.body == "p2"
+
+
+async def test_two_saves_in_one_second_both_move_updated_at(db_session):
+    """Every save moves updated_at past its previous value, so a pull cursor
+    that saw the first save (or a re-stamp ahead of wall time) still sees
+    the second."""
+    entry = await _note_entry_fixture(db_session)
+    await db_session.refresh(entry)
+    stamps = [entry.updated_at]
+    for title in ("one", "two"):
+        entry.title = title
+        await db_session.commit()
+        await db_session.refresh(entry)
+        stamps.append(entry.updated_at)
+    assert stamps[0] < stamps[1] < stamps[2]
+
+
+async def test_rows_created_after_an_upgrade_get_stamps(db_session):
+    """Upgraded databases have no column default for the stamps; the flush
+    hook fills them for new rows."""
+    from sqlalchemy import text
+
+    from app.core.database import _migrate_schema
+    from app.models.note import Note
+
+    engine = db_session.bind
+    async with engine.begin() as conn:
+        for group in ("content", "meta", "flags"):
+            await conn.execute(text(f"ALTER TABLE notes DROP COLUMN sync_{group}_at"))
+        await _migrate_schema(conn)
+    note = Note(title="after upgrade", body="b", uuid="after-upgrade")
+    db_session.add(note)
+    await db_session.commit()
+    await db_session.refresh(note)
+    assert note.sync_content_at and note.sync_meta_at and note.sync_flags_at

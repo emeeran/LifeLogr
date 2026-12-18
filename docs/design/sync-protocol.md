@@ -145,7 +145,12 @@ Conflict policy (PRD §5.2):
   already covered it).
 * The desktop keeps a change stamp per field group (`sync_{content,meta,
   flags}_at` on entries/notes, desktop-only, never pulled), set by an ORM
-  flush hook on every write. If the row changed since the op's base:
+  flush hook on every write (bulk writers stamp by hand). A group the phone
+  wins is stamped with the op's `edited_at`, so a retry after a lost answer
+  is judged against the phone's own edit, not taken for a newer desktop
+  edit. The same hook moves `updated_at` at least one second past its
+  previous value on every save, so no save lands at or behind a pull
+  cursor. If the row changed since the op's base:
   * the desktop didn't touch the op's group since the base → the op
     applies;
   * both sides changed the group → **the most recent edit wins**: the op's
@@ -162,7 +167,11 @@ Conflict policy (PRD §5.2):
     the phone drops the op, logs `push-superseded` and re-pulls the same
     way.
   * Either way the desktop re-stamps the row at least one second past its
-    previous stamp, so it lands after the phone's pull cursor.
+    previous stamp, and the phone rewinds the entity's pull cursor to the
+    op's base when it rolls the row back, so the next pull serves the row.
+  * A lock/unlock (ciphertext body + `is_encrypted` flag as two ops) is
+    decided once, against the later of the content and flags stamps, so the
+    halves can't split.
 * The push takes the database write lock before snapshotting the batch's
   rows, so a desktop save can't slip in between comparison and apply.
 * Older phones send no `edited_at`: the desktop wins the group and answers

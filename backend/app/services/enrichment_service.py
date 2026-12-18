@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -454,7 +454,9 @@ async def _analyze_entry(entry_id: int, text: str, ollama: OllamaService) -> Non
                 await session.execute(
                     Entry.__table__.update()  # type: ignore[attr-defined]
                     .where(Entry.id == entry_id)
-                    .values(summary=summary)
+                    # Bulk UPDATE skips the ORM flush hook: stamp the
+                    # content group (summary is part of it) by hand.
+                    .values(summary=summary, sync_content_at=func.now())
                 )
 
             # Store reflection prompts

@@ -14,6 +14,7 @@ fields bypass the hook and must set the stamp themselves.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import event, func, inspect
@@ -58,7 +59,26 @@ def stamp_column(group: str) -> str:
 
 @event.listens_for(Session, "before_flush")
 def _stamp_changed_groups(session: Session, _ctx: Any, _instances: Any) -> None:
-    """Stamp each field group whose columns this flush changes."""
+    """Keep the sync stamps of entries and notes current on every ORM write.
+
+    * New rows: every group stamp starts at "now". Databases upgraded in
+      place have no column default for these, so the hook sets them.
+    * Changed rows: each group whose columns changed is stamped "now", and
+      on any change ``updated_at`` moves at least one second past its previous value, so a
+      save can never land at or behind a pull cursor that already saw the
+      row (a re-stamp may sit ahead of wall time, or a second save may fall
+      in the same second as the first).
+
+    A value the caller set explicitly in this flush is left alone: the sync
+    push stamps a group the phone won with the phone's own edit time.
+    """
+    for obj in session.new:
+        groups = FIELD_GROUPS.get(getattr(obj, "__tablename__", ""))
+        if not groups:
+            continue
+        for group in groups:
+            if getattr(obj, stamp_column(group), None) is None:
+                setattr(obj, stamp_column(group), func.now())
     for obj in session.dirty:
         groups = FIELD_GROUPS.get(getattr(obj, "__tablename__", ""))
         if not groups:
@@ -67,5 +87,15 @@ def _stamp_changed_groups(session: Session, _ctx: Any, _instances: Any) -> None:
         for group, columns in groups.items():
             # A group may list a field the model lacks (entries have no
             # is_pinned) — skip those.
-            if any(c in attrs and attrs[c].history.has_changes() for c in columns):
+            if not any(c in attrs and attrs[c].history.has_changes() for c in columns):
+                continue
+            if not attrs[stamp_column(group)].history.has_changes():
                 setattr(obj, stamp_column(group), func.now())
+        modified = session.is_modified(obj, include_collections=False)
+        if modified and not attrs["updated_at"].history.has_changes():
+            previous = attrs["updated_at"].loaded_value
+            if isinstance(previous, datetime):
+                obj.updated_at = func.max(
+                    func.datetime("now"),
+                    func.datetime(previous.isoformat(sep=" ")[:19], "+1 second"),
+                )

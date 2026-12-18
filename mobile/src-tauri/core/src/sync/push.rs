@@ -306,6 +306,16 @@ fn repull_row(
         rusqlite::params![base, local_id],
     )
     .map_err(WireError::from)?;
+    // The desktop re-stamps the row at "now", which can be the very second
+    // the pull cursor already sits at, with a key below the cursor's — the
+    // keyset pull would then skip it. Rewind the entity's cursor to the base
+    // so the row is served again; rows in between that aren't newer are
+    // LWW-skipped.
+    conn.execute(
+        "UPDATE sync_state SET cursor = ?1 WHERE entity = ?2 AND cursor > ?1",
+        rusqlite::params![format!("{base}|0"), entity],
+    )
+    .map_err(WireError::from)?;
     Ok(())
 }
 

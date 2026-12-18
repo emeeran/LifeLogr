@@ -2979,8 +2979,29 @@ fn sync_conflict_most_recent_phone_edit_wins_and_keeps_desktop_groups() {
     }));
     let transport =
         MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let base: String = store
+        .conn()
+        .query_row(
+            "SELECT base_updated_at FROM sync_outbox WHERE local_id = ?1",
+            [id],
+            |x| x.get(0),
+        )
+        .unwrap();
     let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
     assert_eq!(r["pushed"], 1, "the newer phone edit applied: {r}");
+    let cursor: String = store
+        .conn()
+        .query_row(
+            "SELECT cursor FROM sync_state WHERE entity = 'entries'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        cursor,
+        format!("{base}|0"),
+        "the cursor rewound for the re-pull"
+    );
     sync_cmd(&store, &transport, "sync_run_now", json!({}));
 
     let (body, title) = local_entry(&store, id);
