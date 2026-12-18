@@ -11,6 +11,7 @@ from sqlalchemy.sql.expression import Select as Select
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
+from app.models.sync_stamps import next_stamp
 from app.schemas.note import (
     FoldersReorder,
     NoteCreate,
@@ -273,7 +274,7 @@ class NoteService:
         await self.db.execute(
             update(Note)
             .where(Note.parent_note_id == note_id)
-            .values(parent_note_id=note.parent_note_id)
+            .values(parent_note_id=note.parent_note_id, updated_at=next_stamp(Note.updated_at))
         )
         await self.db.commit()
         # Best-effort: drop from the vector cache now (ensure_fresh reloads on
@@ -674,7 +675,7 @@ class NoteService:
         await self.db.execute(
             update(Note)
             .where(Note.folder_id == folder_id)
-            .values(folder_id=None, updated_at=func.now())
+            .values(folder_id=None, updated_at=next_stamp(Note.updated_at))
         )
         await self.db.execute(
             update(NoteFolder)

@@ -671,6 +671,14 @@ _COLUMN_MIGRATIONS = [
     # them; NULL afterwards also marks out-of-band SQL writes until the next
     # boot heals them.
     ("entries", "word_count", "ALTER TABLE entries ADD COLUMN word_count INTEGER"),
+    # Per-field-group change stamps for phone-sync conflict resolution
+    # (app/models/sync_stamps.py). No DDL default (SQLite refuses a
+    # non-constant one); the every-boot backfill below fills NULLs.
+    *(
+        (table, f"sync_{group}_at", f"ALTER TABLE {table} ADD COLUMN sync_{group}_at DATETIME")
+        for table in ("entries", "notes")
+        for group in ("content", "meta", "flags")
+    ),
     # Mobile-sync pull coverage for the desktop-computed
     # enrichment rows (Android plan Phase A, docs/plans/
     # 2026-12-04-android-plan.md §5): every synced entity needs (uuid,
@@ -984,7 +992,9 @@ async def _repair_deleted_notebook_contents(conn: Any) -> None:
     """
     notes = await conn.execute(
         text(
-            "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP "
+            # Monotonic: a stamp may sit ahead of wall time (a sync re-stamp).
+            "UPDATE notes SET folder_id = NULL, "
+            "updated_at = max(datetime('now'), datetime(updated_at, '+1 second')) "
             "WHERE folder_id IN (SELECT id FROM note_folders WHERE is_deleted = 1)"
         )
     )
@@ -1006,7 +1016,8 @@ async def _repair_deleted_notebook_contents(conn: Any) -> None:
     for folder_id, new_parent in moves:
         await conn.execute(
             text(
-                "UPDATE note_folders SET parent_id = :p, updated_at = CURRENT_TIMESTAMP "
+                "UPDATE note_folders SET parent_id = :p, "
+                "updated_at = max(datetime('now'), datetime(updated_at, '+1 second')) "
                 "WHERE id = :id"
             ),
             {"p": new_parent, "id": folder_id},
@@ -1131,6 +1142,17 @@ async def _migrate_schema(conn: Any) -> None:
             text(f"UPDATE {table} SET updated_at = {backfill} WHERE updated_at IS NULL")  # noqa: S608
         )
 
+    # Field-group stamp backfill: a row's last change is the best known
+    # stamp for every group. NULL-keyed, so after the first boot it only
+    # heals rows written by out-of-band SQL.
+    for table in ("entries", "notes"):
+        for group in ("content", "meta", "flags"):
+            await conn.execute(
+                text(  # noqa: S608 — names come from the literals above
+                    f"UPDATE {table} SET sync_{group}_at = updated_at WHERE sync_{group}_at IS NULL"
+                )
+            )
+
     # entries.word_count backfill: NULL-keyed so it is idempotent on every
     # boot — after the first run the SELECT matches zero rows. Computed with
     # the same whitespace-run counter the services maintain (imported lazily:
@@ -1177,7 +1199,8 @@ async def _migrate_schema(conn: Any) -> None:
 # v8: Calendar & Tasks + enrichment tables join the mobile-sync pull set —
 # uuid/updated_at columns, keyset indexes, tombstone triggers (Android plan
 # Phase A).
-_SCHEMA_VERSION = 8
+# v9: per-field-group sync stamps on entries/notes (sync_{content,meta,flags}_at).
+_SCHEMA_VERSION = 9
 
 
 async def _stamp_schema_version(conn: Any) -> None:

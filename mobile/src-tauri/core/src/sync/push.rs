@@ -94,11 +94,12 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
     let mut pushed = 0u64;
     loop {
         // Read the batch (and drop the store lock before network I/O).
-        let rows: Vec<(i64, String, String, i64, String, Option<String>)> = {
+        #[allow(clippy::type_complexity)]
+        let mut rows: Vec<(i64, String, String, i64, String, Option<String>, String)> = {
             let conn = store.conn();
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, entity, op, local_id, payload, base_updated_at \
+                    "SELECT id, entity, op, local_id, payload, base_updated_at, created_at \
                      FROM sync_outbox WHERE attempts < ?1 \
                      AND entity NOT IN (SELECT value FROM json_each(?3)) \
                      ORDER BY id LIMIT ?2",
@@ -115,6 +116,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                             r.get(3)?,
                             r.get(4)?,
                             r.get(5)?,
+                            r.get(6)?,
                         ))
                     },
                 )
@@ -124,9 +126,43 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
         if rows.is_empty() {
             break;
         }
+        let full_batch = rows.len() >= BATCH as usize;
+        if full_batch {
+            // Never split one row's consecutive ops across two pushes: a
+            // lock/unlock queues its body and its is_encrypted flag back to
+            // back, and the desktop applies each push in one transaction, so
+            // keeping them in the same push commits both halves together.
+            let conn = store.conn();
+            while let Some((_, entity, _, local_id, ..)) = rows.last().cloned() {
+                let last_id = rows.last().map(|r| r.0).unwrap_or_default();
+                let next = conn
+                    .query_row(
+                        "SELECT id, entity, op, local_id, payload, base_updated_at, created_at \
+                         FROM sync_outbox WHERE id > ?1 AND attempts < ?2 \
+                         ORDER BY id LIMIT 1",
+                        rusqlite::params![last_id, REJECT_PARK_ATTEMPTS],
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                            ))
+                        },
+                    )
+                    .ok();
+                match next {
+                    Some(row) if row.1 == entity && row.3 == local_id => rows.push(row),
+                    _ => break,
+                }
+            }
+        }
         let changes: Vec<Value> = rows
             .iter()
-            .map(|(_, entity, op, _, payload, base)| {
+            .map(|(_, entity, op, _, payload, base, edited_at)| {
                 let p: Value = serde_json::from_str(payload).unwrap_or_else(|_| json!({}));
                 json!({
                     "entity": entity,
@@ -134,6 +170,9 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                     "uuid": p.get("uuid").cloned().unwrap_or(Value::Null),
                     "field_group": p.get("field_group").cloned().unwrap_or(Value::Null),
                     "base_updated_at": base,
+                    // When the edit was made (UTC): on a conflict the
+                    // desktop keeps whichever side edited most recently.
+                    "edited_at": edited_at,
                     "data": p.get("data").cloned().unwrap_or(json!({})),
                 })
             })
@@ -147,32 +186,74 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
 
         {
             let conn = store.conn();
-            for ((outbox_id, entity, _op, local_id, payload, base), result) in
+            for ((outbox_id, entity, _op, local_id, payload, base, _), result) in
                 rows.iter().zip(results.iter())
             {
                 let status = result
                     .get("status")
                     .and_then(Value::as_str)
                     .unwrap_or("rejected");
-                let uuid = serde_json::from_str::<Value>(payload)
-                    .ok()
+                let parsed = serde_json::from_str::<Value>(payload).ok();
+                let uuid = parsed
+                    .as_ref()
                     .and_then(|p| p.get("uuid").and_then(Value::as_str).map(str::to_string));
+                // A re-pull an earlier op for this row asked for while this
+                // one was still queued (see `repull_row`). Read from the
+                // outbox, not the batch snapshot: the request may have been
+                // attached earlier in this same batch.
+                let carried: Option<String> = conn
+                    .query_row(
+                        "SELECT json_extract(payload, '$.repull_base') FROM sync_outbox \
+                         WHERE id = ?1",
+                        [outbox_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(WireError::from)?;
+                let repull_base = carried.as_deref().or(base.as_deref());
                 match status {
                     "applied" | "duplicate" => {
                         adopt_id_map(&conn, entity, *local_id, result)?;
                         adopt_desktop_stamp(&conn, entity, *local_id, *outbox_id, result)?;
+                        if result.get("merged").and_then(Value::as_bool) == Some(true) {
+                            // The phone's edit won its group, but the desktop
+                            // row also holds the desktop's own edits to other
+                            // groups: re-take the whole row on the next pull.
+                            repull_row(&conn, entity, *local_id, *outbox_id, repull_base)?;
+                        } else if carried.is_some() {
+                            repull_row(&conn, entity, *local_id, *outbox_id, repull_base)?;
+                        }
                         dequeue(&conn, *outbox_id)?;
                         pushed += 1;
                     }
+                    "superseded" => {
+                        // The desktop's edit was more recent, so it won
+                        // (most recent wins). It re-stamped its row; take
+                        // that version on the next pull.
+                        repull_row(&conn, entity, *local_id, *outbox_id, repull_base)?;
+                        conn.execute(
+                            "INSERT INTO sync_log (direction, entity, count, detail) \
+                             VALUES ('push-superseded', ?1, 1, ?2)",
+                            rusqlite::params![entity, "a newer desktop edit won"],
+                        )
+                        .map_err(WireError::from)?;
+                        dequeue(&conn, *outbox_id)?;
+                    }
                     "conflict" => {
-                        // Desktop won the group; the phone's version is
-                        // preserved in the marker (protocol §3, FR-22).
+                        // An older desktop (no edit-time comparison) won the
+                        // group; the phone's version is preserved in the
+                        // marker (protocol §3, FR-22).
                         mark_conflict(&conn, entity, *local_id, payload, base.as_deref())?;
+                        if carried.is_some() {
+                            repull_row(&conn, entity, *local_id, *outbox_id, repull_base)?;
+                        }
                         dequeue(&conn, *outbox_id)?;
                     }
                     "missing" => {
                         // The desktop row is gone — permanent for this op.
                         let _ = uuid;
+                        if carried.is_some() {
+                            repull_row(&conn, entity, *local_id, *outbox_id, repull_base)?;
+                        }
                         conn.execute(
                             "INSERT INTO sync_log (direction, entity, count, detail) \
                              VALUES ('push-drop', ?1, 1, ?2)",
@@ -205,11 +286,71 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                 }
             }
         }
-        if rows.len() < BATCH as usize {
+        if !full_batch {
             break;
         }
     }
     Ok(pushed)
+}
+
+/// Make the next pull re-apply the desktop's version of a row.
+///
+/// Rolls the row's `updated_at` back to `base` (the last desktop version the
+/// phone knew, older than the desktop's current stamp) so the pull's LWW
+/// check takes the desktop row. While later edits for the row are still
+/// queued (in this batch or beyond it) the row must keep them, so the request
+/// rides on the LAST queued op's payload as `repull_base` and runs when that
+/// op drains. The earliest base wins: it is the oldest, so the re-pull is
+/// guaranteed. The desktop ignores the extra payload key.
+fn repull_row(
+    conn: &Connection,
+    entity: &str,
+    local_id: i64,
+    outbox_id: i64,
+    base: Option<&str>,
+) -> Result<(), WireError> {
+    let Some(base) = base.filter(|b| !b.is_empty()) else {
+        return Ok(());
+    };
+    if !matches!(entity, "entries" | "notes") {
+        return Ok(());
+    }
+    let carried = conn
+        .execute(
+            "UPDATE sync_outbox SET payload = json_set(payload, '$.repull_base', ?1) \
+             WHERE id = (SELECT MAX(id) FROM sync_outbox \
+                         WHERE entity = ?2 AND local_id = ?3 AND id > ?4) \
+             AND json_extract(payload, '$.repull_base') IS NULL",
+            rusqlite::params![base, entity, local_id, outbox_id],
+        )
+        .map_err(WireError::from)?;
+    let queued: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sync_outbox \
+             WHERE entity = ?1 AND local_id = ?2 AND id > ?3)",
+            rusqlite::params![entity, local_id, outbox_id],
+            |r| r.get(0),
+        )
+        .map_err(WireError::from)?;
+    if carried > 0 || queued {
+        return Ok(());
+    }
+    conn.execute(
+        &format!("UPDATE {entity} SET updated_at = ?1 WHERE id = ?2"),
+        rusqlite::params![base, local_id],
+    )
+    .map_err(WireError::from)?;
+    // The desktop re-stamps the row at "now", which can be the very second
+    // the pull cursor already sits at, with a key below the cursor's — the
+    // keyset pull would then skip it. Rewind the entity's cursor to the base
+    // so the row is served again; rows in between that aren't newer are
+    // LWW-skipped.
+    conn.execute(
+        "UPDATE sync_state SET cursor = ?1 WHERE entity = ?2 AND cursor > ?1",
+        rusqlite::params![format!("{base}|0"), entity],
+    )
+    .map_err(WireError::from)?;
+    Ok(())
 }
 
 fn dequeue(conn: &Connection, outbox_id: i64) -> Result<(), WireError> {

@@ -217,11 +217,22 @@ struct FakeDesktop {
     /// gets a fresh, later stamp; off = the fixed legacy stamp.
     desktop_clock_ahead: bool,
     clock_ticks: u32,
+    /// Test hook: the current desktop — on a stale base the most recent
+    /// edit wins (`edited_at` vs the desktop's stamp) instead of a conflict.
+    recent_wins: bool,
+    /// Test hook: every stamp the desktop writes is this exact time (a
+    /// re-stamp landing in the same second the phone's cursor sits at).
+    fixed_stamp: Option<String>,
+    /// Every push call's changes, in order (batch boundaries).
+    push_calls: Vec<Vec<Value>>,
 }
 
 impl FakeDesktop {
     /// The `updated_at` the desktop writes for an applied op.
     fn stamp(&mut self) -> String {
+        if let Some(fixed) = &self.fixed_stamp {
+            return fixed.clone();
+        }
         if self.desktop_clock_ahead {
             self.clock_ticks += 1;
             format!("2099-01-01 00:00:{:02}", self.clock_ticks)
@@ -249,6 +260,9 @@ impl FakeDesktop {
             media_push_calls: 0,
             desktop_clock_ahead: false,
             clock_ticks: 0,
+            recent_wins: false,
+            fixed_stamp: None,
+            push_calls: Vec::new(),
         };
         d.seed();
         d
@@ -552,6 +566,7 @@ impl FakeDesktop {
     }
 
     fn push(&mut self, changes: &[Value]) -> Value {
+        self.push_calls.push(changes.to_vec());
         // The fixed desktop snapshots pre-batch updated_at: two ops for one
         // row (content + meta) share a base, and op 1's bump must not make
         // op 2 a conflict against the phone's own write.
@@ -626,13 +641,30 @@ impl FakeDesktop {
                         .get("base_updated_at")
                         .and_then(Value::as_str)
                         .map(str::to_string);
+                    let mut merged = false;
                     if let Some(base) = base {
                         if !base.is_empty() && desktop_updated > base {
-                            results.push(json!({
-                                "uuid": uuid, "status": "conflict",
-                                "desktop": { "id": rows[idx]["id"] },
-                            }));
-                            continue;
+                            let edited_at = change.get("edited_at").and_then(Value::as_str);
+                            match edited_at {
+                                Some(e) if self.recent_wins && e > desktop_updated.as_str() => {
+                                    merged = true;
+                                }
+                                Some(_) if self.recent_wins => {
+                                    rows[idx]["updated_at"] = json!(stamp);
+                                    results.push(json!({
+                                        "uuid": uuid, "status": "superseded",
+                                        "desktop": { "id": rows[idx]["id"] },
+                                    }));
+                                    continue;
+                                }
+                                _ => {
+                                    results.push(json!({
+                                        "uuid": uuid, "status": "conflict",
+                                        "desktop": { "id": rows[idx]["id"] },
+                                    }));
+                                    continue;
+                                }
+                            }
                         }
                     }
                     if let Some(obj) = data.as_object() {
@@ -644,6 +676,7 @@ impl FakeDesktop {
                     results.push(json!({
                         "uuid": uuid, "status": "applied",
                         "id_map": { "id": rows[idx]["id"] }, "updated_at": stamp,
+                        "merged": merged,
                     }));
                 }
             }
@@ -2854,4 +2887,274 @@ fn phone_will_not_lock_or_unlock_a_note_with_pages() {
         json!({ "id": plain["id"].as_i64().unwrap(), "passphrase": "pw" }),
     )
     .expect("lock without pages");
+}
+
+/// Pair, pull the seed, then make one phone edit and one desktop edit to the
+/// seeded entry. Returns the store, the desktop, and the entry's local id.
+fn recent_wins_setup(desktop_edit: Value) -> (Store, RefCell<FakeDesktop>, i64) {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    {
+        let mut d = desktop.borrow_mut();
+        d.desktop_clock_ahead = true;
+        d.recent_wins = true;
+    }
+    {
+        let transport =
+            MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+        sync_cmd(
+            &store,
+            &transport,
+            "sync_pair",
+            json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+        );
+        sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    }
+    let id: i64 = store
+        .conn()
+        .query_row(
+            "SELECT id FROM entries WHERE uuid = 'entry-one-uuid'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": id, "payload": { "body": "phone's version" } }),
+    )
+    .expect("phone edit");
+    {
+        let mut d = desktop.borrow_mut();
+        for r in d.entities.get_mut("entries").unwrap() {
+            if r["uuid"].as_str() == Some("entry-one-uuid") {
+                for (k, v) in desktop_edit.as_object().unwrap() {
+                    r[k.as_str()] = v.clone();
+                }
+            }
+        }
+    }
+    (store, desktop, id)
+}
+
+fn local_entry(store: &Store, id: i64) -> (String, String) {
+    store
+        .conn()
+        .query_row("SELECT body, title FROM entries WHERE id = ?1", [id], |x| {
+            Ok((x.get(0)?, x.get(1)?))
+        })
+        .unwrap()
+}
+
+/// Both sides edit the same entry; the desktop's edit is the more recent
+/// one, so it wins on both sides — no conflict marker, nothing queued.
+#[test]
+fn sync_conflict_most_recent_desktop_edit_wins() {
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "body": "desktop's version",
+        "updated_at": "2099-01-01 00:00:00",
+    }));
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    assert_eq!(local_entry(&store, id).0, "desktop's version");
+    let d_body = desktop.borrow().entities["entries"]
+        .iter()
+        .find(|r| r["uuid"].as_str() == Some("entry-one-uuid"))
+        .unwrap()["body"]
+        .clone();
+    assert_eq!(d_body, json!("desktop's version"));
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
+    let st = sync_cmd(&store, &transport, "sync_status", json!({}));
+    assert_eq!(st["pending_outbox"], 0);
+    let pushed = &desktop.borrow().push_results_seen;
+    assert!(
+        pushed.iter().all(|c| c["edited_at"].is_string()),
+        "every op carries its edit time: {pushed:?}"
+    );
+}
+
+/// Both sides edit the entry; the phone's edit is the more recent one, so
+/// its body wins — and the desktop's edit to another group (the title)
+/// still reaches the phone on the next pull.
+#[test]
+fn sync_conflict_most_recent_phone_edit_wins_and_keeps_desktop_groups() {
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "body": "desktop's version",
+        "title": "desktop's title",
+        // Newer than the phone's base, older than the phone's edit.
+        "updated_at": "2026-12-05 00:00:00",
+    }));
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let base: String = store
+        .conn()
+        .query_row(
+            "SELECT base_updated_at FROM sync_outbox WHERE local_id = ?1",
+            [id],
+            |x| x.get(0),
+        )
+        .unwrap();
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 1, "the newer phone edit applied: {r}");
+    let cursor: String = store
+        .conn()
+        .query_row(
+            "SELECT cursor FROM sync_state WHERE entity = 'entries'",
+            [],
+            |x| x.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        cursor,
+        format!("{base}|0"),
+        "the cursor rewound for the re-pull"
+    );
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let (body, title) = local_entry(&store, id);
+    assert_eq!(body, "phone's version");
+    assert_eq!(title, "desktop's title", "the merged row was re-pulled");
+    let d = desktop.borrow();
+    let row = d.entities["entries"]
+        .iter()
+        .find(|r| r["uuid"].as_str() == Some("entry-one-uuid"))
+        .unwrap();
+    assert_eq!(row["body"], json!("phone's version"));
+    assert_eq!(row["title"], json!("desktop's title"));
+    drop(d);
+    let conflicts = sync_cmd(&store, &transport, "sync_conflicts", json!({}));
+    assert_eq!(conflicts.as_array().map(Vec::len), Some(0), "{conflicts}");
+}
+
+/// A merged op whose row still has a later edit queued, beyond the current
+/// push batch: the re-pull request rides on that later op and fires when it
+/// drains, so the desktop's own edit to another group still reaches the phone.
+#[test]
+fn sync_merged_repull_waits_for_later_queued_edits() {
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "title": "desktop's title",
+        "updated_at": "2026-12-05 00:00:00",
+    }));
+    // 49 unrelated creates fill the rest of the first push batch (50), so
+    // the row's second edit goes up in the next batch.
+    for i in 0..49 {
+        lifelogr_mobile_core::commands::dispatch(
+            &store,
+            "entries_create",
+            &json!({ "payload": { "entry_date": "2026-12-10", "title": format!("filler {i}"), "body": "x" } }),
+        )
+        .expect("filler create");
+    }
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "entries_update",
+        &json!({ "id": id, "payload": { "body": "phone's second version" } }),
+    )
+    .expect("second phone edit");
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let (body, title) = local_entry(&store, id);
+    assert_eq!(body, "phone's second version");
+    assert_eq!(title, "desktop's title", "the deferred re-pull ran");
+    let st = sync_cmd(&store, &transport, "sync_status", json!({}));
+    assert_eq!(st["pending_outbox"], 0);
+}
+
+/// The phone's cursor sits at second T on a row with a HIGHER key, and the
+/// desktop re-stamps the merged row into that same second T. A keyset pull
+/// from the cursor would skip it; the phone rewinds its cursor so the
+/// desktop's edit to the merged row's other group still arrives.
+#[test]
+fn sync_merged_row_below_a_same_second_cursor_is_re_pulled() {
+    const T: &str = "2026-12-05 00:00:00";
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "title": "desktop's title",
+        "updated_at": T,
+    }));
+    {
+        // A row with a higher key at the same second: the pull's cursor
+        // ends on it ("T|999").
+        let mut d = desktop.borrow_mut();
+        d.entities.get_mut("entries").unwrap().push(json!({
+            "id": 999, "uuid": "entry-high-uuid", "entry_date": "2026-12-05",
+            "title": "high", "body": "h", "mood": null,
+            "is_deleted": 0, "is_encrypted": 0, "word_count": 1,
+            "created_at": T, "updated_at": T,
+        }));
+        d.fixed_stamp = Some(T.to_string());
+    }
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 1, "the newer phone edit applied: {r}");
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let (body, title) = local_entry(&store, id);
+    assert_eq!(body, "phone's version");
+    assert_eq!(
+        title, "desktop's title",
+        "the same-second merged row was re-pulled"
+    );
+}
+
+/// A lock queues the encrypted body and the is_encrypted flag back to back.
+/// When the body is the last op of a full push batch, the flag rides along
+/// in the same push, so the desktop commits both halves together and an
+/// interrupted sync can't leave ciphertext marked unencrypted.
+#[test]
+fn sync_lock_halves_share_one_push_at_a_batch_boundary() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    // 49 creates, then the lock's body op is the 50th (last) of the batch.
+    for i in 0..49 {
+        lifelogr_mobile_core::commands::dispatch(
+            &store,
+            "entries_create",
+            &json!({ "payload": { "entry_date": "2026-12-10", "title": format!("filler {i}"), "body": "x" } }),
+        )
+        .expect("filler create");
+    }
+    let local = local_row_id(&store, "entries", "entry-one-uuid");
+    sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        None,
+        "entries_encrypt",
+        &json!({ "id": local, "passphrase": "hunter2" }),
+    )
+    .expect("phone encrypts");
+    desktop.borrow_mut().push_calls.clear();
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let d = desktop.borrow();
+    let halves: Vec<usize> = d
+        .push_calls
+        .iter()
+        .enumerate()
+        .flat_map(|(i, call)| {
+            call.iter()
+                .filter(|c| c["uuid"] == "entry-one-uuid")
+                .map(move |_| i)
+        })
+        .collect();
+    assert_eq!(halves.len(), 2, "body + flag ops: {halves:?}");
+    assert_eq!(halves[0], halves[1], "both halves in one push");
+    assert_eq!(d.push_calls[0].len(), 51, "the batch grew by the paired op");
 }

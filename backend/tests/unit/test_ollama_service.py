@@ -166,21 +166,21 @@ class TestUndecryptableProviderKey:
 
     async def test_key_undecryptable_under_this_installation(self, monkeypatch, tmp_path):
         from app.core import security
-        from app.services.ollama_service import OllamaServiceError, _provider_api_key
+        from app.services.ollama_service import OllamaServiceError, provider_api_key
 
         monkeypatch.setattr(security, "decrypt", lambda token: (_ for _ in ()).throw(InvalidTag()))
         with pytest.raises(OllamaServiceError, match="Re-enter the key in Settings"):
-            _provider_api_key(self._provider(tmp_path))
+            provider_api_key(self._provider(tmp_path))
         # `from None`: the caller must not see the crypto failure behind it.
         with pytest.raises(OllamaServiceError) as exc:
-            _provider_api_key(self._provider(tmp_path))
+            provider_api_key(self._provider(tmp_path))
         assert exc.value.__suppress_context__ is True
 
     def test_valid_and_absent_keys(self, tmp_path):
-        from app.services.ollama_service import _provider_api_key
+        from app.services.ollama_service import provider_api_key
 
-        assert _provider_api_key(self._provider(tmp_path)) == "sk-test"
+        assert provider_api_key(self._provider(tmp_path)) == "sk-test"
         from types import SimpleNamespace
 
-        assert _provider_api_key(SimpleNamespace(api_key_encrypted=None)) is None
-        assert _provider_api_key(SimpleNamespace(api_key_encrypted="")) is None
+        assert provider_api_key(SimpleNamespace(api_key_encrypted=None)) is None
+        assert provider_api_key(SimpleNamespace(api_key_encrypted="")) is None

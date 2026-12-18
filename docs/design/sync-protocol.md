@@ -122,12 +122,13 @@ envelope** — the LAN listener serves nothing else.
     "entity": "entries", "op": "update", "uuid": "…",
     "base_updated_at": "2026-11-20T10:00:00",
     "field_group": "content",          // content|meta|tags|flags
+    "edited_at": "2026-11-20 10:05:00", // when the phone made the edit (UTC)
     "data": { "body": "…", "mood": "…" }
   }]
 }
 ```
 
-→ `{"results": [{"uuid": "…", "status": "applied|conflict|duplicate", "id_map": {…}, "updated_at": "YYYY-MM-DD HH:MM:SS"}]}`
+→ `{"results": [{"uuid": "…", "status": "applied|superseded|conflict|duplicate", "id_map": {…}, "updated_at": "YYYY-MM-DD HH:MM:SS", "merged": true}]}`
 
 `updated_at` (on `applied`) is the desktop row's stamp after the op. The
 phone adopts it as the row's `updated_at` and as the `base_updated_at` of
@@ -141,10 +142,48 @@ Conflict policy (PRD §5.2):
 * Field groups: `content` (body/mood/summary), `meta` (title/entry_date),
   `tags`, `flags` (pin/active).
 * Only-desktop-changed → apply push. Only-phone-changed → nothing (pull
-  already covered it). Both, different groups → merge. Both, same group →
-  LWW by `updated_at`, **loser preserved as a merge marker** on the phone
-  (`merge_markers` row, both bodies kept) — resolvable in Sync activity
-  (FR-22), never a silent overwrite.
+  already covered it).
+* The desktop keeps a change stamp per field group (`sync_{content,meta,
+  flags}_at` on entries/notes, desktop-only, never pulled), set by an ORM
+  flush hook on every write (bulk writers stamp by hand). A group the phone
+  wins is stamped with the op's `edited_at`, so a retry after a lost answer
+  is judged against the phone's own edit, not taken for a newer desktop
+  edit. Every write (the hook, and each bulk UPDATE by hand) moves
+  `updated_at` and the changed groups' stamps to `max(now, previous
+  updated_at + 1s)`, so no save lands at or behind a pull cursor or a
+  phone's conflict base, even after a re-stamp ahead of wall time. If the row changed since the op's base:
+  * the desktop didn't touch the op's group since the base → the op
+    applies;
+  * both sides changed the group → **the most recent edit wins**: the op's
+    `edited_at` against the group's stamp (second precision, UTC; a tie
+    goes to the desktop). Recency relies on both clocks being roughly
+    right.
+  * Op applied → the result carries `"merged": true`: the desktop row may
+    also hold the desktop's edits to other groups, so the phone rolls the
+    row's `updated_at` back to the op's base and the next pull re-applies
+    the merged row. While later ops for the row are still queued, the
+    request rides on the last one's payload (`repull_base`) and runs when
+    it drains.
+  * Desktop wins → `"status": "superseded"`: the desktop keeps its version;
+    the phone drops the op, logs `push-superseded` and re-pulls the same
+    way.
+  * Either way the desktop re-stamps the row at least one second past its
+    previous stamp, and the phone rewinds the entity's pull cursor to the
+    op's base when it rolls the row back, so the next pull serves the row.
+  * A lock/unlock is two ops, always queued body first, then the
+    `is_encrypted` flag. The body is decided by recency against the later of
+    the content and flags stamps; the flag follows the body: it applies only
+    if the row's body has the matching shape (ciphertext when locking). The
+    halves can't split, whatever their edit times or batches. The phone
+    also never splits one row's consecutive ops across two pushes (a full
+    batch grows to take them), and the desktop applies each push in one
+    transaction, so both halves commit together.
+* The push takes the database write lock before snapshotting the batch's
+  rows, so a desktop save can't slip in between comparison and apply.
+* Older phones send no `edited_at`: the desktop wins the group and answers
+  `conflict`; the phone keeps its version as a merge marker
+  (`merge_markers`), resolvable in Sync activity (FR-22). A phone talking to
+  an older desktop gets `conflict` the same way.
 * `create` with an existing uuid (a retried create whose answer was lost)
   is applied as an update with the op's base, plus `id_map`. The phone gives
   such a create, and every op queued behind it, its local pre-pull stamp as

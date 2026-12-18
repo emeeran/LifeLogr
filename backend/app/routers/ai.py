@@ -15,7 +15,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import security
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import ValidationError
@@ -65,7 +64,12 @@ from app.services.ai_provider_service import (
     list_models,
     test_connection,
 )
-from app.services.ollama_service import EntryContext, OllamaService
+from app.services.ollama_service import (
+    EntryContext,
+    OllamaService,
+    OllamaServiceError,
+    provider_api_key,
+)
 
 
 def _service_entry_context(data: Any) -> EntryContext | None:
@@ -547,11 +551,25 @@ async def activate_provider(provider_id: int, db: AsyncSession = Depends(get_db)
     return _to_provider_response(await AIProviderService(db).activate(provider_id))
 
 
+def _stored_api_key(provider: AIProvider) -> str | None:
+    """The provider's decrypted key, or a 400 telling the user to re-enter it.
+
+    A key saved under another installation key (a reinstall that generated a
+    new ``.secret_key``, a database copied in from elsewhere) can never be
+    decrypted here. Without this the Test / model-list routes crashed with an
+    unhandled ``InvalidTag`` 500 and the UI showed only a generic failure.
+    """
+    try:
+        return provider_api_key(provider)
+    except OllamaServiceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
 @router.post("/providers/{provider_id}/test")
 async def test_provider(provider_id: int, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Probe the provider with a 1-token completion to verify the key/endpoint."""
     provider = await AIProviderService(db).get_or_raise(provider_id)
-    api_key = security.decrypt(provider.api_key_encrypted) if provider.api_key_encrypted else None
+    api_key = _stored_api_key(provider)
     try:
         model = await test_connection(provider.base_url, api_key, provider.model)
     except Exception as exc:  # httpx errors, etc.
@@ -565,7 +583,7 @@ async def list_provider_models(
 ) -> dict[str, Any]:
     """List the models the provider exposes (drives the model selector in the UI)."""
     provider = await AIProviderService(db).get_or_raise(provider_id)
-    api_key = security.decrypt(provider.api_key_encrypted) if provider.api_key_encrypted else None
+    api_key = _stored_api_key(provider)
     try:
         models = await list_models(provider.base_url, api_key)
     except Exception as exc:  # httpx errors, etc.

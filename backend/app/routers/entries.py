@@ -42,6 +42,7 @@ from app.core.jobs import start_data_job as _start_data_job
 from app.core.jobs import start_export_job
 from app.routers._params import parse_tag_ids
 from app.models.entry import Entry
+from app.models.sync_stamps import next_stamp
 from app.models.media import Media
 from app.models.tag import EntryTag
 from app.schemas.entry import (
@@ -826,7 +827,13 @@ async def backfill_titles(
 
     updated = 0
     for entry_id, derived, body, mood, latitude, longitude, sync_hash in candidates:
-        values: dict[str, Any] = {"title": derived}
+        # Bulk UPDATEs skip the ORM flush hook: stamp the meta group (and the
+        # row, for the phone's pull cursor) by hand.
+        values: dict[str, Any] = {
+            "title": derived,
+            "updated_at": next_stamp(Entry.updated_at),
+            "sync_meta_at": next_stamp(Entry.updated_at),
+        }
         if sync_hash is not None:
             values["sync_hash"] = _entry_text_hash(derived, body, mood, latitude, longitude)
         await db.execute(update(Entry).where(Entry.id == entry_id).values(**values))
@@ -903,9 +910,14 @@ async def deduplicate_entries(db: AsyncSession = Depends(get_db)) -> Any:
 
     # One bulk UPDATE + a single commit (previously one UPDATE per id).
     await db.execute(
-        text("UPDATE entries SET is_deleted = 1, deleted_at = :now WHERE id IN :ids").bindparams(
-            bindparam("ids", expanding=True)
-        ),
+        text(
+            # Monotonic stamps (see app/models/sync_stamps.next_stamp); both
+            # right-hand sides read the old updated_at, so they agree.
+            "UPDATE entries SET is_deleted = 1, deleted_at = :now, "
+            "updated_at = max(datetime('now'), datetime(updated_at, '+1 second')), "
+            "sync_flags_at = max(datetime('now'), datetime(updated_at, '+1 second')) "
+            "WHERE id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
         {"now": datetime.now(timezone.utc), "ids": ids_to_delete},
     )
 
