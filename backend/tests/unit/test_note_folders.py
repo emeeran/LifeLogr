@@ -176,7 +176,6 @@ async def test_boot_repair_climbs_any_depth_and_survives_a_deleted_cycle(db_sess
     assert got == {deep_id: root_id, cyc_id: None}
 
 
-
 async def test_cannot_file_into_a_deleted_notebook(db_session):
     """A stale client can't re-attach notes or notebooks to a deleted
     notebook after its delete swept them out."""
@@ -200,3 +199,36 @@ async def test_cannot_file_into_a_deleted_notebook(db_session):
         await svc.create_folder(NoteFolderCreate(name="Kid", parent_id=gone_id))
     with pytest.raises(NotFoundError):
         await svc.update_folder(other_id, NoteFolderUpdate(parent_id=gone_id))
+
+
+async def test_boot_repair_moves_updated_at_past_a_future_stamp(db_session):
+    """A row may carry a stamp ahead of wall time (a sync re-stamp); the
+    repair must move it forward, never back, or a phone's pull cursor that
+    already saw the row would miss the move."""
+    from datetime import datetime
+
+    from sqlalchemy import select
+
+    from app.core.database import _repair_deleted_notebook_contents
+    from app.models.note import Note, NoteFolder
+
+    future = datetime(2099, 1, 1)
+    gone = NoteFolder(name="Gone", is_deleted=True)
+    db_session.add(gone)
+    await db_session.flush()
+    child = NoteFolder(name="Child", parent_id=gone.id, updated_at=future)
+    note = Note(title="n", body="", folder_id=gone.id, updated_at=future)
+    db_session.add_all([child, note])
+    await db_session.commit()
+    child_id, note_id = child.id, note.id
+
+    async with db_session.bind.begin() as conn:
+        await _repair_deleted_notebook_contents(conn)
+
+    db_session.expire_all()
+    moved_note = (await db_session.execute(select(Note).where(Note.id == note_id))).scalar_one()
+    moved_child = (
+        await db_session.execute(select(NoteFolder).where(NoteFolder.id == child_id))
+    ).scalar_one()
+    assert moved_note.folder_id is None and moved_note.updated_at > future
+    assert moved_child.parent_id is None and moved_child.updated_at > future

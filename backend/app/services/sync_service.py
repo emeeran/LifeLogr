@@ -1238,7 +1238,7 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
             # pages in an unlocked one. Newer phones refuse it locally; for
             # older ones the desktop wins the group, and the row is re-stamped
             # so the phone's next pull takes the desktop's state back.
-            row.updated_at = func.now()
+            row.updated_at = _stamp_after(desktop_updated)
             results.append({"uuid": uuid_, "status": "conflict", "desktop": {"id": row.id}})
             continue
         group_fields = _FIELD_GROUPS[entity].get(field_group or "")

@@ -223,6 +223,8 @@ struct FakeDesktop {
     /// Test hook: every stamp the desktop writes is this exact time (a
     /// re-stamp landing in the same second the phone's cursor sits at).
     fixed_stamp: Option<String>,
+    /// Every push call's changes, in order (batch boundaries).
+    push_calls: Vec<Vec<Value>>,
 }
 
 impl FakeDesktop {
@@ -260,6 +262,7 @@ impl FakeDesktop {
             clock_ticks: 0,
             recent_wins: false,
             fixed_stamp: None,
+            push_calls: Vec::new(),
         };
         d.seed();
         d
@@ -563,6 +566,7 @@ impl FakeDesktop {
     }
 
     fn push(&mut self, changes: &[Value]) -> Value {
+        self.push_calls.push(changes.to_vec());
         // The fixed desktop snapshots pre-batch updated_at: two ops for one
         // row (content + meta) share a base, and op 1's bump must not make
         // op 2 a conflict against the phone's own write.
@@ -3098,4 +3102,59 @@ fn sync_merged_row_below_a_same_second_cursor_is_re_pulled() {
         title, "desktop's title",
         "the same-second merged row was re-pulled"
     );
+}
+
+/// A lock queues the encrypted body and the is_encrypted flag back to back.
+/// When the body is the last op of a full push batch, the flag rides along
+/// in the same push, so the desktop commits both halves together and an
+/// interrupted sync can't leave ciphertext marked unencrypted.
+#[test]
+fn sync_lock_halves_share_one_push_at_a_batch_boundary() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    sync_cmd(
+        &store,
+        &transport,
+        "sync_pair",
+        json!({ "host": "192.168.1.50", "port": 18766, "code": PAIRING_CODE, "deviceName": "pixel" }),
+    );
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    // 49 creates, then the lock's body op is the 50th (last) of the batch.
+    for i in 0..49 {
+        lifelogr_mobile_core::commands::dispatch(
+            &store,
+            "entries_create",
+            &json!({ "payload": { "entry_date": "2026-12-10", "title": format!("filler {i}"), "body": "x" } }),
+        )
+        .expect("filler create");
+    }
+    let local = local_row_id(&store, "entries", "entry-one-uuid");
+    sync::dispatch(
+        &store,
+        &transport as &dyn SyncTransport,
+        None,
+        "entries_encrypt",
+        &json!({ "id": local, "passphrase": "hunter2" }),
+    )
+    .expect("phone encrypts");
+    desktop.borrow_mut().push_calls.clear();
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let d = desktop.borrow();
+    let halves: Vec<usize> = d
+        .push_calls
+        .iter()
+        .enumerate()
+        .flat_map(|(i, call)| {
+            call.iter()
+                .filter(|c| c["uuid"] == "entry-one-uuid")
+                .map(move |_| i)
+        })
+        .collect();
+    assert_eq!(halves.len(), 2, "body + flag ops: {halves:?}");
+    assert_eq!(halves[0], halves[1], "both halves in one push");
+    assert_eq!(d.push_calls[0].len(), 51, "the batch grew by the paired op");
 }

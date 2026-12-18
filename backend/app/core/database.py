@@ -992,7 +992,9 @@ async def _repair_deleted_notebook_contents(conn: Any) -> None:
     """
     notes = await conn.execute(
         text(
-            "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP "
+            # Monotonic: a stamp may sit ahead of wall time (a sync re-stamp).
+            "UPDATE notes SET folder_id = NULL, "
+            "updated_at = max(datetime('now'), datetime(updated_at, '+1 second')) "
             "WHERE folder_id IN (SELECT id FROM note_folders WHERE is_deleted = 1)"
         )
     )
@@ -1014,7 +1016,8 @@ async def _repair_deleted_notebook_contents(conn: Any) -> None:
     for folder_id, new_parent in moves:
         await conn.execute(
             text(
-                "UPDATE note_folders SET parent_id = :p, updated_at = CURRENT_TIMESTAMP "
+                "UPDATE note_folders SET parent_id = :p, "
+                "updated_at = max(datetime('now'), datetime(updated_at, '+1 second')) "
                 "WHERE id = :id"
             ),
             {"p": new_parent, "id": folder_id},

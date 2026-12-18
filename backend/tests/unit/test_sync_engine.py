@@ -776,3 +776,37 @@ async def test_bulk_writes_move_updated_at_past_a_future_stamp(db_session, clien
     assert deleted and all(row.updated_at > future for row in deleted)
     titled = next(row for row in rows if row.uuid == "untitled")
     assert titled.title and titled.updated_at > future and titled.sync_meta_at > future
+
+
+async def test_refused_note_lock_moves_updated_at_past_a_future_stamp(db_session):
+    """Refusing a phone lock of a note with pages re-stamps the note so the
+    phone re-pulls it; the re-stamp must move past a future stamp too."""
+    import base64
+    from datetime import datetime
+
+    from app.models.note import NotePage
+
+    future = datetime(2099, 1, 1)
+    note = Note(title="paged", body="plain", uuid="future-paged", updated_at=future)
+    db_session.add(note)
+    await db_session.flush()
+    db_session.add(NotePage(note_id=note.id, title="t", body="page", sort_order=0))
+    await db_session.commit()
+
+    token = base64.b64encode(b"n" * 12 + b"c" * 40).decode()
+    results = await sync_service.push(
+        db_session,
+        [
+            {
+                "entity": "notes",
+                "op": "update",
+                "uuid": "future-paged",
+                "field_group": "content",
+                "base_updated_at": "2099-01-01 00:00:00",
+                "data": {"body": token},
+            }
+        ],
+    )
+    assert results[0]["status"] == "conflict"
+    await db_session.refresh(note)
+    assert note.updated_at > future

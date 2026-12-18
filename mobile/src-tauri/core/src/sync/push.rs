@@ -95,7 +95,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
     loop {
         // Read the batch (and drop the store lock before network I/O).
         #[allow(clippy::type_complexity)]
-        let rows: Vec<(i64, String, String, i64, String, Option<String>, String)> = {
+        let mut rows: Vec<(i64, String, String, i64, String, Option<String>, String)> = {
             let conn = store.conn();
             let mut stmt = conn
                 .prepare(
@@ -125,6 +125,40 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
         };
         if rows.is_empty() {
             break;
+        }
+        let full_batch = rows.len() >= BATCH as usize;
+        if full_batch {
+            // Never split one row's consecutive ops across two pushes: a
+            // lock/unlock queues its body and its is_encrypted flag back to
+            // back, and the desktop applies each push in one transaction, so
+            // keeping them in the same push commits both halves together.
+            let conn = store.conn();
+            while let Some((_, entity, _, local_id, ..)) = rows.last().cloned() {
+                let last_id = rows.last().map(|r| r.0).unwrap_or_default();
+                let next = conn
+                    .query_row(
+                        "SELECT id, entity, op, local_id, payload, base_updated_at, created_at \
+                         FROM sync_outbox WHERE id > ?1 AND attempts < ?2 \
+                         ORDER BY id LIMIT 1",
+                        rusqlite::params![last_id, REJECT_PARK_ATTEMPTS],
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                            ))
+                        },
+                    )
+                    .ok();
+                match next {
+                    Some(row) if row.1 == entity && row.3 == local_id => rows.push(row),
+                    _ => break,
+                }
+            }
         }
         let changes: Vec<Value> = rows
             .iter()
@@ -252,7 +286,7 @@ pub(crate) fn drain(store: &Store, engine: &mut Engine, held: &[&str]) -> Result
                 }
             }
         }
-        if rows.len() < BATCH as usize {
+        if !full_batch {
             break;
         }
     }

@@ -174,7 +174,10 @@ Conflict policy (PRD §5.2):
     `is_encrypted` flag. The body is decided by recency against the later of
     the content and flags stamps; the flag follows the body: it applies only
     if the row's body has the matching shape (ciphertext when locking). The
-    halves can't split, whatever their edit times or batches.
+    halves can't split, whatever their edit times or batches. The phone
+    also never splits one row's consecutive ops across two pushes (a full
+    batch grows to take them), and the desktop applies each push in one
+    transaction, so both halves commit together.
 * The push takes the database write lock before snapshotting the batch's
   rows, so a desktop save can't slip in between comparison and apply.
 * Older phones send no `edited_at`: the desktop wins the group and answers
