@@ -68,7 +68,14 @@ pub fn dispatch(
         "entries_decrypt" => entries_decrypt(store, args),
         "notes_decrypt" => notes_decrypt(store, args),
         "entries_encrypt" => encrypt_item(store, "entries", args, true),
-        "notes_encrypt" => encrypt_item(store, "notes", args, false),
+        "notes_encrypt" => {
+            let id = args
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| WireError::validation("id is required"))?;
+            refuse_if_note_has_pages(store, id, "Lock")?;
+            encrypt_item(store, "notes", args, false)
+        }
         "entries_encryption_status" => encryption_status(store, "entries", args),
         "notes_encryption_status" => encryption_status(store, "notes", args),
         "encrypt_text" => free_text_crypto(store, args, true),
@@ -1124,7 +1131,35 @@ fn notes_decrypt(store: &Store, args: &Value) -> CmdResult {
         .get("passphrase")
         .and_then(Value::as_str)
         .ok_or_else(|| WireError::validation("passphrase is required"))?;
+    refuse_if_note_has_pages(store, id, "Unlock")?;
     decrypt_item(store, "notes", id, passphrase, false)
+}
+
+/// Page bodies are encrypted together with the note, but the phone cannot
+/// push page changes, so it cannot lock or unlock a note with pages without
+/// leaving the two sides inconsistent (a locked note with readable pages, or
+/// an unlocked one with ciphertext pages). Those notes are locked/unlocked
+/// on the desktop.
+fn refuse_if_note_has_pages(store: &Store, note_id: i64, action: &str) -> Result<(), WireError> {
+    // Only when the action would otherwise go ahead (locking an unlocked
+    // note, unlocking a locked one), so the usual "already / not encrypted"
+    // answers keep precedence.
+    let applies_to_encrypted = i64::from(action == "Unlock");
+    let pages: i64 = store
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM note_pages p JOIN notes n ON n.id = p.note_id \
+             WHERE n.id = ?1 AND n.is_encrypted = ?2",
+            rusqlite::params![note_id, applies_to_encrypted],
+            |r| r.get(0),
+        )
+        .map_err(WireError::from)?;
+    if pages > 0 {
+        return Err(WireError::conflict(format!(
+            "This note has pages. {action} it on the desktop, which handles its pages too."
+        )));
+    }
+    Ok(())
 }
 
 fn decrypt_item(

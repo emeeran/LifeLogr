@@ -2792,3 +2792,66 @@ fn attachment_commands_list_get_and_delete() {
     assert_eq!(err.status, 409);
     assert!(run("media_get", json!({ "id": pulled })).is_ok(), "kept");
 }
+
+#[test]
+fn phone_will_not_lock_or_unlock_a_note_with_pages() {
+    let store = Store::open_in_memory().expect("store opens");
+    let desktop = RefCell::new(FakeDesktop::new());
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let run = |command: &str, args: Value| {
+        sync::dispatch(
+            &store,
+            &transport as &dyn SyncTransport,
+            None,
+            command,
+            &args,
+        )
+    };
+
+    let note = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "N", "body": "secret" } }),
+    )
+    .expect("note");
+    let nid = note["id"].as_i64().unwrap();
+    lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_pages_create",
+        &json!({ "noteId": nid, "payload": { "body": "page" } }),
+    )
+    .expect("page");
+
+    // Pages can't be pushed, so the phone must not lock them half-way.
+    let err = run("notes_encrypt", json!({ "id": nid, "passphrase": "pw" })).unwrap_err();
+    assert_eq!(err.status, 409);
+    let enc: i64 = store
+        .conn()
+        .query_row("SELECT is_encrypted FROM notes WHERE id = ?1", [nid], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(enc, 0, "nothing was locked");
+
+    // Same for unlocking a note the desktop locked (pages are ciphertext).
+    store
+        .conn()
+        .execute("UPDATE notes SET is_encrypted = 1 WHERE id = ?1", [nid])
+        .unwrap();
+    let err = run("notes_decrypt", json!({ "id": nid, "passphrase": "pw" })).unwrap_err();
+    assert_eq!(err.status, 409);
+
+    // A note without pages still locks on the phone.
+    let plain = lifelogr_mobile_core::commands::dispatch(
+        &store,
+        "notes_create",
+        &json!({ "payload": { "title": "P", "body": "x" } }),
+    )
+    .expect("note");
+    run(
+        "notes_encrypt",
+        json!({ "id": plain["id"].as_i64().unwrap(), "passphrase": "pw" }),
+    )
+    .expect("lock without pages");
+}

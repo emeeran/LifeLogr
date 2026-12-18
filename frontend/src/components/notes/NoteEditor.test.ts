@@ -21,6 +21,7 @@ vi.mock('../../api/notes', () => ({
     mediaFileUrl: vi.fn(() => ''),
     backlinks: vi.fn(async () => []),
     exportPageMarkdown: vi.fn(),
+    encrypt: vi.fn(async () => ({ id: 1, is_encrypted: true })),
   },
 }))
 // Setup calls aiStatus() and the media list — mock so the test never emits
@@ -167,5 +168,97 @@ describe('NoteEditor mount', () => {
     expect(header.attributes('style')).toContain('#e11d48')
     band.unmount()
     localStorage.removeItem('lifelogr-notes-colour-style')
+  })
+
+  it('keeps every page of a locked note locked, and refuses new pages', async () => {
+    const { default: NoteEditor } = await import('./NoteEditor.vue')
+    const note = makeNote({
+      is_encrypted: true,
+      body: 'ciphertext-main',
+      pages: [
+        {
+          id: 7,
+          note_id: 1,
+          title: 'Page B',
+          body: 'ciphertext-page',
+          sort_order: 1,
+          color: null,
+          created_at: '2026-01-01T00:00:00',
+          updated_at: '2026-01-01T00:00:00',
+        },
+      ],
+    } as Partial<NoteResponse>)
+    const wrapper = mount(NoteEditor, {
+      props: { note, folders: [], allTags: [] },
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          AiDrawerPanel: true,
+          SnipOverlay: true,
+          WebClipModal: true,
+          MediaViewer: true,
+          Teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    ;(wrapper.vm as unknown as { activePageId: number | null }).activePageId = 7
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('This note is encrypted')
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('ciphertext-page')
+    const add = wrapper.find('button[aria-label="Add page"]')
+    expect(add.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('saves pending edits before locking, then drops the note’s drafts', async () => {
+    const { default: NoteEditor } = await import('./NoteEditor.vue')
+    const { notesApi } = await import('../../api/notes')
+    const { useNotesStore } = await import('../../stores/notes')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const order: string[] = []
+    const store = useNotesStore()
+    vi.spyOn(store, 'updateNote').mockImplementation(async () => {
+      order.push('save')
+      return undefined as never
+    })
+    vi.mocked(notesApi.encrypt).mockImplementation(async () => {
+      order.push('encrypt')
+      return { id: 1, is_encrypted: true } as never
+    })
+    localStorage.setItem(
+      'lifelogr-note-drafts',
+      JSON.stringify({
+        '1:main': { noteId: 1, pageId: null, title: 'x', body: 'draft', savedAt: Date.now() },
+      }),
+    )
+
+    const wrapper = mount(NoteEditor, {
+      props: { note: makeNote(), folders: [], allTags: [] },
+      global: {
+        plugins: [pinia],
+        stubs: {
+          AiDrawerPanel: true,
+          SnipOverlay: true,
+          WebClipModal: true,
+          MediaViewer: true,
+          Teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      title: string
+      lockNote: (p: string) => Promise<unknown>
+    }
+    vm.title = 'Edited before locking'
+    await vm.lockNote('pw')
+
+    expect(order).toEqual(['save', 'encrypt'])
+    expect(JSON.parse(localStorage.getItem('lifelogr-note-drafts') ?? '{}')).toEqual({})
+    wrapper.unmount()
   })
 })

@@ -468,8 +468,13 @@ function sortedNotes(arr: NoteListItem[]): NoteListItem[] {
   })
 }
 
+// A note whose notebook isn't in the live list (deleted, or not synced yet)
+// counts as Unfiled, so it can never drop out of the tree.
+const liveFolderIds = computed(() => new Set(store.folders.map((f) => f.id)))
 const unfiledNotes = computed(() =>
-  sortedNotes(store.notes.filter((n) => n.folder_id == null)),
+  sortedNotes(
+    store.notes.filter((n) => n.folder_id == null || !liveFolderIds.value.has(n.folder_id)),
+  ),
 )
 const allNotes = computed(() => sortedNotes(store.notes))
 function notesIn(folderId: number): NoteListItem[] {
@@ -603,12 +608,15 @@ interface TreeItem {
 
 // Folder hierarchy: the store holds a flat list, but folders carry parent_id.
 // Group by parent so notebooks can nest (Obsidian-style, arbitrary depth).
+// A notebook whose parent isn't live is promoted to a root (same rule as
+// flattenFolderTree) instead of vanishing with it.
 const foldersByParent = computed(() => {
   const m = new Map<number | null, NoteFolderResponse[]>()
   for (const f of store.folders) {
-    const arr = m.get(f.parent_id) ?? []
+    const key = f.parent_id != null && liveFolderIds.value.has(f.parent_id) ? f.parent_id : null
+    const arr = m.get(key) ?? []
     arr.push(f)
-    m.set(f.parent_id, arr)
+    m.set(key, arr)
   }
   return m
 })
@@ -902,11 +910,17 @@ async function removeFolder(id: number, name: string) {
   if (
     !(await askConfirm({
       title: 'Delete notebook',
-      message: `Delete notebook "${name}"? Its notes will be un-filed, not deleted.`,
+      message: `Delete notebook "${name}"? Its notes move to Unfiled and its sub-notebooks move up a level. Nothing inside is deleted.`,
     }))
   )
     return
-  await store.deleteFolder(id)
+  try {
+    await store.deleteFolder(id)
+  } catch {
+    return // The notes store already toasted the failure.
+  }
+  // The server moved this notebook's notes to Unfiled; keep the open note in step.
+  if (store.currentNote?.folder_id === id) store.currentNote.folder_id = null
   await store.fetchNotes()
 }
 

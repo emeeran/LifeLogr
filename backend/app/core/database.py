@@ -966,6 +966,59 @@ async def _backfill_entry_word_counts(conn: Any) -> None:
         logger.info("Backfilled entries.word_count for %d row(s).", len(rows))
 
 
+async def _repair_deleted_notebook_contents(conn: Any) -> None:
+    """Re-home notes and notebooks left inside soft-deleted notebooks.
+
+    Before this fix, deleting a notebook on desktop only flagged the folder, so
+    its notes kept pointing at it (hidden from Unfiled and from every
+    notebook) and its sub-notebooks dropped out of the tree. This applies
+    what ``NoteService.soft_delete_folder`` now does at delete time: notes go
+    to Unfiled, live sub-notebooks move up to the nearest live ancestor.
+
+    Idempotent: once healed, nothing matches. ``updated_at`` is bumped so a
+    paired phone pulls the moved rows. Each stranded notebook's nearest live
+    ancestor is resolved in Python over the folder table (one row per
+    notebook, so small): any depth of deleted ancestors is climbed, and a
+    corrupt cycle among them is cut by a visited set (the notebook then goes
+    to the top level).
+    """
+    notes = await conn.execute(
+        text(
+            "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP "
+            "WHERE folder_id IN (SELECT id FROM note_folders WHERE is_deleted = 1)"
+        )
+    )
+    rows = (
+        await conn.execute(text("SELECT id, parent_id, is_deleted FROM note_folders"))
+    ).fetchall()
+    parent_of = {r.id: r.parent_id for r in rows}
+    deleted = {r.id for r in rows if r.is_deleted}
+    moves: list[tuple[int, int | None]] = []
+    for r in rows:
+        if r.is_deleted or r.parent_id not in deleted:
+            continue
+        cur: int | None = r.parent_id
+        seen: set[int] = set()
+        while cur is not None and cur in deleted and cur not in seen:
+            seen.add(cur)
+            cur = parent_of.get(cur)
+        moves.append((r.id, None if cur is None or cur in deleted else cur))
+    for folder_id, new_parent in moves:
+        await conn.execute(
+            text(
+                "UPDATE note_folders SET parent_id = :p, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = :id"
+            ),
+            {"p": new_parent, "id": folder_id},
+        )
+    if notes.rowcount or moves:
+        logger.info(
+            "Re-homed %d note(s) and %d notebook(s) out of deleted notebooks.",
+            notes.rowcount,
+            len(moves),
+        )
+
+
 async def _migrate_schema(conn: Any) -> None:
     """Add missing columns and indexes to existing tables (idempotent).
 
@@ -1083,6 +1136,10 @@ async def _migrate_schema(conn: Any) -> None:
     # the same whitespace-run counter the services maintain (imported lazily:
     # entry_service pulls the model/service graph, which cycles back here).
     await _backfill_entry_word_counts(conn)
+
+    # Notes/notebooks stranded inside soft-deleted notebooks (older
+    # desktop delete only flagged the folder). Zero-row no-op once healed.
+    await _repair_deleted_notebook_contents(conn)
 
     # note_tags' touch trigger (see _create_note_tags_touch_trigger): the
     # junction's ORM mapping lives in models/note.py, which does not declare

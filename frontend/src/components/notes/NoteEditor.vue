@@ -51,7 +51,7 @@ import { compressPhoto } from '../../utils/compressImage'
 import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
-import { useDraftRecovery } from '../../composables/useDraftRecovery'
+import { clearNoteDrafts, useDraftRecovery } from '../../composables/useDraftRecovery'
 import { useInlineWikiLinks } from '../../composables/useInlineWikiLinks'
 import { deriveTitle } from '../../utils/autoTitle'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
@@ -133,6 +133,9 @@ const activePage = computed(
   () => props.note.pages.find((p) => p.id === activePageId.value) ?? null,
 )
 const isMain = computed(() => activePageId.value === null)
+// A locked note hides every tab's text, not just Main: locking encrypts the
+// pages' bodies with the note's passphrase too.
+const bodyLocked = computed(() => props.note.is_encrypted)
 
 // Colour band behind the title (Settings → Appearance → "Band", desktop only):
 // the main page shows the note's colour (else its notebook's), a page shows
@@ -221,7 +224,7 @@ const drafts = useDraftRecovery({
   body: () => body.value,
   savedTitle: () => loadedTitle.value,
   savedBody: () => loadedBody.value,
-  encrypted: () => isMain.value && props.note.is_encrypted,
+  encrypted: () => bodyLocked.value,
   applyDraft: (d) => {
     title.value = d.title
     body.value = d.body
@@ -229,6 +232,11 @@ const drafts = useDraftRecovery({
     core.resetHistory()
     textarea.value?.focus()
   },
+})
+// However the note got locked (here, or by a sync), drop any plaintext
+// drafts of it — Main and every page — from localStorage.
+watch(bodyLocked, (locked) => {
+  if (locked) clearNoteDrafts(props.note.id)
 })
 const draftPrompt = computed(() => {
   const d = drafts.pendingDraft.value
@@ -246,7 +254,7 @@ const draftPrompt = computed(() => {
 const tagsStore = useTagsStore()
 const tagOptions = computed(() => props.allTags)
 const bodyTagNames = computed(() => new Set(extractHashtags(body.value)))
-const canTag = computed(() => !(isMain.value && props.note.is_encrypted))
+const canTag = computed(() => !bodyLocked.value)
 const {
   active: tagAcActive,
   rows: tagAcRows,
@@ -328,7 +336,9 @@ const autosaveMs = computed(() => {
 })
 function scheduleAutosave() {
   if (!autosaveEnabled.value || !isDirty.value) return
-  if (isMain.value && props.note.is_encrypted) return
+  // A locked note's body can't be saved (it is ciphertext); a page-title-only
+  // change still can.
+  if (bodyLocked.value && body.value !== loadedBody.value) return
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
     saveTimer = null
@@ -465,6 +475,16 @@ async function doSave(opts: { auto?: boolean } = {}): Promise<void> {
   if (isDirty.value && !saveFailed.value) scheduleAutosave()
 }
 
+// Lock: save pending edits first, so what gets encrypted is what is on screen
+// (the server encrypts the stored text). A failed save aborts the lock.
+async function lockNote(passphrase: string) {
+  await saveNow()
+  if (isDirty.value) throw new Error('Save your changes before locking the note.')
+  const res = await notesApi.encrypt(props.note.id, passphrase)
+  clearNoteDrafts(props.note.id)
+  return res
+}
+
 async function saveNow() {
   if (saveTimer) {
     clearTimeout(saveTimer)
@@ -494,6 +514,10 @@ async function selectPage(id: number | null) {
 
 // ── Page CRUD ────────────────────────────────────────────────────────────────
 async function addPage() {
+  if (bodyLocked.value) {
+    toast.info('Unlock the note to add pages.')
+    return
+  }
   await saveNow()
   const p = await store.createPage({ title: '', body: '' })
   if (p) activePageId.value = p.id
@@ -645,9 +669,9 @@ const { snipping, snipSrc, startSnip, endSnip, onSnipCropped } =
   useScreenSnip<NoteMediaResponse>({
     enabled: isDesktop,
     ocrEnabled: caps.ocr,
-    // Pages aren't encrypted; only the encrypted main body can't take new text.
+    // A locked note's text (Main and pages) is ciphertext: nothing to clip into.
     canStart: () => {
-      if (isMain.value && props.note.is_encrypted) {
+      if (bodyLocked.value) {
         toast.info('Decrypt the note before clipping into it.')
         return false
       }
@@ -707,7 +731,7 @@ const showWebClip = ref(false)
 
 async function startWebClip(url: string) {
   showWebClip.value = false
-  if (isMain.value && props.note.is_encrypted) {
+  if (bodyLocked.value) {
     toast.info('Decrypt the note before clipping into it.')
     return
   }
@@ -911,7 +935,7 @@ function onPreviewClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
   const box = target?.closest?.('input[type="checkbox"]') as HTMLInputElement | null
   if (box && previewEl.value) {
-    if (isMain.value && props.note.is_encrypted) return
+    if (bodyLocked.value) return
     const boxes = Array.from(previewEl.value.querySelectorAll('input[type="checkbox"]'))
     const index = boxes.indexOf(box)
     if (index >= 0) {
@@ -975,7 +999,7 @@ function decoratePreview() {
     a.classList.toggle('missing', !findNoteByTitle(t))
     a.title = findNoteByTitle(t) ? `Open “${t}”` : `Create “${t}”`
   }
-  const editable = !(isMain.value && props.note.is_encrypted)
+  const editable = !bodyLocked.value
   for (const box of Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))) {
     box.disabled = !editable
     box.classList.add('task-box')
@@ -985,7 +1009,7 @@ function decoratePreview() {
 // ── Outline ──
 const outlineOpen = useLocalStorage<boolean>('lifelogr-notes-outline', false)
 const outline = computed<OutlineItem[]>(() =>
-  isMain.value && props.note.is_encrypted ? [] : extractOutline(body.value),
+  bodyLocked.value ? [] : extractOutline(body.value),
 )
 function jumpTo(item: OutlineItem) {
   if (viewMode.value === 'preview') {
@@ -1126,7 +1150,7 @@ const actionItems = computed<ActionMenuItem[]>(() => {
       ? outline.value.map((h, i) => ({ id: `jump:${i}`, label: h.text, depth: h.level - 1 }))
       : [{ id: 'none', label: 'No headings yet', disabled: true }]
   }
-  const locked = isMain.value && props.note.is_encrypted
+  const locked = bodyLocked.value
   const items: ActionMenuItem[] = [
     {
       id: 'pin',
@@ -1254,7 +1278,7 @@ onBeforeUnmount(() => {
     clearTimeout(saveTimer)
     saveTimer = null
   }
-  if (autosaveEnabled.value && isDirty.value && !(isMain.value && props.note.is_encrypted)) {
+  if (autosaveEnabled.value && isDirty.value && !(bodyLocked.value && body.value !== loadedBody.value)) {
     void doSave()
   }
 })
@@ -1316,7 +1340,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
         entity-label="note"
         scope-note="Encrypts the note's text only — attached images, audio, and video stay as-is on disk."
         :check-status="() => notesApi.encryptionStatus(note.id)"
-        :encrypt="(p) => notesApi.encrypt(note.id, p)"
+        :encrypt="lockNote"
         :decrypt="(p) => notesApi.decrypt(note.id, p)"
         @change="onEncryptionChange"
       />
@@ -1443,7 +1467,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
     <!-- Body: editor | preview (| outline) -->
     <div class="flex-1 overflow-hidden flex min-h-0">
       <div
-        v-if="isMain && note.is_encrypted"
+        v-if="bodyLocked"
         class="flex-1 flex items-center justify-center px-3 text-center text-xs text-text-muted"
       >
         <template v-if="isMobile">
@@ -1494,7 +1518,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
         />
       </template>
       <NoteOutline
-        v-if="outlineOpen && !isMobile && !(isMain && note.is_encrypted)"
+        v-if="outlineOpen && !isMobile && !bodyLocked"
         :items="outline"
         @jump="jumpTo"
         @close="outlineOpen = false"
@@ -1565,7 +1589,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
 
     <!-- Mobile formatting strip — sits above the on-screen keyboard -->
     <div
-      v-if="isMobile && bodyFocused && showEditorPane && !(isMain && note.is_encrypted)"
+      v-if="isMobile && bodyFocused && showEditorPane && !bodyLocked"
       class="fmt-strip"
       :style="kbInset ? { marginBottom: kbInset + 'px' } : undefined"
       role="toolbar"
