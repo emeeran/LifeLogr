@@ -1,6 +1,6 @@
 [project]
 name = "lifelogr"
-version = "0.28.2"
+version = "0.29.0"
 description = "Versatile, offline-first journaling app for Linux"
 readme = "README.md"
 license = "MIT"

@@ -11,6 +11,11 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.29.0] — 2026-12-18
+
+Update the Android app too: it now refuses to lock or unlock notes that have pages,
+and won't add, edit or delete pages of a locked note.
+
 ### Added
 - **Colour bands in Notes (desktop).** Settings → Appearance → Note colour labels →
   **Band** shows a notebook's, note's or page's colour as a tinted band behind its
