@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -449,14 +449,19 @@ async def _analyze_entry(entry_id: int, text: str, ollama: OllamaService) -> Non
             # Store summary on entry row
             if settings.AI_ENABLE_SUMMARIZATION and "summary" in analysis:
                 from app.models.entry import Entry
+                from app.models.sync_stamps import next_stamp
 
                 summary = analysis["summary"][:500] if analysis["summary"] else None
                 await session.execute(
                     Entry.__table__.update()  # type: ignore[attr-defined]
                     .where(Entry.id == entry_id)
-                    # Bulk UPDATE skips the ORM flush hook: stamp the
-                    # content group (summary is part of it) by hand.
-                    .values(summary=summary, sync_content_at=func.now())
+                    # Bulk UPDATE skips the ORM flush hook: stamp the row
+                    # and the content group (summary is part of it) by hand.
+                    .values(
+                        summary=summary,
+                        updated_at=next_stamp(Entry.updated_at),
+                        sync_content_at=next_stamp(Entry.updated_at),
+                    )
                 )
 
             # Store reflection prompts

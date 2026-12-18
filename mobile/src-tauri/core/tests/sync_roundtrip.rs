@@ -220,11 +220,17 @@ struct FakeDesktop {
     /// Test hook: the current desktop — on a stale base the most recent
     /// edit wins (`edited_at` vs the desktop's stamp) instead of a conflict.
     recent_wins: bool,
+    /// Test hook: every stamp the desktop writes is this exact time (a
+    /// re-stamp landing in the same second the phone's cursor sits at).
+    fixed_stamp: Option<String>,
 }
 
 impl FakeDesktop {
     /// The `updated_at` the desktop writes for an applied op.
     fn stamp(&mut self) -> String {
+        if let Some(fixed) = &self.fixed_stamp {
+            return fixed.clone();
+        }
         if self.desktop_clock_ahead {
             self.clock_ticks += 1;
             format!("2099-01-01 00:00:{:02}", self.clock_ticks)
@@ -253,6 +259,7 @@ impl FakeDesktop {
             desktop_clock_ahead: false,
             clock_ticks: 0,
             recent_wins: false,
+            fixed_stamp: None,
         };
         d.seed();
         d
@@ -3054,4 +3061,41 @@ fn sync_merged_repull_waits_for_later_queued_edits() {
     assert_eq!(title, "desktop's title", "the deferred re-pull ran");
     let st = sync_cmd(&store, &transport, "sync_status", json!({}));
     assert_eq!(st["pending_outbox"], 0);
+}
+
+/// The phone's cursor sits at second T on a row with a HIGHER key, and the
+/// desktop re-stamps the merged row into that same second T. A keyset pull
+/// from the cursor would skip it; the phone rewinds its cursor so the
+/// desktop's edit to the merged row's other group still arrives.
+#[test]
+fn sync_merged_row_below_a_same_second_cursor_is_re_pulled() {
+    const T: &str = "2026-12-05 00:00:00";
+    let (store, desktop, id) = recent_wins_setup(json!({
+        "title": "desktop's title",
+        "updated_at": T,
+    }));
+    {
+        // A row with a higher key at the same second: the pull's cursor
+        // ends on it ("T|999").
+        let mut d = desktop.borrow_mut();
+        d.entities.get_mut("entries").unwrap().push(json!({
+            "id": 999, "uuid": "entry-high-uuid", "entry_date": "2026-12-05",
+            "title": "high", "body": "h", "mood": null,
+            "is_deleted": 0, "is_encrypted": 0, "word_count": 1,
+            "created_at": T, "updated_at": T,
+        }));
+        d.fixed_stamp = Some(T.to_string());
+    }
+    let transport =
+        MockTransport::new(|url, headers, body| fake_post(&desktop, url, headers, body));
+    let r = sync_cmd(&store, &transport, "sync_run_now", json!({}));
+    assert_eq!(r["pushed"], 1, "the newer phone edit applied: {r}");
+    sync_cmd(&store, &transport, "sync_run_now", json!({}));
+
+    let (body, title) = local_entry(&store, id);
+    assert_eq!(body, "phone's version");
+    assert_eq!(
+        title, "desktop's title",
+        "the same-second merged row was re-pulled"
+    );
 }

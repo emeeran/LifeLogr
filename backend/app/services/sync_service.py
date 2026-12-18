@@ -43,7 +43,7 @@ from app.core.config import settings
 from app.models.entry import Entry
 from app.models.entry_event import EntryEvent
 from app.models.media import Media
-from app.models.sync_stamps import FIELD_GROUPS, stamp_column
+from app.models.sync_stamps import FIELD_GROUPS, next_stamp, stamp_column
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
 from app.models.recording import VoiceRecording
@@ -1280,7 +1280,8 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                 await db.execute(
                     text(
                         "UPDATE notes SET parent_note_id = "
-                        "(SELECT parent_note_id FROM notes WHERE id = :id) "
+                        "(SELECT parent_note_id FROM notes WHERE id = :id), "
+                        "updated_at = max(datetime('now'), datetime(updated_at, '+1 second')) "
                         "WHERE parent_note_id = :id"
                     ),
                     {"id": row.id},
@@ -1305,13 +1306,8 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
 
 
 def _stamp_after(previous: Any) -> Any:
-    """SQL for "now", but at least one second after ``previous``.
-
-    The phone's pull cursor already sits at the row's previous stamp; a
-    re-stamp in the same second (or behind a future-dated stamp) would leave
-    the row at or behind the cursor and the next pull would skip it.
-    """
-    return func.max(func.datetime("now"), func.datetime(_ts_key(previous), "+1 second"))
+    """A re-stamp past the phone's pull cursor (see :func:`next_stamp`)."""
+    return next_stamp(_ts_key(previous))
 
 
 def _ts_key(value: Any) -> str:

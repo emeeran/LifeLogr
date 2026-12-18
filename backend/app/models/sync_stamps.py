@@ -52,6 +52,20 @@ FIELD_GROUPS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
+def next_stamp(previous: Any) -> Any:
+    """SQL for "now", but at least one second after ``previous``.
+
+    ``previous`` is the row's current ``updated_at`` — a column (bulk
+    UPDATEs) or a value. A row may carry a stamp ahead of wall time (a sync
+    re-stamp), and every write must still move past it: a pull cursor or a
+    phone's conflict base may already sit at it. Group stamps use the same
+    value, so "changed since the phone's base" stays true for them too.
+    """
+    if isinstance(previous, datetime):
+        previous = previous.isoformat(sep=" ")[:19]
+    return func.max(func.datetime("now"), func.datetime(previous, "+1 second"))
+
+
 def stamp_column(group: str) -> str:
     """The column holding a field group's last-change stamp."""
     return f"sync_{group}_at"
@@ -63,11 +77,11 @@ def _stamp_changed_groups(session: Session, _ctx: Any, _instances: Any) -> None:
 
     * New rows: every group stamp starts at "now". Databases upgraded in
       place have no column default for these, so the hook sets them.
-    * Changed rows: each group whose columns changed is stamped "now", and
-      on any change ``updated_at`` moves at least one second past its previous value, so a
-      save can never land at or behind a pull cursor that already saw the
-      row (a re-stamp may sit ahead of wall time, or a second save may fall
-      in the same second as the first).
+    * Changed rows: ``updated_at`` and the stamp of each group whose columns
+      changed move to :func:`next_stamp` — "now", but at least one second
+      past the previous ``updated_at``. A save then never lands at or behind
+      a pull cursor or a phone's conflict base that already saw the row (a
+      re-stamp may sit ahead of wall time, or two saves may share a second).
 
     A value the caller set explicitly in this flush is left alone: the sync
     push stamps a group the phone won with the phone's own edit time.
@@ -81,21 +95,17 @@ def _stamp_changed_groups(session: Session, _ctx: Any, _instances: Any) -> None:
                 setattr(obj, stamp_column(group), func.now())
     for obj in session.dirty:
         groups = FIELD_GROUPS.get(getattr(obj, "__tablename__", ""))
-        if not groups:
+        if not groups or not session.is_modified(obj, include_collections=False):
             continue
         attrs = inspect(obj).attrs
+        previous = attrs["updated_at"].loaded_value
+        stamp = next_stamp(previous) if isinstance(previous, datetime) else func.now()
         for group, columns in groups.items():
             # A group may list a field the model lacks (entries have no
             # is_pinned) — skip those.
             if not any(c in attrs and attrs[c].history.has_changes() for c in columns):
                 continue
             if not attrs[stamp_column(group)].history.has_changes():
-                setattr(obj, stamp_column(group), func.now())
-        modified = session.is_modified(obj, include_collections=False)
-        if modified and not attrs["updated_at"].history.has_changes():
-            previous = attrs["updated_at"].loaded_value
-            if isinstance(previous, datetime):
-                obj.updated_at = func.max(
-                    func.datetime("now"),
-                    func.datetime(previous.isoformat(sep=" ")[:19], "+1 second"),
-                )
+                setattr(obj, stamp_column(group), stamp)
+        if not attrs["updated_at"].history.has_changes():
+            obj.updated_at = stamp

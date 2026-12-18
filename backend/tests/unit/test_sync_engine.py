@@ -711,3 +711,68 @@ async def test_rows_created_after_an_upgrade_get_stamps(db_session):
     await db_session.commit()
     await db_session.refresh(note)
     assert note.sync_content_at and note.sync_meta_at and note.sync_flags_at
+
+
+async def test_desktop_edit_after_a_future_restamp_still_counts_as_a_change(db_session):
+    """A row re-stamped ahead of wall time hands the phone that stamp as its
+    base. A desktop edit made before wall time catches up must still stamp
+    its group past that base, so an older phone edit can't overwrite it."""
+    from datetime import datetime
+
+    entry = await _note_entry_fixture(db_session)
+    future = datetime(2099, 1, 1)
+    entry.updated_at = entry.sync_content_at = future
+    await db_session.commit()
+
+    entry.body = "desktop edit"
+    await db_session.commit()
+    await db_session.refresh(entry)
+    assert entry.sync_content_at > future
+    assert entry.updated_at > future
+
+    op = {
+        **_stale_edit(entry.uuid, "2026-06-01 00:00:00"),
+        "base_updated_at": "2099-01-01 00:00:00",
+    }
+    results = await sync_service.push(db_session, [op])
+    assert results[0]["status"] == "superseded"
+    await db_session.refresh(entry)
+    assert entry.body == "desktop edit"
+
+
+async def test_bulk_writes_move_updated_at_past_a_future_stamp(db_session, client):
+    """The deduplicate soft-delete and the title backfill are bulk UPDATEs;
+    they too must move updated_at forward, never back to wall time."""
+    from datetime import date, datetime
+
+    from app.models.entry import Entry
+
+    future = datetime(2099, 1, 1)
+    a = Entry(uuid="dup-a", entry_date=date(2026, 12, 1), title="same", body="same body")
+    b = Entry(uuid="dup-b", entry_date=date(2026, 12, 1), title="same", body="same body")
+    untitled = Entry(uuid="untitled", entry_date=date(2026, 12, 2), title="", body="A first line")
+    db_session.add_all([a, b, untitled])
+    await db_session.flush()
+    for row in (a, b, untitled):
+        row.updated_at = future
+    await db_session.commit()
+
+    r = await client.post("/api/v1/entries/deduplicate")
+    assert r.status_code == 200, r.text
+    r = await client.post("/api/v1/entries/backfill-titles", params={"dry_run": False})
+    assert r.status_code == 200, r.text
+
+    db_session.expire_all()
+    rows = (
+        (
+            await db_session.execute(
+                select(Entry).where(Entry.uuid.in_(["dup-a", "dup-b", "untitled"]))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    deleted = [row for row in rows if row.is_deleted]
+    assert deleted and all(row.updated_at > future for row in deleted)
+    titled = next(row for row in rows if row.uuid == "untitled")
+    assert titled.title and titled.updated_at > future and titled.sync_meta_at > future

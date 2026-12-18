@@ -148,9 +148,10 @@ Conflict policy (PRD §5.2):
   flush hook on every write (bulk writers stamp by hand). A group the phone
   wins is stamped with the op's `edited_at`, so a retry after a lost answer
   is judged against the phone's own edit, not taken for a newer desktop
-  edit. The same hook moves `updated_at` at least one second past its
-  previous value on every save, so no save lands at or behind a pull
-  cursor. If the row changed since the op's base:
+  edit. Every write (the hook, and each bulk UPDATE by hand) moves
+  `updated_at` and the changed groups' stamps to `max(now, previous
+  updated_at + 1s)`, so no save lands at or behind a pull cursor or a
+  phone's conflict base, even after a re-stamp ahead of wall time. If the row changed since the op's base:
   * the desktop didn't touch the op's group since the base → the op
     applies;
   * both sides changed the group → **the most recent edit wins**: the op's
