@@ -21,6 +21,7 @@ vi.mock('../../api/notes', () => ({
     mediaFileUrl: vi.fn(() => ''),
     backlinks: vi.fn(async () => []),
     exportPageMarkdown: vi.fn(),
+    encrypt: vi.fn(async () => ({ id: 1, is_encrypted: true })),
   },
 }))
 // Setup calls aiStatus() and the media list — mock so the test never emits
@@ -209,6 +210,55 @@ describe('NoteEditor mount', () => {
     expect(wrapper.text()).not.toContain('ciphertext-page')
     const add = wrapper.find('button[aria-label="Add page"]')
     expect(add.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('saves pending edits before locking, then drops the note’s drafts', async () => {
+    const { default: NoteEditor } = await import('./NoteEditor.vue')
+    const { notesApi } = await import('../../api/notes')
+    const { useNotesStore } = await import('../../stores/notes')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const order: string[] = []
+    const store = useNotesStore()
+    vi.spyOn(store, 'updateNote').mockImplementation(async () => {
+      order.push('save')
+      return undefined as never
+    })
+    vi.mocked(notesApi.encrypt).mockImplementation(async () => {
+      order.push('encrypt')
+      return { id: 1, is_encrypted: true } as never
+    })
+    localStorage.setItem(
+      'lifelogr-note-drafts',
+      JSON.stringify({
+        '1:main': { noteId: 1, pageId: null, title: 'x', body: 'draft', savedAt: Date.now() },
+      }),
+    )
+
+    const wrapper = mount(NoteEditor, {
+      props: { note: makeNote(), folders: [], allTags: [] },
+      global: {
+        plugins: [pinia],
+        stubs: {
+          AiDrawerPanel: true,
+          SnipOverlay: true,
+          WebClipModal: true,
+          MediaViewer: true,
+          Teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as {
+      title: string
+      lockNote: (p: string) => Promise<unknown>
+    }
+    vm.title = 'Edited before locking'
+    await vm.lockNote('pw')
+
+    expect(order).toEqual(['save', 'encrypt'])
+    expect(JSON.parse(localStorage.getItem('lifelogr-note-drafts') ?? '{}')).toEqual({})
     wrapper.unmount()
   })
 })

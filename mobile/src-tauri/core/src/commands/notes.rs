@@ -1027,8 +1027,8 @@ pub fn folders_delete(store: &Store, args: &Value) -> CmdResult {
     )
     .map_err(WireError::from)?;
     tx.execute(
-        "UPDATE note_folders SET parent_id = (SELECT parent_id FROM note_folders WHERE id = ?1) \
-         WHERE parent_id = ?1",
+        "UPDATE note_folders SET parent_id = (SELECT parent_id FROM note_folders WHERE id = ?1), \
+         updated_at = CURRENT_TIMESTAMP WHERE parent_id = ?1",
         [id],
     )
     .map_err(WireError::from)?;
@@ -1221,6 +1221,13 @@ pub fn pages_delete(store: &Store, args: &Value) -> CmdResult {
             .map_err(WireError::from)?;
         if !ok {
             return Err(WireError::not_found("Page not found"));
+        }
+        if get_note_row(conn, note_id, false)?.is_some_and(|n| n.is_encrypted) {
+            // Pages have no trash: deleting one nobody can read loses it for
+            // good. Same rule as the desktop.
+            return Err(WireError::conflict(
+                "Unlock the note before deleting its pages.",
+            ));
         }
         conn.execute("DELETE FROM note_pages WHERE id = ?1", [page_id])
             .map_err(WireError::from)?;

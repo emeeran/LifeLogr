@@ -16,7 +16,7 @@ from app.models.embedding import NoteEmbedding
 from app.models.entry import Entry
 from app.models.note import Note, NotePage
 from app.services.entry_service import get_entry_or_raise
-from app.services.note_service import get_note_or_raise
+from app.services.note_service import get_note_or_raise, lock_note_pages
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,19 @@ _KDF_V2_PREFIX = "v2:"
 _SCRYPT_N = 1 << 15
 _SCRYPT_R = 8
 _SCRYPT_P = 1
+
+
+def looks_like_ciphertext(value: str | None) -> bool:
+    """True if *value* has the shape of an encrypted body: strict base64 of at
+    least nonce + GCM tag. Plaintext (pages of notes locked before page
+    encryption, ordinary note text) fails this; a damaged token passes it."""
+    if not value:
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        return False
+    return len(raw) >= _NONCE_SIZE + 16
 
 
 class EncryptionService:
@@ -180,8 +193,16 @@ class EncryptionService:
     # ── Notes ──────────────────────────────────────────────────────────────
 
     async def _note_pages(self, note_id: int) -> list[NotePage]:
+        # populate_existing: inside the write lock, read the committed bodies,
+        # not whatever an earlier read left in the identity map.
         return list(
-            (await self.db.execute(select(NotePage).where(NotePage.note_id == note_id)))
+            (
+                await self.db.execute(
+                    select(NotePage)
+                    .where(NotePage.note_id == note_id)
+                    .execution_options(populate_existing=True)
+                )
+            )
             .scalars()
             .all()
         )
@@ -189,10 +210,11 @@ class EncryptionService:
     async def encrypt_note(self, note_id: int, passphrase: str) -> Note:
         """Encrypt a note's body and every page body in-place, with one key.
 
-        Titles (the note's and its pages') stay readable, like entries. Pages
-        used to be left in plaintext, so a locked note's tabs were still
-        readable and editable; the note service now also refuses page writes
-        while the note is locked.
+        Titles (the note's and its pages') stay readable, like entries. The
+        slow KDF runs first; then the write lock is taken (see
+        ``lock_note_pages``) and the note and its pages are re-read under it,
+        so an autosave or new page that lands while locking is either already
+        committed and encrypted here, or refused afterwards as "locked".
         """
         note = await get_note_or_raise(self.db, note_id)
         if note.is_encrypted:
@@ -200,6 +222,11 @@ class EncryptionService:
         salt = os.urandom(_SALT_SIZE)
         # KDF + AES off the event loop — see encrypt_entry.
         key = await asyncio.to_thread(self._derive_key_scrypt, passphrase, salt)
+        await lock_note_pages(self.db)
+        await self.db.refresh(note)
+        if note.is_encrypted:
+            await self.db.rollback()
+            raise ValueError("Note is already encrypted")
         note.body = await asyncio.to_thread(self._encrypt, note.body.encode(), key)
         for page in await self._note_pages(note.id):
             page.body = await asyncio.to_thread(self._encrypt, (page.body or "").encode(), key)
@@ -216,12 +243,13 @@ class EncryptionService:
         return note
 
     async def decrypt_note(self, note_id: int, passphrase: str) -> Note:
-        """Decrypt a note's body and its pages in-place.
+        """Decrypt a note's body and its pages in-place, all or nothing.
 
-        The body is decrypted first, so a wrong passphrase fails before any
-        page is touched. After that a page that will not decrypt is one
-        locked before pages were encrypted (its body is still plaintext), so
-        it is left as it is rather than failing the unlock.
+        Everything is decrypted before anything is written. A wrong passphrase
+        fails on the body. A page that won't decrypt is either one locked
+        before pages were encrypted (still plaintext: left as is) or a
+        damaged token, which fails the unlock and leaves the note locked, so
+        its salt and state are never thrown away with the page unreadable.
         """
         note = await get_note_or_raise(self.db, note_id)
         if not note.is_encrypted:
@@ -229,16 +257,35 @@ class EncryptionService:
         key = await asyncio.to_thread(
             self._derive_key_for_decrypt, passphrase, note.encryption_salt
         )
-        note.body = (await asyncio.to_thread(self._decrypt, note.body, key)).decode()
-        for page in await self._note_pages(note.id):
-            try:
-                page.body = (await asyncio.to_thread(self._decrypt, page.body, key)).decode()
-            except ValueError:
-                logger.info(
-                    "Page %d of note %d was not encrypted (locked before page encryption)",
-                    page.id,
-                    note.id,
-                )
+        await lock_note_pages(self.db)
+        await self.db.refresh(note)
+        try:
+            if not note.is_encrypted:
+                raise ValueError("Note is not encrypted")
+            body = (await asyncio.to_thread(self._decrypt, note.body, key)).decode()
+            plain: list[tuple[NotePage, str]] = []
+            for page in await self._note_pages(note.id):
+                try:
+                    plain.append(
+                        (page, (await asyncio.to_thread(self._decrypt, page.body, key)).decode())
+                    )
+                except ValueError:
+                    if looks_like_ciphertext(page.body):
+                        raise ValueError(
+                            f"Page {page.id} of this note could not be decrypted; "
+                            "the note stays locked."
+                        ) from None
+                    logger.info(
+                        "Page %d of note %d was not encrypted (locked before page encryption)",
+                        page.id,
+                        note.id,
+                    )
+        except ValueError:
+            await self.db.rollback()
+            raise
+        note.body = body
+        for page, text_ in plain:
+            page.body = text_
         note.encryption_salt = None
         note.is_encrypted = False
         note.encrypted_at = None

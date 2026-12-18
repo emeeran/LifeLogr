@@ -133,3 +133,70 @@ async def test_boot_repair_rehomes_contents_of_already_deleted_notebooks(db_sess
         await db_session.execute(select(NoteFolder).where(NoteFolder.id == orphan_id))
     ).scalar_one()
     assert folder.parent_id == live_id
+
+
+async def test_boot_repair_climbs_any_depth_and_survives_a_deleted_cycle(db_session):
+    """No pass limit: a notebook under 150 deleted ancestors reaches the live
+    root, and one under a cycle of deleted notebooks goes to the top level."""
+    from sqlalchemy import select, update
+
+    from app.core.database import _repair_deleted_notebook_contents
+    from app.models.note import NoteFolder
+
+    root = NoteFolder(name="Root")
+    db_session.add(root)
+    await db_session.flush()
+    parent_id = root.id
+    for i in range(150):
+        f = NoteFolder(name=f"gone{i}", parent_id=parent_id, is_deleted=True)
+        db_session.add(f)
+        await db_session.flush()
+        parent_id = f.id
+    deep = NoteFolder(name="Deep", parent_id=parent_id)
+    a = NoteFolder(name="CycA", is_deleted=True)
+    b = NoteFolder(name="CycB", is_deleted=True)
+    db_session.add_all([deep, a, b])
+    await db_session.flush()
+    await db_session.execute(update(NoteFolder).where(NoteFolder.id == a.id).values(parent_id=b.id))
+    await db_session.execute(update(NoteFolder).where(NoteFolder.id == b.id).values(parent_id=a.id))
+    in_cycle = NoteFolder(name="InCycle", parent_id=a.id)
+    db_session.add(in_cycle)
+    await db_session.commit()
+    root_id, deep_id, cyc_id = root.id, deep.id, in_cycle.id
+
+    async with db_session.bind.begin() as conn:
+        await _repair_deleted_notebook_contents(conn)
+
+    db_session.expire_all()
+    got = {
+        f.id: f.parent_id
+        for f in (await db_session.execute(select(NoteFolder))).scalars()
+        if f.id in (deep_id, cyc_id)
+    }
+    assert got == {deep_id: root_id, cyc_id: None}
+
+
+
+async def test_cannot_file_into_a_deleted_notebook(db_session):
+    """A stale client can't re-attach notes or notebooks to a deleted
+    notebook after its delete swept them out."""
+    import pytest
+
+    from app.core.exceptions import NotFoundError
+    from app.schemas.note import NoteCreate, NoteUpdate
+
+    svc = NoteService(db_session)
+    gone = await svc.create_folder(NoteFolderCreate(name="Gone"))
+    other = await svc.create_folder(NoteFolderCreate(name="Other"))
+    note = await svc.create(NoteCreate(title="n"))
+    gone_id, other_id, note_id = gone.id, other.id, note.id
+    await svc.soft_delete_folder(gone_id)
+
+    with pytest.raises(NotFoundError):
+        await svc.create(NoteCreate(title="x", folder_id=gone_id))
+    with pytest.raises(NotFoundError):
+        await svc.update(note_id, NoteUpdate(folder_id=gone_id))
+    with pytest.raises(NotFoundError):
+        await svc.create_folder(NoteFolderCreate(name="Kid", parent_id=gone_id))
+    with pytest.raises(NotFoundError):
+        await svc.update_folder(other_id, NoteFolderUpdate(parent_id=gone_id))

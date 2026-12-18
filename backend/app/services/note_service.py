@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 from sqlalchemy.sql.expression import Select as Select
@@ -36,6 +36,27 @@ def _escape_like(value: str) -> str:
         value.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
         .replace("%", _LIKE_ESCAPE + "%")
         .replace("_", _LIKE_ESCAPE + "_")
+    )
+
+
+async def lock_note_pages(db: AsyncSession) -> None:
+    """Take SQLite's write lock for the rest of this transaction.
+
+    Reads run outside a transaction until the first write, so "is the note
+    locked?" checked with a plain read can race a concurrent lock/unlock (an
+    autosave landing while the user locks the note). A zero-row UPDATE opens
+    the write transaction without touching any row or firing any trigger;
+    from then on no other writer can commit, so a check made after it holds
+    until this transaction commits. Used by page writes and by note
+    encryption, which therefore serialize against each other.
+    """
+    await db.execute(text("UPDATE note_pages SET id = id WHERE 0"))
+
+
+async def note_is_encrypted(db: AsyncSession, note_id: int) -> bool:
+    """Fresh read of the note's lock flag (bypasses the identity map)."""
+    return bool(
+        (await db.execute(select(Note.is_encrypted).where(Note.id == note_id))).scalar_one()
     )
 
 
@@ -109,6 +130,8 @@ class NoteService:
         if data.parent_note_id is not None:
             parent = await get_note_or_raise(self.db, data.parent_note_id)
             folder_id = parent.folder_id
+        elif folder_id is not None:
+            await self._get_folder(folder_id)  # 404 for a deleted notebook
         note = Note(
             title=data.title,
             body=data.body,
@@ -192,6 +215,8 @@ class NoteService:
         if data.clear_folder:
             note.folder_id = None
         elif data.folder_id is not None:
+            if data.folder_id != note.folder_id:
+                await self._get_folder(data.folder_id)  # 404 for a deleted notebook
             note.folder_id = data.folder_id
         # Nesting. clear_parent_note wins if both are set; a no-op cycle guard
         # keeps the tree acyclic (can't nest a note under itself or one of its
@@ -333,10 +358,12 @@ class NoteService:
 
     async def create_page(self, note_id: int, data: NotePageCreate) -> NotePage:
         """Append a new page tab to a note (sort_order = current max + 1)."""
-        note = await self.get(note_id)  # raises NotFoundError if the note doesn't exist
-        if note.is_encrypted:
+        await self.get(note_id)  # raises NotFoundError if the note doesn't exist
+        await lock_note_pages(self.db)
+        if await note_is_encrypted(self.db, note_id):
             # Locking encrypts every page with the note's passphrase; a page
             # added now would sit in plaintext inside a locked note.
+            await self.db.rollback()
             raise ConflictError("Unlock the note before adding pages.")
         max_order = (
             await self.db.execute(
@@ -361,10 +388,11 @@ class NoteService:
         """Patch the mutable fields of one page (scoped to its note)."""
         page = await self._get_page(note_id, page_id)
         if data.body is not None:
-            note = await self.get(note_id)
-            if note.is_encrypted:
+            await lock_note_pages(self.db)
+            if await note_is_encrypted(self.db, note_id):
                 # The stored body is ciphertext; a plaintext write would both
                 # leak and corrupt it. Titles stay editable, like the note's.
+                await self.db.rollback()
                 raise ConflictError("Unlock the note before editing its pages.")
         if data.title is not None:
             page.title = data.title
@@ -381,6 +409,12 @@ class NoteService:
     async def delete_page(self, note_id: int, page_id: int) -> None:
         """Hard-delete a page row (pages have no trash; the note keeps its other pages)."""
         page = await self._get_page(note_id, page_id)
+        await lock_note_pages(self.db)
+        if await note_is_encrypted(self.db, note_id):
+            # Pages have no trash: deleting one the user can't read would lose
+            # it for good. Unlock first, as for adding or editing pages.
+            await self.db.rollback()
+            raise ConflictError("Unlock the note before deleting its pages.")
         await self.db.delete(page)
         await self.db.commit()
 
@@ -554,6 +588,8 @@ class NoteService:
 
     async def create_folder(self, data: NoteFolderCreate) -> NoteFolder:
         """Create a folder, optionally nested under ``parent_id`` (acyclic guard)."""
+        if data.parent_id is not None:
+            await self._get_folder(data.parent_id)  # 404 for a deleted notebook
         folder = NoteFolder(
             name=data.name,
             parent_id=data.parent_id,
@@ -582,6 +618,8 @@ class NoteService:
         elif data.parent_id is not None and not await self._would_create_cycle(
             folder_id, data.parent_id
         ):
+            if data.parent_id != folder.parent_id:
+                await self._get_folder(data.parent_id)  # 404 for a deleted notebook
             folder.parent_id = data.parent_id
         await self.db.commit()
         await self.db.refresh(folder)

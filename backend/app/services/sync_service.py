@@ -1054,6 +1054,30 @@ _FIELD_GROUPS = {
 _DATE_COLUMNS = {"entries": {"entry_date"}}
 
 
+async def _changes_note_lock_with_pages(db: AsyncSession, note: Any, data: dict[str, Any]) -> bool:
+    """Would this pushed note change lock or unlock a note that has pages?
+
+    A phone lock/unlock arrives as two ops: the body (ciphertext on lock,
+    plaintext on unlock) and the ``is_encrypted`` flag. Either half alone
+    would leave the note inconsistent, so both are caught: a flag toggle, or a
+    body whose shape (ciphertext or not) disagrees with the desktop's state.
+    """
+    from app.services.encryption_service import looks_like_ciphertext
+
+    locked = bool(note.is_encrypted)
+    toggles = "is_encrypted" in data and bool(data["is_encrypted"]) != locked
+    body = data.get("body")
+    reshapes = isinstance(body, str) and looks_like_ciphertext(body) != locked
+    if not (toggles or reshapes):
+        return False
+    pages = (
+        await db.execute(
+            select(func.count()).select_from(NotePage).where(NotePage.note_id == note.id)
+        )
+    ).scalar_one()
+    return bool(pages)
+
+
 async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Apply phone-side changes; per-field-group LWW with merge markers.
 
@@ -1142,6 +1166,16 @@ async def push(db: AsyncSession, changes_in: list[dict[str, Any]]) -> list[dict[
                     "desktop": {"id": row.id},
                 }
             )
+            continue
+        if entity == "notes" and await _changes_note_lock_with_pages(db, row, data):
+            # Pages are encrypted with their note on the desktop, but the phone
+            # can't push page changes, so a phone lock/unlock of a note with
+            # pages would leave plaintext pages in a locked note or ciphertext
+            # pages in an unlocked one. Newer phones refuse it locally; for
+            # older ones the desktop wins the group, and the row is re-stamped
+            # so the phone's next pull takes the desktop's state back.
+            row.updated_at = func.now()
+            results.append({"uuid": uuid_, "status": "conflict", "desktop": {"id": row.id}})
             continue
         group_fields = _FIELD_GROUPS[entity].get(field_group or "")
         update_allowed: set[str] = set(group_fields) if group_fields else set()

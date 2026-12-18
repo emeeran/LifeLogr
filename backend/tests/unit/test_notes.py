@@ -154,6 +154,9 @@ class TestNoteEncryption:
         # Renaming a tab is still fine.
         r = await client.patch(f"{base}/pages/{page['id']}", json={"title": "Renamed"})
         assert r.status_code == 200
+        # Pages have no trash: one nobody can read isn't deleted.
+        r = await client.delete(f"{base}/pages/{page['id']}")
+        assert r.status_code == 409
 
         r = await client.post(f"{base}/encryption/decrypt", json={"passphrase": "pw123"})
         assert r.status_code == 200
@@ -187,6 +190,35 @@ class TestNoteEncryption:
         unlocked = (await client.get(base)).json()
         assert unlocked["body"] == "old main"
         assert [p["body"] for p in unlocked["pages"]] == ["plain page"]
+
+    async def test_unlock_with_a_damaged_page_keeps_the_note_locked(
+        self, client: AsyncClient, db_session
+    ):
+        """A page whose ciphertext won't decrypt (damaged, tampered) must fail
+        the unlock and leave the note locked with its salt, not be mistaken
+        for an old plaintext page and thrown away with the lock state."""
+        import base64
+
+        from sqlalchemy import update
+
+        from app.models.note import NotePage
+
+        note = await _create_note(client, title="T", body="main")
+        base = f"/api/v1/notes/{note['id']}"
+        page = (await client.post(f"{base}/pages", json={"body": "page"})).json()
+        await client.post(f"{base}/encryption/encrypt", json={"passphrase": "pw"})
+        damaged = base64.b64encode(b"x" * 60).decode()  # token-shaped, wrong tag
+        await db_session.execute(
+            update(NotePage).where(NotePage.id == page["id"]).values(body=damaged)
+        )
+        await db_session.commit()
+
+        r = await client.post(f"{base}/encryption/decrypt", json={"passphrase": "pw"})
+        assert r.status_code == 400
+        after = (await client.get(base)).json()
+        assert after["is_encrypted"] is True
+        assert after["body"] != "main"
+        assert [p["body"] for p in after["pages"]] == [damaged]
 
     async def test_encrypt_already_encrypted_errors(self, client: AsyncClient):
         note = await _create_note(client, body="x")

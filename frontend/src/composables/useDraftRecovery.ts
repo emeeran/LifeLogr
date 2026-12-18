@@ -96,6 +96,21 @@ function writeAll(all: Record<string, NoteDraft>) {
   }
 }
 
+/** Drop every mirrored draft of one note (Main and all pages). Called when
+ *  the note is locked: its text is ciphertext on disk from then on, so a
+ *  plaintext copy must not outlive the lock in localStorage. */
+export function clearNoteDrafts(noteId: number) {
+  const all = readAll()
+  let changed = false
+  for (const [k, d] of Object.entries(all)) {
+    if (d.noteId === noteId) {
+      delete all[k]
+      changed = true
+    }
+  }
+  if (changed) writeAll(all)
+}
+
 export function useDraftRecovery(opts: DraftRecoveryOptions) {
   // Set on mount when a stored draft differs from the persisted note — the
   // editor renders its restore/discard prompt for it.

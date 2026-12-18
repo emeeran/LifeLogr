@@ -51,7 +51,7 @@ import { compressPhoto } from '../../utils/compressImage'
 import { useResizableMedia } from '../../composables/useResizableMedia'
 import { useTauriDragDrop } from '../../composables/useTauriDragDrop'
 import { useRichTextEditor } from '../../composables/useRichTextEditor'
-import { useDraftRecovery } from '../../composables/useDraftRecovery'
+import { clearNoteDrafts, useDraftRecovery } from '../../composables/useDraftRecovery'
 import { useInlineWikiLinks } from '../../composables/useInlineWikiLinks'
 import { deriveTitle } from '../../utils/autoTitle'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
@@ -233,6 +233,11 @@ const drafts = useDraftRecovery({
     textarea.value?.focus()
   },
 })
+// However the note got locked (here, or by a sync), drop any plaintext
+// drafts of it — Main and every page — from localStorage.
+watch(bodyLocked, (locked) => {
+  if (locked) clearNoteDrafts(props.note.id)
+})
 const draftPrompt = computed(() => {
   const d = drafts.pendingDraft.value
   if (!d) return null
@@ -331,7 +336,9 @@ const autosaveMs = computed(() => {
 })
 function scheduleAutosave() {
   if (!autosaveEnabled.value || !isDirty.value) return
-  if (bodyLocked.value) return
+  // A locked note's body can't be saved (it is ciphertext); a page-title-only
+  // change still can.
+  if (bodyLocked.value && body.value !== loadedBody.value) return
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => {
     saveTimer = null
@@ -466,6 +473,16 @@ async function doSave(opts: { auto?: boolean } = {}): Promise<void> {
     inflight = null
   }
   if (isDirty.value && !saveFailed.value) scheduleAutosave()
+}
+
+// Lock: save pending edits first, so what gets encrypted is what is on screen
+// (the server encrypts the stored text). A failed save aborts the lock.
+async function lockNote(passphrase: string) {
+  await saveNow()
+  if (isDirty.value) throw new Error('Save your changes before locking the note.')
+  const res = await notesApi.encrypt(props.note.id, passphrase)
+  clearNoteDrafts(props.note.id)
+  return res
 }
 
 async function saveNow() {
@@ -1261,7 +1278,7 @@ onBeforeUnmount(() => {
     clearTimeout(saveTimer)
     saveTimer = null
   }
-  if (autosaveEnabled.value && isDirty.value && !bodyLocked.value) {
+  if (autosaveEnabled.value && isDirty.value && !(bodyLocked.value && body.value !== loadedBody.value)) {
     void doSave()
   }
 })
@@ -1304,7 +1321,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
         v-model="title"
         :placeholder="isMain ? 'Untitled note' : 'Page title'"
         :aria-label="isMain ? 'Note title' : 'Page title'"
-        :disabled="bodyLocked"
+        :disabled="isMain && note.is_encrypted"
         class="title-input"
         @input="onTitleInput"
       />
@@ -1323,7 +1340,7 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
         entity-label="note"
         scope-note="Encrypts the note's text only — attached images, audio, and video stay as-is on disk."
         :check-status="() => notesApi.encryptionStatus(note.id)"
-        :encrypt="(p) => notesApi.encrypt(note.id, p)"
+        :encrypt="lockNote"
         :decrypt="(p) => notesApi.decrypt(note.id, p)"
         @change="onEncryptionChange"
       />

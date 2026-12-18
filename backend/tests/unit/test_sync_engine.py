@@ -350,3 +350,46 @@ def _later_dt(current):
     return current + timedelta(seconds=1)
 
 
+
+
+async def test_phone_cannot_lock_or_unlock_a_note_with_pages(db_session):
+    """An older phone locks/unlocks by pushing the body and the is_encrypted
+    flag, but can't push pages. For a note with pages both halves answer
+    "conflict" (desktop wins, row re-stamped for the next pull), so the
+    desktop never ends up locked with plaintext pages or unlocked with
+    ciphertext ones. Notes without pages still lock from the phone."""
+    import base64
+    from datetime import datetime
+
+    from app.models.note import NotePage
+
+    token = base64.b64encode(b"n" * 12 + b"c" * 40).decode()  # ciphertext-shaped
+    old = datetime(2000, 1, 1)
+    paged = Note(title="paged", body="plain", uuid="paged-uuid", updated_at=old)
+    bare = Note(title="bare", body="plain", uuid="bare-uuid", updated_at=old)
+    db_session.add_all([paged, bare])
+    await db_session.flush()
+    db_session.add(NotePage(note_id=paged.id, title="t", body="page", sort_order=0))
+    await db_session.commit()
+
+    def lock_ops(uuid: str) -> list[dict]:
+        base = "2026-12-30 00:00:00"  # newer than the desktop: no plain conflict
+        return [
+            {"entity": "notes", "op": "update", "uuid": uuid, "field_group": "content",
+             "base_updated_at": base, "data": {"body": token}},
+            {"entity": "notes", "op": "update", "uuid": uuid, "field_group": "flags",
+             "base_updated_at": base, "data": {"is_encrypted": True}},
+        ]
+
+    results = await sync_service.push(db_session, lock_ops("paged-uuid"))
+    await db_session.commit()
+    assert [r["status"] for r in results] == ["conflict", "conflict"]
+    await db_session.refresh(paged)
+    assert paged.body == "plain" and not paged.is_encrypted
+    assert paged.updated_at > old, "re-stamped so the phone pulls it back"
+
+    results = await sync_service.push(db_session, lock_ops("bare-uuid"))
+    await db_session.commit()
+    assert [r["status"] for r in results] == ["applied", "applied"]
+    await db_session.refresh(bare)
+    assert bare.body == token and bare.is_encrypted

@@ -541,8 +541,8 @@ memory-hard **scrypt** KDF, per-item salt).
 
 - **Encrypt** an entry or note from its editor controls — set a passphrase.
 - Locking a note also encrypts every **page** tab with the same passphrase (page titles
-  stay readable, like the note's title). While it is locked you can't add pages or
-  edit page text; unlock it first. A note with pages can be locked or unlocked on the
+  stay readable, like the note's title). While it is locked you can rename page tabs
+  but not add, edit or delete pages; unlock it first. A note with pages can be locked or unlocked on the
   desktop only — the phone shows its pages as locked. Notes locked by an older version kept
   their pages readable: unlock and lock them again to protect the pages.
 - A **lock icon** shows it's encrypted; the body is ciphertext at rest.

@@ -1512,4 +1512,11 @@ fn locked_note_refuses_plaintext_page_writes() {
         json!({ "noteId": nid, "pageId": pid, "payload": { "title": "Renamed" } }),
     )
     .expect("renaming a tab is still fine");
+    let err = cmd(
+        &store,
+        "notes_pages_delete",
+        json!({ "noteId": nid, "pageId": pid }),
+    )
+    .unwrap_err();
+    assert_eq!(err.status, 409, "a page nobody can read is not deleted");
 }

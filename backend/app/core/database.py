@@ -975,36 +975,47 @@ async def _repair_deleted_notebook_contents(conn: Any) -> None:
     what ``NoteService.soft_delete_folder`` now does at delete time: notes go
     to Unfiled, live sub-notebooks move up to the nearest live ancestor.
 
-    Idempotent: once healed, both UPDATEs match zero rows. ``updated_at`` is
-    bumped so a paired phone pulls the moved rows. The reparent repeats to
-    climb chains of deleted notebooks; the bound stops a corrupt cycle of
-    deleted folders from looping forever.
+    Idempotent: once healed, nothing matches. ``updated_at`` is bumped so a
+    paired phone pulls the moved rows. Each stranded notebook's nearest live
+    ancestor is resolved in Python over the folder table (one row per
+    notebook, so small): any depth of deleted ancestors is climbed, and a
+    corrupt cycle among them is cut by a visited set (the notebook then goes
+    to the top level).
     """
-    deleted = "SELECT id FROM note_folders WHERE is_deleted = 1"
     notes = await conn.execute(
         text(
-            "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP "  # noqa: S608
-            f"WHERE folder_id IN ({deleted})"
+            "UPDATE notes SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP "
+            "WHERE folder_id IN (SELECT id FROM note_folders WHERE is_deleted = 1)"
         )
     )
-    moved_folders = 0
-    for _ in range(100):
-        res = await conn.execute(
+    rows = (
+        await conn.execute(text("SELECT id, parent_id, is_deleted FROM note_folders"))
+    ).fetchall()
+    parent_of = {r.id: r.parent_id for r in rows}
+    deleted = {r.id for r in rows if r.is_deleted}
+    moves: list[tuple[int, int | None]] = []
+    for r in rows:
+        if r.is_deleted or r.parent_id not in deleted:
+            continue
+        cur: int | None = r.parent_id
+        seen: set[int] = set()
+        while cur is not None and cur in deleted and cur not in seen:
+            seen.add(cur)
+            cur = parent_of.get(cur)
+        moves.append((r.id, None if cur is None or cur in deleted else cur))
+    for folder_id, new_parent in moves:
+        await conn.execute(
             text(
-                "UPDATE note_folders SET parent_id = ("  # noqa: S608
-                "SELECT p.parent_id FROM note_folders p WHERE p.id = note_folders.parent_id"
-                "), updated_at = CURRENT_TIMESTAMP "
-                f"WHERE is_deleted = 0 AND parent_id IN ({deleted})"
-            )
+                "UPDATE note_folders SET parent_id = :p, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = :id"
+            ),
+            {"p": new_parent, "id": folder_id},
         )
-        if not res.rowcount:
-            break
-        moved_folders += res.rowcount
-    if notes.rowcount or moved_folders:
+    if notes.rowcount or moves:
         logger.info(
-            "Re-homed %d note(s) and made %d notebook move(s) out of deleted notebooks.",
+            "Re-homed %d note(s) and %d notebook(s) out of deleted notebooks.",
             notes.rowcount,
-            moved_folders,
+            len(moves),
         )
 
 
