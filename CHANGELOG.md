@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.30.0] — 2026-12-18
+
 ### Changed
 - **Phone sync: the most recent edit wins.** When the phone and the desktop
   both change the same part of an entry or note between syncs, the newer edit
