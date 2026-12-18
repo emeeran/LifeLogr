@@ -171,7 +171,10 @@ describe('NoteCardList colour bands', () => {
     setStyle('band')
     const band = await mountList()
     await flushPromises()
-    expect(band.find('.note-card').classes()).toContain('banded')
+    const card = band.find('.note-card')
+    expect(card.classes()).toContain('banded')
+    // The band's colour comes from --card-tint; without it the band is blank.
+    expect(card.attributes('style')).toContain(`--card-tint: ${ROSE}`)
   })
 })
 
