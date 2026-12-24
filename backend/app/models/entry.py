@@ -53,7 +53,7 @@ class Entry(Base):
     # is the source's own identity — for Diarium that is ``DiaryEntryId``, the
     # .NET tick timestamp, stored as a string because it exceeds JS int safety.
     # ``sync_hash`` is the fingerprint of the text as it stood at the last
-    # import, so a later pull can tell "LifeLogr edited this" from "unchanged"
+    # import, so a later pull can tell "LifeSuvadi edited this" from "unchanged"
     # (Diarium has no LastModified column to compare against).
     external_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
     external_id: Mapped[str | None] = mapped_column(String(32), nullable=True)

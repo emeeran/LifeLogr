@@ -1,6 +1,6 @@
-# LifeLogr — frontend
+# LifeSuvadi — frontend
 
-The Vue 3 + TypeScript + Vite SPA for **LifeLogr**, a versatile, local-first
+The Vue 3 + TypeScript + Vite SPA for **LifeSuvadi**, a versatile, local-first
 journaling and notes app for Linux.
 
 ## Development

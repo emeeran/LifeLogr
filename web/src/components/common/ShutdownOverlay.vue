@@ -71,7 +71,7 @@ async function closeAnyway() {
             Finishing {{ label }}…
           </h2>
           <p class="mt-1 text-xs text-text-secondary">
-            LifeLogr will close as soon as it completes, so the archive is not
+            LifeSuvadi will close as soon as it completes, so the archive is not
             cut off mid-write. This usually takes a few seconds.
           </p>
           <button

@@ -68,7 +68,7 @@ function onResult(
   latest?: string,
 ) {
   if (kind === 'available')
-    emit('toast', 'info', `LifeLogr ${latest} is available`)
+    emit('toast', 'info', `LifeSuvadi ${latest} is available`)
   else if (kind === 'up-to-date')
     emit('toast', 'success', `You're on the latest version`)
   else if (kind === 'offline')
@@ -178,14 +178,14 @@ onMounted(() => {
       >
         <img
           :src="isMobile ? '/logo-teal.png' : '/logo.png'"
-          alt="LifeLogr logo"
+          alt="LifeSuvadi logo"
           class="w-12 h-12 object-contain"
           :class="{ 'logo-mark': !isMobile }"
         />
       </div>
 
       <h2 class="mt-3.5 text-xl font-semibold text-text-primary tracking-tight">
-        LifeLogr
+        LifeSuvadi
       </h2>
       <p class="text-[12px] text-text-secondary mt-0.5">
         Versatile, offline-first journaling for Linux
@@ -249,7 +249,7 @@ onMounted(() => {
   <SettingsSection
     title="Updates"
     :icon="RefreshCw"
-    description="Check for new LifeLogr releases"
+    description="Check for new LifeSuvadi releases"
     setting-key="Updates"
   >
     <SettingRow

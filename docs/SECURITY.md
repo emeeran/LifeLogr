@@ -1,4 +1,4 @@
-# LifeLogr — what is and is not encrypted
+# LifeSuvadi — what is and is not encrypted
 
 Companion to `docs/design/media-encryption.md` (design detail). This is the
 user-facing summary.

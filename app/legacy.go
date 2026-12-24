@@ -31,7 +31,7 @@ func legacy(target *url.URL, native *http.ServeMux) func(http.Handler) http.Hand
 			FlushInterval: -1,
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				slog.Warn("legacy backend unreachable", "method", r.Method, "path", r.URL.Path, "err", err)
-				detail(w, http.StatusBadGateway, "LifeLogr backend is not reachable")
+				detail(w, http.StatusBadGateway, "LifeSuvadi backend is not reachable")
 			},
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

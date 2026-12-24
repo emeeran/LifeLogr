@@ -109,7 +109,7 @@ onMounted(async () => {
   <SettingsSection
     title="What leaves your machine"
     :icon="Shield"
-    description="LifeLogr is versatile and local-first by default. Every surface in this report can send data off your device, and none are on unless you turn them on — the list is whatever your build's backend reports."
+    description="LifeSuvadi is versatile and local-first by default. Every surface in this report can send data off your device, and none are on unless you turn them on — the list is whatever your build's backend reports."
     setting-key="What leaves your machine"
   >
     <!-- Weather auto-fill opt-in (off by default) -->

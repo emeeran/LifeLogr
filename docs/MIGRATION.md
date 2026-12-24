@@ -1,6 +1,6 @@
-# Moving LifeLogr onto groot-go
+# Moving LifeSuvadi onto groot-go
 
-LifeLogr's server is being ported from Python (FastAPI, `backend/`) to Go on
+LifeSuvadi's server is being ported from Python (FastAPI, `backend/`) to Go on
 [groot-go](https://github.com/AshikNesin/groot-go), one area at a time. The
 Vue UI in `web/` stays as it is and is embedded in the Go binary. The Android
 app moves to its own repository on
@@ -12,7 +12,7 @@ Go replacement answers the same requests the same way.
 ## How the two servers run together
 
 ```
-browser ──► lifelogr (Go, BIND_PORT)
+browser ──► lifesuvadi (Go, BIND_PORT)
               ├─ UI               web/dist, embedded in the binary
               ├─ ported routes    answered in Go from DATA_DIR/lifelogr.db
               └─ everything else  forwarded to the Python backend
@@ -32,7 +32,7 @@ browser ──► lifelogr (Go, BIND_PORT)
 
 | Path | What | Owner |
 | --- | --- | --- |
-| `app/`, `cmd/lifelogr/` | LifeLogr's Go server | this repo |
+| `app/`, `cmd/lifesuvadi/` | LifeSuvadi's Go server | this repo |
 | `groot/`, `.groot/`, `groot.mk`, `docs/groot/`, `web/embed.go` | groot-go's kit and sync tool | groot-go (`make groot-sync`) |
 | `web/` | the Vue UI | this repo |
 | `backend/` | the Python backend, shrinking as routes are ported | this repo |
@@ -86,7 +86,7 @@ quarantine), the inline migrations, the FTS5 index, the daily jobs (use
   (shell out, add a Go dependency, or drop) when its area is reached.
 - **Timestamps**: Python stores SQLAlchemy `DATETIME` text; groot stores Unix
   milliseconds. Ported routes read and write the existing text format.
-- **groot's auth, passkeys, MCP and storage** are not wired: LifeLogr is
+- **groot's auth, passkeys, MCP and storage** are not wired: LifeSuvadi is
   single-user on the loopback and its UI has no sign-in page.
 
 ## When the port is complete

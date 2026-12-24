@@ -229,7 +229,7 @@ class ExportService:
         parts = [self._entry_fragment(entry, self._md.render(entry.body)) for entry in entries]
 
         content = "\n".join(parts)
-        return _HTML_TEMPLATE.format(title=html.escape("LifeLogr Export"), content=content)
+        return _HTML_TEMPLATE.format(title=html.escape("LifeSuvadi Export"), content=content)
 
     async def export_html_zip(
         self,
@@ -332,7 +332,7 @@ class ExportService:
                     report("render", entry_index + 1, len(entries))
 
             content = "\n".join(parts)
-            page = _HTML_TEMPLATE.format(title=html.escape("LifeLogr Export"), content=content)
+            page = _HTML_TEMPLATE.format(title=html.escape("LifeSuvadi Export"), content=content)
             zip_file.writestr("website/index.html", page.encode("utf-8"))
         return out_path
 
@@ -365,7 +365,7 @@ class ExportService:
                 if self.page_no() > 1:
                     self.set_font("Helvetica", "I", 8)
                     self.set_text_color(150, 150, 150)
-                    self.cell(0, 10, "LifeLogr Export", align="C")
+                    self.cell(0, 10, "LifeSuvadi Export", align="C")
                     self.ln(5)
 
             def footer(self) -> None:
@@ -529,7 +529,7 @@ def _build_diarium_database_sync(
             # DiaryEntryId, so a later restore into Diarium (which matches its
             # migration import on date/time) and a re-import here (which
             # matches by source identity) update the same rows instead of
-            # duplicating them. Date-derived ids only for LifeLogr-native
+            # duplicating them. Date-derived ids only for LifeSuvadi-native
             # entries — and never allowed to shadow a preserved source id.
             source_id: int | None = None
             if entry.external_source == "diarium" and entry.external_id:
@@ -668,7 +668,7 @@ def _build_diarium_database_sync(
 # each file by md5 and Diarium copies the archive members whose filenames start
 # with that value, so media are written as ``photos/<md5>.<ext>``.
 #
-# Entries are stamped at noon UTC: LifeLogr stores a date, not a time, and noon
+# Entries are stamped at noon UTC: LifeSuvadi stores a date, not a time, and noon
 # cannot roll into the previous/next day when Diarium converts to local time.
 _DAYONE_TIME = "T12:00:00Z"
 _DAYONE_TIMEZONE = "UTC"
@@ -786,7 +786,7 @@ def _build_dayone_zip_sync(entries: list[Entry], report: ProgressReporter = noop
                 blob = src.read_bytes()
                 ext, dayone_type = _dayone_photo_type(media)
                 # Diarium matches archive members by the md5 prefix, so the
-                # digest (not the LifeLogr filename) names the file.
+                # digest (not the LifeSuvadi filename) names the file.
                 digest = hashlib.md5(blob, usedforsecurity=False).hexdigest()
                 member = f"photos/{digest}.{ext}"
                 photo: dict[str, Any] = {
@@ -813,7 +813,7 @@ def _build_dayone_zip_sync(entries: list[Entry], report: ProgressReporter = noop
         document = {
             "metadata": {
                 "version": "1.0",
-                "generator": "LifeLogr",
+                "generator": "LifeSuvadi",
                 "skipped_encrypted": skipped_encrypted,
             },
             "entries": items,
@@ -829,7 +829,7 @@ def _build_dayone_zip_sync(entries: list[Entry], report: ProgressReporter = noop
 # Settings → Database → Migrate from other app, which reads the Daylio export
 # format (columns confirmed both in the Diarium binary's importer strings and
 # the vendor forum): full_date, date, weekday, time, mood, activities,
-# note_title, note. Mood uses Daylio's five words — LifeLogr's "great" maps to
+# note_title, note. Mood uses Daylio's five words — LifeSuvadi's "great" maps to
 # Daylio's "rad" (both are the top of the 5-point scale Diarium rates 1–5).
 _DAYLIO_HEADER = [
     "full_date",
@@ -938,7 +938,7 @@ def build_daylio_csv(entries: list[Entry]) -> bytes:
         if isinstance(ed, str):
             ed = date.fromisoformat(ed[:10])
         created = entry.created_at
-        # Daylio's time is a plain local HH:MM; LifeLogr stores created_at in
+        # Daylio's time is a plain local HH:MM; LifeSuvadi stores created_at in
         # UTC and the entry_date separately, so fall back to midnight rather
         # than inventing a timezone conversion the entry never recorded.
         hhmm = "00:00"

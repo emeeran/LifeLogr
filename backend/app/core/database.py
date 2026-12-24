@@ -614,7 +614,7 @@ _COLUMN_MIGRATIONS = [
     # File-based sync (Diarium .diary pull): the source's own entry identity,
     # the source file's mtime, and the text fingerprint at the last import.
     # Diarium has no LastModified column, so ``sync_hash`` is the only way to
-    # tell an unchanged row from one edited locally in LifeLogr.
+    # tell an unchanged row from one edited locally in LifeSuvadi.
     ("entries", "external_source", "ALTER TABLE entries ADD COLUMN external_source VARCHAR(20)"),
     ("entries", "external_id", "ALTER TABLE entries ADD COLUMN external_id VARCHAR(32)"),
     (
@@ -1028,7 +1028,7 @@ async def _repair_deleted_notebook_contents(conn: Any) -> None:
 async def _migrate_schema(conn: Any) -> None:
     """Add missing columns and indexes to existing tables (idempotent).
 
-    This is the **canonical** desktop/lightweight migration path: LifeLogr runs
+    This is the **canonical** desktop/lightweight migration path: LifeSuvadi runs
     on SQLite in embedded (Tauri sidecar) mode where a single-process startup
     must self-heal its schema without an external tool. Add new columns here as
     ``(table, column, ALTER)`` tuples and new indexes to ``_INDEX_MIGRATIONS``;

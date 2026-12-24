@@ -1,7 +1,7 @@
-# LifeLogr — Agent Context
+# LifeSuvadi — Agent Context
 
 ## Project Purpose
-> LifeLogr is a versatile, local-first **journaling + notes** app for Linux
+> LifeSuvadi is a versatile, local-first **journaling + notes** app for Linux
 > (Ubuntu 24.04). It provides a rich markdown writing experience with media
 > attachments and voice/video clips, on-device OCR (Tesseract), hybrid
 > full-text + semantic search, per-item AES-256-GCM encryption,
@@ -15,7 +15,7 @@
 ## Go server (groot-go) — port in progress
 - The backend is moving from Python to Go on groot-go, route by route:
   read `docs/MIGRATION.md` before touching `app/`, `cmd/` or a Python route.
-  `app/` + `cmd/lifelogr/` are ours; `groot/`, `.groot/`, `groot.mk`,
+  `app/` + `cmd/lifesuvadi/` are ours; `groot/`, `.groot/`, `groot.mk`,
   `docs/groot/` and `web/embed.go` are synced from groot-go — fix bugs there,
   then `make groot-upstream`; never import `app/` from `groot/`.
 - The Go binary embeds `web/dist`, answers ported `/api/v1` routes from the
@@ -25,7 +25,7 @@
 - Go tests call the real handler against a real SQLite file with the real
   schema (`app/testdata/schema.sql`); expected values are literals. Standard
   library first: a new Go dependency needs a reason in the PR.
-- `make go-check` vets and tests Go; `make build` builds the UI and `bin/lifelogr`.
+- `make go-check` vets and tests Go; `make build` builds the UI and `bin/lifesuvadi`.
 
 ## Conventions
 - All secrets go in `backend/.env` — never hardcode, never commit it.

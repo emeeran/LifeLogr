@@ -133,7 +133,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: 'LifeLogr ${{ github.ref_name }}'
+          name: 'LifeSuvadi ${{ github.ref_name }}'
           # checksums.txt.asc only exists when the signing step ran; unmatched
           # entries in this list are skipped (fail_on_unmatched_files is off).
           files: |

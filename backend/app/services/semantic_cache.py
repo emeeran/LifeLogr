@@ -1,6 +1,6 @@
 """In-memory cache of embeddings for fast semantic search.
 
-LifeLogr is a local, single-user app, so holding every non-deleted entry's
+LifeSuvadi is a local, single-user app, so holding every non-deleted entry's
 embedding in RAM turns each search from an O(N) DB scan + N×``json.loads``
 into a candidate-ID query plus a few thousand multiply-adds. Vectors are
 stored as **float16** (2 bytes per component — half the RAM of the float32

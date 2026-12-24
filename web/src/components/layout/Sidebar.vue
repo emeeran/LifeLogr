@@ -114,7 +114,7 @@ function navigate(view: ViewType) {
       >
         <img
           src="/logo.png"
-          alt="LifeLogr"
+          alt="LifeSuvadi"
           role="button"
           tabindex="0"
           class="shrink-0 cursor-pointer logo-icon w-7 h-7"
@@ -125,7 +125,7 @@ function navigate(view: ViewType) {
       <template v-else>
         <img
           src="/logo.png"
-          alt="LifeLogr"
+          alt="LifeSuvadi"
           role="button"
           tabindex="0"
           class="shrink-0 cursor-pointer logo-icon w-5 h-5"
@@ -135,10 +135,10 @@ function navigate(view: ViewType) {
         <div class="flex flex-col min-w-0">
           <span
             class="text-sm font-bold text-sidebar-text tracking-tight leading-tight"
-            >LifeLogr</span
+            >LifeSuvadi</span
           >
           <span class="text-[8px] text-sidebar-text-secondary leading-tight"
-            >Your Day in Media & Minutes</span
+            >Your days, kept</span
           >
         </div>
       </template>

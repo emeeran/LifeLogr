@@ -167,7 +167,7 @@ async def rebuild_search_index() -> dict[str, Any]:
 async def egress_report(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Enumerate every surface that can send data off the device.
 
-    Privacy is LifeLogr's headline promise, so data egress must be auditable.
+    Privacy is LifeSuvadi's headline promise, so data egress must be auditable.
     Each surface reports whether it is currently active and whether using it
     sends journal content off the machine. The Privacy settings tab renders this
     verbatim — nothing leaves the device unless explicitly turned on here.

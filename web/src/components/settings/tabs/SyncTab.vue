@@ -233,7 +233,7 @@ onUnmounted(clearPairing)
           <div class="min-w-0 flex-1">
             <div class="text-[13px] text-text-secondary">Pair a phone</div>
             <p class="mt-0.5 text-[10.5px] leading-snug text-text-muted">
-              On your phone, open the LifeLogr mobile app, choose
+              On your phone, open the LifeSuvadi mobile app, choose
               <em>Pair with desktop</em>, enter the address below, then type the
               six-digit code. The window stays open for five minutes.
             </p>

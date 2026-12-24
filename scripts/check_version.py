@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assert the app version is consistent across all five source-of-truth files.
 
-LifeLogr's version is duplicated in five places (see ``make bump``); a manual
+LifeSuvadi's version is duplicated in five places (see ``make bump``); a manual
 edit to any one drifts silently and ships a mismatched bundle. This script
 extracts each and exits non-zero if they disagree, so CI catches the drift
 before release. Run locally with ``make check-version``.

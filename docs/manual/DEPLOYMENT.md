@@ -1,6 +1,6 @@
-# LifeLogr — Deployment & Packaging Guide
+# LifeSuvadi — Deployment & Packaging Guide
 
-> How to build, deploy, and package LifeLogr for all platforms.
+> How to build, deploy, and package LifeSuvadi for all platforms.
 
 ---
 
@@ -31,8 +31,8 @@
 
 ```bash
 # Clone the repo
-git clone https://github.com/emeeran/LifeLogr.git
-cd LifeLogr
+git clone https://github.com/emeeran/LifeSuvadi.git
+cd LifeSuvadi
 
 # Install backend dependencies
 cd backend
@@ -196,7 +196,7 @@ Create a service file:
 
 ```ini
 [Unit]
-Description=LifeLogr Journal App
+Description=LifeSuvadi Journal App
 After=network.target
 
 [Service]

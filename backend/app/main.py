@@ -172,7 +172,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="Your Day in Media & Minutes",
+    description="Your days, kept",
     version=settings.APP_VERSION,
     lifespan=lifespan,
     docs_url=None if settings.is_production else "/docs",
@@ -833,7 +833,7 @@ async def health_check() -> Any:
 
 @app.get("/api/v1/brand/logo")
 async def brand_logo() -> FileResponse:
-    """Return the LifeLogr logo (PNG preferred, SVG fallback).
+    """Return the LifeSuvadi logo (PNG preferred, SVG fallback).
 
     In packaged desktop builds the source ``assets/`` directory is not on
     disk (it is baked into the frontend bundle instead), so both candidates
@@ -886,7 +886,7 @@ if __name__ == "__main__":
 
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="LifeLogr backend server")
+    parser = argparse.ArgumentParser(description="LifeSuvadi backend server")
     parser.add_argument("--host", default=settings.BIND_HOST, help="Bind host")
     parser.add_argument("--port", type=int, default=settings.BIND_PORT, help="Bind port")
     args = parser.parse_args()

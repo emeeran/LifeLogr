@@ -1,4 +1,4 @@
-# LifeLogr mobile (Android)
+# LifeSuvadi mobile (Android)
 
 The Tauri v2 Android app from the [Android build plan](../docs/plans/2026-12-04-android-plan.md) —
 one SPA, two runtimes: the same `web/` Vue app runs in the browser
@@ -50,7 +50,7 @@ shell runs against the app's private database.
 
 ## Building the APK (Phase B4 — needs the Android toolchain)
 
-Verified end to end on 2026-12-04 (the first `LifeLogr-0.21.2-arm64.apk` came out of
+Verified end to end on 2026-12-04 (the first `LifeSuvadi-0.21.2-arm64.apk` came out of
 these exact steps). One-time setup:
 
 ```bash
@@ -84,8 +84,8 @@ tauri android build --apk --target aarch64
 keytool -genkeypair -v -keystore lifelogr-release.keystore -alias lifelogr \
   -keyalg RSA -keysize 2048 -validity 10000
 APK=gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-zipalign -f 4 $APK LifeLogr.apk
-apksigner sign --ks lifelogr-release.keystore LifeLogr.apk
+zipalign -f 4 $APK LifeSuvadi.apk
+apksigner sign --ks lifelogr-release.keystore LifeSuvadi.apk
 
 # Dev on a connected device (adb debugging on); live reload over
 # `adb reverse tcp:5173 tcp:5173`:
@@ -149,7 +149,7 @@ Conventions:
   `sync_media_locate`: a pulled copy, a phone-captured file, or a pull from
   the desktop on first open. The phone keeps no thumbnails, so `/thumb`
   serves the file. The viewer's Download calls `sync_media_save`, which
-  copies into the public `Download/LifeLogr` (falling back to the app's own
+  copies into the public `Download/LifeSuvadi` (falling back to the app's own
   folder where Android ≤ 10 refuses without a storage permission).
 - The desktop's media manifest leaves out files missing on disk and files
   encrypted at rest (`LLM1`): the phone has no key for those.
@@ -161,7 +161,7 @@ Conventions:
 
 ## Calendar events + Tasks (removed)
 
-Calendar events and Tasks were removed from LifeLogr. The phone no longer
+Calendar events and Tasks were removed from LifeSuvadi. The phone no longer
 exposes their commands, pulls or pushes them, or schedules notifications
 (the notification plugin is gone). Store migration v5 clears their leftover
 sync bookkeeping (outbox ops, merge markers, tombstones, cursors). Stores

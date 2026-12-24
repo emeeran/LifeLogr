@@ -1,5 +1,5 @@
 /**
- * useUpdateChecker — checks GitHub Releases for a newer LifeLogr version.
+ * useUpdateChecker — checks GitHub Releases for a newer LifeSuvadi version.
  *
  * Offline-first philosophy: the app is fully usable without a network, so a
  * failed update check is the *normal* case and must never block or alarm the
@@ -21,8 +21,8 @@ import { APP_VERSION } from '../version'
 import { errorMessage } from '../utils/errorMessage'
 
 /** Canonical GitHub repo (no trailing slash). */
-export const REPO_URL = 'https://github.com/emeeran/LifeLogr'
-const RELEASES_API = `https://api.github.com/repos/emeeran/LifeLogr/releases/latest`
+export const REPO_URL = 'https://github.com/emeeran/LifeSuvadi'
+const RELEASES_API = `https://api.github.com/repos/emeeran/LifeSuvadi/releases/latest`
 
 export type UpdateStatus =
   | { kind: 'idle' }

@@ -261,7 +261,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_env_files(), env_file_encoding="utf-8")
 
-    APP_NAME: str = "LifeLogr"
+    APP_NAME: str = "LifeSuvadi"
     APP_VERSION: str = "0.30.0"  # in-app version; keep in sync with pyproject.toml
     APP_ENV: str = "development"
     # Network bind host. Defaults to loopback — a single-user local app
@@ -465,7 +465,7 @@ class Settings(BaseSettings):
         if not is_loopback_host(self.BIND_HOST):
             raise RuntimeError(
                 f"Refusing to start in production bound to {self.BIND_HOST!r} "
-                f"(non-loopback). LifeLogr's API is unauthenticated and single-user; "
+                f"(non-loopback). LifeSuvadi's API is unauthenticated and single-user; "
                 f"do not expose it to the network directly. Set BIND_HOST=127.0.0.1, "
                 f"or front this instance with an authenticated reverse proxy."
             )

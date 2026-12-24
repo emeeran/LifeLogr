@@ -44,8 +44,8 @@ async function unlock() {
     <div class="lock-card">
       <!-- The teal brand mark (the launcher icon's own design) — the lock
            gate is the app's first screen, so it carries the brand logo. -->
-      <img src="/logo-teal.png" alt="LifeLogr" class="lock-logo" />
-      <p class="lock-title">LifeLogr is locked</p>
+      <img src="/logo-teal.png" alt="LifeSuvadi" class="lock-logo" />
+      <p class="lock-title">LifeSuvadi is locked</p>
       <input
         v-model="passcode"
         type="password"

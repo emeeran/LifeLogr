@@ -1,6 +1,6 @@
-# LifeLogr — Developer Handbook
+# LifeSuvadi — Developer Handbook
 
-> The comprehensive guide to working *in* the LifeLogr codebase. It covers
+> The comprehensive guide to working *in* the LifeSuvadi codebase. It covers
 > environment setup, the repository and module layout, the request/data flows you
 > will touch most, conventions, testing, build/release, and step-by-step recipes
 > for extending the app.
@@ -34,7 +34,7 @@
 
 ## 1. What you are working on
 
-LifeLogr is a **single-user, local-first journaling and notes app for Linux**. The
+LifeSuvadi is a **single-user, local-first journaling and notes app for Linux**. The
 backend is a FastAPI service bound to **loopback only**; all durable state lives in
 one data directory on disk. It ships as a browser-served web app (the Tauri desktop shell was
 removed); the Android app in `mobile/` reuses the same SPA — see also the
@@ -156,7 +156,7 @@ Frequently used variables:
 ## 3. Repository map
 
 ```
-LifeLogr/
+LifeSuvadi/
 ├── backend/                    # FastAPI service (Python 3.11+)
 │   ├── app/
 │   │   ├── main.py             # app factory, lifespan, middleware, router wiring

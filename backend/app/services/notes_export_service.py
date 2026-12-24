@@ -183,7 +183,7 @@ class NotesExportService:
         notes = await self._get_notes()
         parts = [
             "<!doctype html><html><head><meta charset='utf-8'>",
-            "<title>LifeLogr Notes</title>",
+            "<title>LifeSuvadi Notes</title>",
             "<style>body{font-family:system-ui,sans-serif;max-width:780px;margin:2rem auto;"
             "padding:0 1rem;line-height:1.6;color:#111}article{border-bottom:1px solid #ddd;"
             "padding:1.2rem 0}h1{font-size:1.4rem;margin:0 0 .5rem}</style></head><body>",

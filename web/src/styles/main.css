@@ -34,9 +34,10 @@ mark {
 :root {
   --editor-font: system-ui;
   --editor-font-size: 14px;
-  /* Logo wordmark forced white so it reads on the teal sidebar in both themes.
-     Declared in plain :root (not @theme) so Tailwind doesn't tree-shake it. */
-  --logo-filter: brightness(0) invert(1);
+  /* The brand mark keeps its own colours (cream leaves, amber stylus); they
+     read on the sidebar in both themes. Declared in plain :root (not @theme)
+     so Tailwind doesn't tree-shake it. */
+  --logo-filter: none;
   /* Mood ordinal ramp (awful→great, light→dark), one indigo hue. Validated
      per mode with the dataviz six-checks script: monotone L, adjacent ΔL ≥
      0.06, light end ≥ 2:1 vs the mode's surface. Plain vars (not @theme) so
@@ -352,7 +353,7 @@ body {
   --color-text-muted: #b8b8c0;
   --color-border: #303035;
   --color-tag-chip: #6366f1;
-  --logo-filter: brightness(0) invert(1);
+  --logo-filter: none;
 }
 
 /* ── Custom scrollbar (shared) ── */

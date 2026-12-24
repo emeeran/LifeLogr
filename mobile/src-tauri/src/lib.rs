@@ -1,4 +1,4 @@
-//! LifeLogr mobile shell — the Tauri v2 Android app.
+//! LifeSuvadi mobile shell — the Tauri v2 Android app.
 //!
 //! One typed wrapper per command in `web/src/api/mobile/router.ts`
 //! (camelCase JS args map to snake_case parameters automatically), each
@@ -426,7 +426,7 @@ pub fn run() {
             recordings_delete,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running LifeLogr mobile");
+        .expect("error while running LifeSuvadi mobile");
 }
 
 // ── Encryption + applock + wipe (H5/G1/G3): the crypto
@@ -825,7 +825,7 @@ async fn sync_media_locate(app: tauri::AppHandle, id: i64) -> R {
 }
 
 /// The viewer's Download: copy the attachment into the public
-/// `Download/LifeLogr` folder. Tauri's `download_dir()` on Android is the
+/// `Download/LifeSuvadi` folder. Tauri's `download_dir()` on Android is the
 /// app's private external dir (invisible in most file managers), so the
 /// public path is used first; Android ≤ 10 needs a storage permission the
 /// app doesn't request, so a failure there falls back to the private dir

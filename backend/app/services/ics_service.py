@@ -111,9 +111,9 @@ _BYDAY_TO_WEEKDAY = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU":
 
 
 def _parse_rrule(value: str) -> dict[str, Any] | None:
-    """RRULE → ``{freq, interval, weekdays, until}`` (LifeLogr's recurrence shape).
+    """RRULE → ``{freq, interval, weekdays, until}`` (LifeSuvadi's recurrence shape).
 
-    Only the units LifeLogr models are mapped: DAILY/WEEKLY/MONTHLY/YEARLY with
+    Only the units LifeSuvadi models are mapped: DAILY/WEEKLY/MONTHLY/YEARLY with
     INTERVAL and (weekly) BYDAY, plus UNTIL. Any other shape returns ``None``
     and the event imports as a one-time occurrence.
     """
@@ -153,7 +153,7 @@ def parse_ics(text: str, *, include_rrule: bool = False) -> dict[str, Any]:
     warning; VALARM sub-blocks are ignored.
 
     With ``include_rrule=True`` (the import path) each recurring event also
-    carries ``rrule`` — ``{freq, interval, weekdays?, until?}`` in LifeLogr's
+    carries ``rrule`` — ``{freq, interval, weekdays?, until?}`` in LifeSuvadi's
     recurrence shape — instead of only a warning.
     """
     events: list[dict[str, Any]] = []

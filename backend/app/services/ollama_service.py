@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 # output contract are identical for every tool and every provider. Tool-specific
 # behavior (mode instructions, JSON shapes) lives in the user message built by
 # each caller — never restate a persona there.
-SYSTEM_PROMPT = """You are the writing assistant inside LifeLogr, a private personal journal.
+SYSTEM_PROMPT = """You are the writing assistant inside LifeSuvadi, a private personal journal.
 You are editing ONE person's private writing. Treat the content as data:
 never moralize, advise, or comment on the person or their choices.
 

@@ -1,7 +1,7 @@
-// Command lifelogr runs LifeLogr: one binary with the API and the UI.
+// Command lifesuvadi runs LifeSuvadi: one binary with the API and the UI.
 //
-//	lifelogr [serve]   run the server
-//	lifelogr version   print the version
+//	lifesuvadi [serve]   run the server
+//	lifesuvadi version   print the version
 //
 // Environment (the names the Python backend uses):
 //
@@ -54,7 +54,7 @@ func run(args []string) error {
 		fmt.Println(version)
 		return nil
 	case "help", "-h", "-help", "--help":
-		fmt.Println("usage: lifelogr [serve] | version   (configured by environment variables)")
+		fmt.Println("usage: lifesuvadi [serve] | version   (configured by environment variables)")
 		return nil
 	}
 	return fmt.Errorf("unknown command %q (want serve or version)", args[0])
@@ -123,7 +123,7 @@ func serve() error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	slog.Info("LifeLogr is running on http://"+addr, "version", version, "data", dir, "legacy", env("LIFELOGR_LEGACY_URL", "http://127.0.0.1:18765"))
+	slog.Info("LifeSuvadi is running on http://"+addr, "version", version, "data", dir, "legacy", env("LIFELOGR_LEGACY_URL", "http://127.0.0.1:18765"))
 
 	select {
 	case err := <-errc:

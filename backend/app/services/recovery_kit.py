@@ -145,7 +145,7 @@ async def _unwrap(kit: dict[str, Any], passphrase: str) -> str:
         if not (2**14 <= n <= 2**17 and r in (8,) and p == 1):
             raise ValueError("kdf parameters outside the accepted range")
     except (KeyError, ValueError, TypeError) as exc:
-        raise RecoveryKitError(f"Not a valid LifeLogr recovery kit: {exc}") from exc
+        raise RecoveryKitError(f"Not a valid LifeSuvadi recovery kit: {exc}") from exc
 
     # Try the input literally first (human passphrases keep their case and
     # spaces), then the normalised form (recovery codes: case-insensitive,
@@ -273,7 +273,7 @@ async def import_kit(
     if "failed" in (cred_probe, media_probe):
         raise RecoveryKitError(
             "This kit's key cannot read this installation's data — it belongs "
-            "to a different LifeLogr installation"
+            "to a different LifeSuvadi installation"
         )
 
     if settings.SECRET_KEY == candidate:

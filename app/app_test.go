@@ -13,7 +13,7 @@ import (
 	"testing/fstest"
 )
 
-// newDB is a LifeLogr database with the Python backend's schema.
+// newDB is a LifeSuvadi database with the Python backend's schema.
 func newDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := OpenDB(filepath.Join(t.TempDir(), "lifelogr.db"))
@@ -184,7 +184,7 @@ func TestLegacy(t *testing.T) {
 	// Backend down: a clear 502, not a hang.
 	python.Close()
 	status, body = get(t, srv, "/api/v1/entries")
-	want(t, status, body, 502, `{"detail":"LifeLogr backend is not reachable"}`)
+	want(t, status, body, 502, `{"detail":"LifeSuvadi backend is not reachable"}`)
 
 	// Without a legacy backend an unported route is a plain 404.
 	alone := serve(t, Options{DB: newDB(t)})

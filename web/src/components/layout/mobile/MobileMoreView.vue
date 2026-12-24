@@ -34,7 +34,7 @@ function activate(row: Row) {
     <header class="brand-card">
       <img src="/logo-teal.png" alt="" class="brand-logo" />
       <div>
-        <p class="brand-name">LifeLogr</p>
+        <p class="brand-name">LifeSuvadi</p>
         <p class="brand-version">Version {{ APP_VERSION }}</p>
       </div>
     </header>

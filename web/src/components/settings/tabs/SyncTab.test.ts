@@ -44,7 +44,7 @@ vi.mock('../../../api/settings', () => ({
     },
     storage: {},
     version: 'test',
-    app_name: 'LifeLogr',
+    app_name: 'LifeSuvadi',
   })),
 }))
 

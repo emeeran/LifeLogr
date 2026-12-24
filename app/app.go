@@ -1,4 +1,4 @@
-// Package app is LifeLogr's server on groot-go. It is app-owned:
+// Package app is LifeSuvadi's server on groot-go. It is app-owned:
 // `go run ./.groot sync` never touches it.
 //
 // The Python backend is being ported route by route (docs/MIGRATION.md).
@@ -32,11 +32,11 @@ import (
 )
 
 // Name is the app's display name.
-const Name = "LifeLogr"
+const Name = "LifeSuvadi"
 
 // Options are everything New needs. Tests build them directly.
 type Options struct {
-	// DB is the LifeLogr database (DATA_DIR/lifelogr.db), shared with the
+	// DB is the LifeSuvadi database (DATA_DIR/lifelogr.db), shared with the
 	// Python backend while it still serves the unported routes.
 	DB *sql.DB
 	// Legacy is the Python backend's base URL; nil: unported routes answer 404.

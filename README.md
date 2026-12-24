@@ -1,4 +1,8 @@
-# 📔 LifeLogr
+<p align="center"><img src="assets/brand/lifesuvadi-stacked.svg" alt="LifeSuvadi" width="260"></p>
+
+# LifeSuvadi
+
+*Your days, kept.*
 
 **Versatile, local-first journaling for Linux.** A single-user app for daily
 journaling and rich notes — with on-device OCR (Tesseract), hybrid search, end-to-end encryption, optional cloud backup, and AI assistance that
@@ -47,7 +51,7 @@ choice. **Your journal lives on your machine.**
 
 ## 🔐 Privacy & the AI model
 
-LifeLogr is built local-first. Out of the box **nothing leaves your machine**:
+LifeSuvadi is built local-first. Out of the box **nothing leaves your machine**:
 
 - The backend binds to **`127.0.0.1` only** (loopback, single-user, no auth by
   default — an optional `API_TOKEN` bearer gate exists for non-loopback setups).
@@ -65,7 +69,7 @@ Gemini**, or a **Custom** endpoint. API keys are AES-GCM encrypted at rest and n
 returned by the API. **Ollama remains the automatic fallback** if the active cloud
 provider is unreachable.
 
-When a cloud model is active, LifeLogr is explicit about it: the **Settings →
+When a cloud model is active, LifeSuvadi is explicit about it: the **Settings →
 Privacy** tab shows a live **egress report** — a per-surface table stating exactly
 what leaves the device (AI tools, embeddings, cloud backup) and a warning banner in
 the AI tab. The default stays local.
@@ -91,7 +95,7 @@ scripts/    build-web-deb.sh  → browser-served package
 
 ## 📦 Installation
 
-LifeLogr ships as a `.deb` package for Linux.
+LifeSuvadi ships as a `.deb` package for Linux.
 
 ### Option A — Web app (`.deb`)
 
@@ -103,7 +107,7 @@ sudo dpkg -i lifelogr-web_0.30.0_amd64.deb
 sudo apt-get install -f        # pulls python3 (≥3.11), tesseract-ocr
 ```
 
-Launch **LifeLogr** from your app menu (or run `lifelogr`); it opens a browser tab on
+Launch **LifeSuvadi** from your app menu (or run `lifelogr`); it opens a browser tab on
 a free local port. Stop it with `lifelogr --stop`.
 
 > The `.deb` is built by [`scripts/build-web-deb.sh`](scripts/build-web-deb.sh);
@@ -173,7 +177,7 @@ you use it.
 
 The backend is being ported from Python to Go on
 [groot-go](https://github.com/AshikNesin/groot-go). `make build` produces
-`bin/lifelogr`, one binary with the UI embedded; it answers the routes already
+`bin/lifesuvadi`, one binary with the UI embedded; it answers the routes already
 ported and forwards the rest to the Python backend, so both run side by side
 until the port is done. Status and rules: [docs/MIGRATION.md](docs/MIGRATION.md).
 
@@ -249,7 +253,7 @@ Further reading: [Architecture & Developer Guide](docs/ARCHITECTURE.md) ·
 
 ## 📝 Credits & License
 
-Built by Meeran. Source: [github.com/emeeran/LifeLogr](https://github.com/emeeran/LifeLogr).
+Built by Meeran. Source: [github.com/emeeran/LifeSuvadi](https://github.com/emeeran/LifeSuvadi).
 See **Settings → About** in the app for version and credits.
 
 **License: MIT** — see [LICENSE](LICENSE).

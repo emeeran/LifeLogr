@@ -1,4 +1,4 @@
-//! LifeLogr mobile core — the phone's on-device store and command surface.
+//! LifeSuvadi mobile core — the phone's on-device store and command surface.
 //!
 //! This crate is deliberately Tauri-independent: it owns the SQLite store
 //! (schema + migrations from `docs/schema/mobile-store.sql`, the single

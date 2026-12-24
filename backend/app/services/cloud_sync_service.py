@@ -230,11 +230,12 @@ class _OAuthProviderBase:
 class GoogleDriveProvider(_OAuthProviderBase):
     """Google Drive sync provider with a shared httpx client.
 
-    Backups are stored in a visible ``LifeLogr Backups`` folder in My Drive
+    Backups are stored in a visible ``LifeSuvadi Backups`` folder in My Drive
     (scope ``drive.file``). A residual ``drive.appdata`` scope is retained so
     the hidden App Data folder can still be read when migrating older backups.
     """
 
+    # Existing cloud backups live under this name; it predates the rename to LifeSuvadi.
     BACKUP_FOLDER_NAME = "LifeLogr Backups"
 
     def __init__(
@@ -287,7 +288,7 @@ class GoogleDriveProvider(_OAuthProviderBase):
         return self._access_token
 
     async def _get_backup_folder(self) -> str:
-        """Find or create the visible ``LifeLogr Backups`` folder in My Drive.
+        """Find or create the visible ``LifeSuvadi Backups`` folder in My Drive.
 
         Backups live here (not the hidden App Data folder) so they are visible
         and browsable in drive.google.com. The folder ID is cached per instance.
@@ -595,7 +596,7 @@ class GoogleDriveProvider(_OAuthProviderBase):
 
     async def migrate_appdata_backups(self) -> int:
         """Move backups stranded in the hidden App Data folder into the visible
-        ``LifeLogr Backups`` folder, then remove the originals. Idempotent.
+        ``LifeSuvadi Backups`` folder, then remove the originals. Idempotent.
 
         Requires the ``drive.appdata`` scope (to read the old location) and
         ``drive.file`` (to write the new one). Best-effort: failures log and
@@ -941,7 +942,7 @@ class DropboxProvider(_OAuthProviderBase):
 
 
 class BoxProvider(_OAuthProviderBase):
-    """Box sync provider via the Box Content API (LifeLogr folder in root).
+    """Box sync provider via the Box Content API (LifeSuvadi folder in root).
 
     Raw httpx — mirrors OneDriveProvider. Box **rotates** its refresh token on
     each refresh, so ``on_token_refresh`` is 3-arg ``(access, refresh, expiry)``
@@ -953,6 +954,7 @@ class BoxProvider(_OAuthProviderBase):
     API = "https://api.box.com/2.0"
     UPLOAD_API = "https://upload.box.com/api/2.0"
     ROOT_FOLDER_ID = "0"
+    # Existing backups live under this name; it predates the rename to LifeSuvadi.
     FOLDER_NAME = "LifeLogr"
 
     def __init__(
@@ -1005,7 +1007,7 @@ class BoxProvider(_OAuthProviderBase):
         return self._access_token
 
     async def _get_folder_id(self) -> str:
-        """Find (or create) the LifeLogr folder under the Box root."""
+        """Find (or create) the LifeSuvadi folder under the Box root."""
         if self._folder_id:
             return self._folder_id
         token = await self._ensure_valid_token()

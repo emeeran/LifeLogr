@@ -1,4 +1,4 @@
-# LifeLogr — Release Process
+# LifeSuvadi — Release Process
 
 > The short checklist for cutting a release, distilled from the 2026-11-20
 > production-readiness audit (whose one-time report was removed from the repo
@@ -40,7 +40,7 @@ never edits docs — after bumping, update the version strings in
    release machine, and every APK must be signed with it or phones can't
    update in place. Build with `tauri android build --apk --target aarch64`
    from `mobile/src-tauri`, then `zipalign -p 4` + `apksigner sign` with that
-   key, and upload it as `LifeLogr-x.y.z-arm64.apk` alongside the `.deb`.
+   key, and upload it as `LifeSuvadi-x.y.z-arm64.apk` alongside the `.deb`.
    Add its sha256 to the release notes and to `checksums.txt`.
 
 A release ships exactly two installers: the web `.deb` and the Android

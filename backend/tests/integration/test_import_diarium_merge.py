@@ -153,13 +153,13 @@ async def test_source_edit_updates_a_locally_untouched_entry(
 async def test_local_edit_wins_and_is_reported_as_conflict(
     client: AsyncClient, db_session, tmp_path, monkeypatch
 ) -> None:
-    """Ambiguity never overwrites LifeLogr text: the pull reports a conflict."""
+    """Ambiguity never overwrites LifeSuvadi text: the pull reports a conflict."""
     _media_root(tmp_path, monkeypatch)
     diary = _diary([{"date": "2026-06-05", "text": "<p>source words</p>"}], media=False)
     assert (await _import(client, diary)).json()["imported"] == 1
 
     row = (await db_session.execute(select(Entry))).scalar_one()
-    row.body = "my own words, written in LifeLogr"
+    row.body = "my own words, written in LifeSuvadi"
     await db_session.commit()
 
     result = (await _import(client, diary)).json()
@@ -168,7 +168,7 @@ async def test_local_edit_wins_and_is_reported_as_conflict(
     assert any("conflict" in r["reason"] for r in result["skip_reasons"])
 
     refreshed = await db_session.get(Entry, row.id)
-    assert refreshed.body == "my own words, written in LifeLogr"
+    assert refreshed.body == "my own words, written in LifeSuvadi"
 
 
 async def test_adoption_fills_missing_geo_without_a_permanent_conflict(
