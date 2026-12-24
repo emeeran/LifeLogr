@@ -6,6 +6,8 @@ export interface OperationProgressProps {
   job: JobState | null
   /** Human name of the operation, e.g. "Backup" — prefixes the phase line. */
   label?: string
+  /** Extra classes for the root element. */
+  className?: string
 }
 
 function phaseText(job: JobState, label?: string): string {
@@ -16,7 +18,7 @@ function phaseText(job: JobState, label?: string): string {
   return `${prefix}${phase}${detail}`
 }
 
-export default function OperationProgress({ job, label }: OperationProgressProps) {
+export default function OperationProgress({ job, label, className }: OperationProgressProps) {
   if (!job) return null
   // Indeterminate when the backend has no total yet (or nothing to count);
   // determinate as soon as done/total are both known.
@@ -25,7 +27,7 @@ export default function OperationProgress({ job, label }: OperationProgressProps
     job.total === null || job.status !== 'running' ? '' : `${job.done} / ${job.total}`
 
   return (
-    <div className="w-full" data-testid="operation-progress">
+    <div className={cx('w-full', className)} data-testid="operation-progress">
       <div className="flex items-center justify-between mb-1 gap-2">
         <span
           className={cx(

@@ -1,0 +1,341 @@
+/* ── Glass ── */
+.memorial .glass {
+  background: rgba(20, 16, 12, 0.55);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 32px -8px rgba(0, 0, 0, 0.6);
+}
+
+/* ── Image (subtle life) ── */
+.memorial .art {
+  animation: memorial-breathe 20s ease-in-out infinite alternate;
+}
+@keyframes memorial-breathe {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.025);
+  }
+}
+
+/* ── Warm candlelight wash ── */
+.memorial .warm-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1s ease;
+  background: radial-gradient(
+    70% 60% at 50% 100%,
+    rgba(255, 170, 70, 0.16) 0%,
+    transparent 65%
+  );
+}
+.memorial .warm-glow.on {
+  opacity: 1;
+}
+
+/* ── Dedication title (flashes once on load) ── */
+.memorial .memorial-title {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: clamp(1.05rem, 3vw, 1.55rem);
+  letter-spacing: 0.02em;
+  color: #f4d6a3;
+  text-shadow:
+    0 0 18px rgba(255, 180, 80, 0.45),
+    0 1px 6px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+}
+.memorial .memorial-title.flash {
+  animation: memorial-title-flash 2.6s ease-out forwards;
+}
+@keyframes memorial-title-flash {
+  0% {
+    opacity: 0;
+    filter: blur(10px);
+    letter-spacing: 0.32em;
+  }
+  12% {
+    opacity: 1;
+    filter: blur(0) brightness(2.4);
+    text-shadow:
+      0 0 40px rgba(255, 205, 130, 0.95),
+      0 0 8px rgba(255, 235, 180, 0.9);
+  }
+  26% {
+    opacity: 1;
+    filter: brightness(0.85);
+    text-shadow:
+      0 0 12px rgba(255, 180, 80, 0.4),
+      0 1px 6px rgba(0, 0, 0, 0.6);
+  }
+  42% {
+    opacity: 1;
+    filter: brightness(2.2);
+    text-shadow: 0 0 36px rgba(255, 205, 130, 0.9);
+  }
+  58% {
+    opacity: 1;
+    filter: brightness(0.9);
+    text-shadow: 0 0 14px rgba(255, 180, 80, 0.45);
+  }
+  74% {
+    opacity: 1;
+    filter: brightness(1.6);
+    text-shadow: 0 0 26px rgba(255, 205, 130, 0.75);
+  }
+  100% {
+    opacity: 1;
+    filter: brightness(1);
+    letter-spacing: 0.02em;
+    text-shadow:
+      0 0 18px rgba(255, 180, 80, 0.45),
+      0 1px 6px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* ── Auto-hiding, draggable dock ── */
+.memorial .dock {
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+.memorial:hover .dock,
+.memorial:focus-within .dock,
+.memorial .dock.force-show {
+  opacity: 1;
+  pointer-events: auto;
+}
+.memorial .dock-handle {
+  touch-action: none;
+}
+
+.memorial .dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+/* ── Candle ── */
+.memorial .candle-wrap {
+  background: none;
+  border: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+}
+.memorial .candle-hint {
+  margin-top: 0.35rem;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+}
+.memorial .candle {
+  position: relative;
+  width: 24px;
+  height: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.memorial .candle .wax {
+  width: 20px;
+  height: 40px;
+  margin-top: auto;
+  background: linear-gradient(180deg, #f3ede0 0%, #e6dcc4 100%);
+  border-radius: 4px 4px 6px 6px;
+  box-shadow:
+    inset -3px 0 6px rgba(0, 0, 0, 0.15),
+    inset 3px 0 4px rgba(255, 255, 255, 0.4);
+}
+.memorial .candle .wick {
+  width: 2px;
+  height: 6px;
+  background: #2b2b2b;
+  border-radius: 1px;
+  margin-bottom: -2px;
+  z-index: 2;
+}
+.memorial .candle .flame {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 12px;
+  height: 20px;
+  background: radial-gradient(
+    ellipse at 50% 80%,
+    #fff3b0 0%,
+    #ffcf4d 35%,
+    #ff8a1e 65%,
+    #ff5a1e 100%
+  );
+  border-radius: 50% 50% 30% 30%;
+  transform-origin: bottom center;
+  animation: memorial-flicker 1.6s ease-in-out infinite alternate;
+  box-shadow: 0 0 14px 6px rgba(255, 150, 50, 0.55);
+  z-index: 3;
+}
+.memorial .candle .flame-inner {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 5px;
+  height: 9px;
+  background: #7fdcff;
+  border-radius: 50%;
+  opacity: 0.75;
+  animation: memorial-flicker 1.3s ease-in-out infinite alternate-reverse;
+}
+.memorial .candle .glow {
+  position: absolute;
+  top: -30px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 180, 80, 0.5) 0%,
+    transparent 70%
+  );
+  animation: memorial-glow-pulse 2.2s ease-in-out infinite alternate;
+  z-index: 1;
+}
+@keyframes memorial-flicker {
+  0% {
+    transform: translateX(-50%) scale(1) rotate(-1deg);
+    opacity: 0.95;
+  }
+  25% {
+    transform: translateX(-50%) scale(1.04) rotate(1deg);
+  }
+  50% {
+    transform: translateX(-50%) scale(0.97) rotate(-1.5deg);
+    opacity: 1;
+  }
+  75% {
+    transform: translateX(-50%) scale(1.03) rotate(0.5deg);
+  }
+  100% {
+    transform: translateX(-50%) scale(1.01) rotate(1deg);
+    opacity: 0.93;
+  }
+}
+@keyframes memorial-glow-pulse {
+  from {
+    opacity: 0.7;
+    transform: translateX(-50%) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.12);
+  }
+}
+
+/* ── Rotating tribute ── */
+.memorial .tribute {
+  font-size: clamp(0.8rem, 2.2vw, 1.02rem);
+}
+.memorial .memorial-tribute-fade-enter-active,
+.memorial .memorial-tribute-fade-leave-active {
+  transition:
+    opacity 0.6s ease,
+    transform 0.6s ease;
+}
+.memorial .memorial-tribute-fade-enter-from {
+  opacity: 0;
+  transform: translateY(5px);
+}
+.memorial .memorial-tribute-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+
+/* ── Personalize sheet ── */
+.memorial .sheet {
+  background: rgba(18, 14, 10, 0.78);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 1rem;
+  box-shadow: 0 12px 48px -10px rgba(0, 0, 0, 0.6);
+  color: #fff;
+  left: 50%;
+  top: 1.25rem;
+  transform: translateX(-50%);
+  width: min(92%, 30rem);
+}
+.memorial .memorial-sheet-enter-active,
+.memorial .memorial-sheet-leave-active {
+  transition:
+    opacity 0.28s ease,
+    transform 0.28s ease;
+}
+.memorial .memorial-sheet-enter-from,
+.memorial .memorial-sheet-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 12px);
+}
+.memorial .memorial-sheet-enter-to,
+.memorial .memorial-sheet-leave-from {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+/* ── Edit inputs (on glass) ── */
+.memorial .edit-input {
+  width: 100%;
+  padding: 0.35rem 0.55rem;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  font-size: 12px;
+  color: #fff;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.memorial .edit-input:focus {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+.memorial .edit-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+/* ── Respect reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  .memorial .art {
+    animation: none;
+  }
+  .memorial .memorial-title {
+    opacity: 1;
+  }
+  .memorial .memorial-title.flash {
+    animation: none;
+  }
+  .memorial .candle .flame,
+  .memorial .candle .flame-inner,
+  .memorial .candle .glow {
+    animation: none;
+  }
+}

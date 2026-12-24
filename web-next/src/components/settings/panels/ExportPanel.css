@@ -1,0 +1,14 @@
+.export-formats .format-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.375rem 0;
+}
+.export-formats .format-row + .format-row {
+  border-top: 1px solid var(--color-border, rgba(128, 128, 128, 0.2));
+}
+.export-formats .carries {
+  margin-left: 0.375rem;
+  font-size: 10px;
+  color: var(--color-text-muted, inherit);
+}

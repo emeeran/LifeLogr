@@ -1,0 +1,9 @@
+.settings-toast-enter-active,
+.settings-toast-leave-active {
+  transition: all 0.3s ease;
+}
+.settings-toast-enter-from,
+.settings-toast-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
