@@ -14,8 +14,6 @@
  */
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { API_ORIGIN } from '../api/client'
-import { isMobile } from './runtime'
 
 /**
  * Entry and note media have a cached ≤640 px thumbnail endpoint (desktop
@@ -46,17 +44,13 @@ function previewImageSrc(href: string): string {
   const portable = PORTABLE_RE.exec(href)
   if (portable) {
     const [, uuid, query = ''] = portable
-    if (isMobile) return `http://media.localhost/u/${uuid}${query}`
     const kind = requested && Number(requested[1]) > 640 ? 'file' : 'thumb'
-    return `${API_ORIGIN}/api/v1/media/u/${uuid}/${kind}${query}`
+    return `/api/v1/media/u/${uuid}/${kind}${query}`
   }
   if (requested && Number(requested[1]) > 640) return href
   // Keep the query: the resize composable reads the wrapper's encoded size
   // from the DOM src, and applyMediaSize resolves the body's /file token
   // through it (the backend serve routes ignore query params).
-  // Note media has no thumbnail form on the phone — its media:// protocol only
-  // knows http://media.localhost/note/<id> — so those URLs stay as written.
-  if (isMobile && /\/api\/v1\/notes\/\d+\/media\/\d+\/file/.test(href)) return href
   return href.replace(THUMBNAIL_RE, '$1/thumb$2')
 }
 
@@ -89,7 +83,7 @@ function encChip(enc: string): string {
   return `<span class="enc-block cursor-pointer bg-accent/10 text-accent px-1.5 py-0.5 rounded border border-accent/20 text-[11px] font-medium" data-enc="${enc}">🔒 Decrypt selection</span>`
 }
 
-/** Render untrusted markdown to HTML that is safe to inject with v-html. */
+/** Render untrusted markdown to HTML that is safe to inject with dangerouslySetInnerHTML. */
 export function renderMarkdown(src: string): string {
   let html = marked(src) as string
   // Marked escapes HTML comments into entities; raw comments survive as-is.

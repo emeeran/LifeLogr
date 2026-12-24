@@ -1,4 +1,6 @@
-@import 'tailwindcss';
+/* Scan only this app: the vendored groot kit would otherwise add its utilities.
+   Add an `@source` line for a kit file when a component starts using it. */
+@import 'tailwindcss' source('..');
 
 @custom-variant dark (&:where(.dark, .dark *));
 

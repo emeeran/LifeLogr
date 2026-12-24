@@ -5,12 +5,11 @@
  * in the clipboard are routed to the caller's `upload` (editor-specific);
  * HTML/delimited text is converted to a markdown table when it looks like
  * one; plain text falls through to the default browser paste.
- *
- * In the Tauri build, WebKitGTK only surfaces clipboard images reliably via
- * the Tauri clipboard plugin, so after the synchronous text check we fall
- * back to `readImage()` → canvas → PNG File (extracted from NoteEditor).
  */
-import { isTauri } from '../api/client'
+import { useStableCallback } from './useStableCallback'
+
+/** Accepts React's synthetic event and the native one. */
+type PasteEvent = Pick<ClipboardEvent, 'clipboardData' | 'preventDefault'>
 
 export interface PasteMediaOptions {
   /** Upload a media File and embed it (editor owns the markdown policy).
@@ -21,13 +20,10 @@ export interface PasteMediaOptions {
 }
 
 export function usePasteMedia(opts: PasteMediaOptions) {
-  const { uploadMedia, applyText } = opts
+  const uploadMedia = useStableCallback(opts.uploadMedia)
+  const applyText = useStableCallback(opts.applyText)
 
-  async function onPaste(e: ClipboardEvent) {
-    if (isTauri) {
-      await onPasteTauri(e)
-      return
-    }
+  const onPaste = useStableCallback(async (e: PasteEvent) => {
     const cd = e.clipboardData
     if (!cd) return
     const media: File[] = []
@@ -68,65 +64,9 @@ export function usePasteMedia(opts: PasteMediaOptions) {
         applyText('\n' + md + '\n')
       }
     }
-  }
+  })
 
-  async function onPasteTauri(e: ClipboardEvent) {
-    const cd = e.clipboardData
-    const cdImage = cd
-      ? Array.from(cd.items).find(
-          (it) => it.kind === 'file' && it.type.startsWith('image/'),
-        )
-      : null
-    if (cdImage) {
-      e.preventDefault()
-      const f = cdImage.getAsFile()
-      if (f) await uploadMedia(f)
-      return
-    }
-    // Read text synchronously — the paste event's clipboardData is only
-    // reliable before any `await` (WebKitGTK drops it once the handler goes
-    // async), so the common text-paste path must not depend on the async
-    // image read below.
-    const text = cd?.getData('text/plain') ?? ''
-    if (text) {
-      e.preventDefault()
-      applyText(text)
-      return
-    }
-    // No text in the event — the system clipboard may hold an image WebKitGTK
-    // didn't surface as a file. Fall back to the Tauri clipboard plugin.
-    e.preventDefault()
-    try {
-      const { readImage } = await import('@tauri-apps/plugin-clipboard-manager')
-      const img = await readImage()
-      if (img) await uploadClipImage(img)
-    } catch {
-      /* clipboard has no image */
-    }
-  }
-
-  async function uploadClipImage(img: {
-    rgba: () => Promise<Uint8Array>
-    size: () => Promise<{ width: number; height: number }>
-  }) {
-    const rgba = await img.rgba()
-    const { width, height } = await img.size()
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    const imgData = ctx.createImageData(width, height)
-    imgData.data.set(rgba)
-    ctx.putImageData(imgData, 0, 0)
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/png'),
-    )
-    if (!blob) return
-    await uploadMedia(new File([blob], 'pasted.png', { type: 'image/png' }))
-  }
-
-  return { onPaste, onPasteTauri }
+  return { onPaste }
 }
 
 // ── Paste-to-table helpers ───────────────────────────────────────────────────

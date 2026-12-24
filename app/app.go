@@ -9,10 +9,10 @@
 //	legacy   every other /api/*, /static/* request is forwarded to the
 //	         Python backend, same paths and JSON           (legacy.go)
 //	probes   /health, /ready                               (groot/core/server)
-//	UI       the Vue app embedded from web/dist            (groot/core/spa)
+//	UI       the React app embedded from web/dist            (groot/core/spa)
 //
 // Ported routes keep the Python API's wire contract (bare JSON bodies,
-// {"detail": …} errors), not groot's {success, data} envelope: the Vue UI
+// {"detail": …} errors), not groot's {success, data} envelope: the web UI
 // and the phone depend on it.
 package app
 

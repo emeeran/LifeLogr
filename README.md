@@ -80,13 +80,13 @@ the AI tab. The default stays local.
 
 ```
 backend/    FastAPI (async) + SQLAlchemy 2.x + SQLite (WAL) + FTS5/embeddings
-web/   Vue 3 SPA · Vite · TypeScript · Pinia · TailwindCSS v4
-mobile/     Tauri v2 Android app (on-device store + LAN sync)
+web/        React 19 SPA · Vite · TypeScript · zustand · TailwindCSS v4
+mobile/     Tauri v2 Android app (on-device store + LAN sync; Vue 3 UI in mobile/ui)
 scripts/    build-web-deb.sh  → browser-served package
 ```
 
 - The **backend** is a FastAPI server bound to `127.0.0.1` (loopback only — single-user/local).
-- The **frontend** is a Vue 3 SPA, served by the backend as static files.
+- The **frontend** is a React SPA, served by the backend as static files.
 - **AI/ML** runs locally by default: [Ollama](https://ollama.com) for text AI,
   [Tesseract](https://github.com/tesseract-ocr/tesseract) for OCR. No GPU required
   (a small CPU-friendly model like `gemma3:4b` is recommended).
@@ -125,11 +125,11 @@ cd backend && uv sync
 uv run uvicorn app.main:app --reload --port 8000
 
 # frontend (another terminal)
-cd web && npm install
-npm run dev          # → http://localhost:5173
+cd web && pnpm install
+pnpm dev             # → http://localhost:5173
 ```
 
-Prerequisites: Python 3.11+, Node 20+, [`uv`](https://docs.astral.sh/uv/), and
+Prerequisites: Python 3.11+, Node 20+ with pnpm 10.28, [`uv`](https://docs.astral.sh/uv/), and
 optionally Ollama + Tesseract for AI/OCR.
 
 ---
@@ -184,7 +184,7 @@ until the port is done. Status and rules: [docs/MIGRATION.md](docs/MIGRATION.md)
 ## 🔧 Development
 
 ```bash
-make setup    # sync backend deps + npm install
+make setup    # sync backend, web and phone UI deps
 make test     # backend pytest
 make lint     # ruff + mypy (strict)
 ```
@@ -223,7 +223,8 @@ conventions, and test expectations.
 ## 🧪 Quality
 
 - Backend: `pytest` suite, **mypy strict**, **ruff** — all required to pass on `main`.
-- Frontend: `vue-tsc` type-check, **Vitest** unit tests, Playwright e2e.
+- Frontend: type-check, ESLint, **Vitest** unit tests, Playwright e2e; the phone's
+  Vue UI is type-checked, tested and built too.
 - A security review is recommended before merging networked endpoints (the
   `/notes/web-clip` SSRF surface and the OAuth callback paths are hardened and tested).
 

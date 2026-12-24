@@ -1,4 +1,4 @@
-import { request, UPLOAD_TIMEOUT_MS, API_ORIGIN } from './client'
+import { request, UPLOAD_TIMEOUT_MS, API_BASE_PATH } from './client'
 import type { JobStartResponse } from './backup'
 import type {
   EntryResponse,
@@ -169,7 +169,7 @@ export const entriesApi = {
     if (startDate) sp.set('start_date', startDate)
     if (endDate) sp.set('end_date', endDate)
     const qs = sp.toString()
-    return `${API_ORIGIN}/api/v1/entries/export/markdown${qs ? `?${qs}` : ''}`
+    return `${API_BASE_PATH}/entries/export/markdown${qs ? `?${qs}` : ''}`
   },
 
   exportJsonUrl(startDate?: string, endDate?: string): string {
@@ -177,7 +177,7 @@ export const entriesApi = {
     if (startDate) sp.set('start_date', startDate)
     if (endDate) sp.set('end_date', endDate)
     const qs = sp.toString()
-    return `${API_ORIGIN}/api/v1/entries/export/json${qs ? `?${qs}` : ''}`
+    return `${API_BASE_PATH}/entries/export/json${qs ? `?${qs}` : ''}`
   },
 
   exportHtmlZipUrl(startDate?: string, endDate?: string): string {
@@ -185,7 +185,7 @@ export const entriesApi = {
     if (startDate) sp.set('start_date', startDate)
     if (endDate) sp.set('end_date', endDate)
     const qs = sp.toString()
-    return `${API_ORIGIN}/api/v1/entries/export/html-zip${qs ? `?${qs}` : ''}`
+    return `${API_BASE_PATH}/entries/export/html-zip${qs ? `?${qs}` : ''}`
   },
 
   exportDaylioCsvUrl(startDate?: string, endDate?: string): string {
@@ -193,7 +193,7 @@ export const entriesApi = {
     if (startDate) sp.set('start_date', startDate)
     if (endDate) sp.set('end_date', endDate)
     const qs = sp.toString()
-    return `${API_ORIGIN}/api/v1/entries/export/daylio-csv${qs ? `?${qs}` : ''}`
+    return `${API_BASE_PATH}/entries/export/daylio-csv${qs ? `?${qs}` : ''}`
   },
 
   /** Day One ZIP — the format Diarium's "Migrate from other app" imports with
@@ -208,7 +208,7 @@ export const entriesApi = {
     if (endDate) sp.set('end_date', endDate)
     if (scope !== 'new') sp.set('scope', scope)
     const qs = sp.toString()
-    return `${API_ORIGIN}/api/v1/entries/export/dayone-zip${qs ? `?${qs}` : ''}`
+    return `${API_BASE_PATH}/entries/export/dayone-zip${qs ? `?${qs}` : ''}`
   },
 
   exportArchiveUrl(startDate?: string, endDate?: string): string {
@@ -216,6 +216,6 @@ export const entriesApi = {
     if (startDate) sp.set('start_date', startDate)
     if (endDate) sp.set('end_date', endDate)
     const qs = sp.toString()
-    return `${API_ORIGIN}/api/v1/entries/export/archive${qs ? `?${qs}` : ''}`
+    return `${API_BASE_PATH}/entries/export/archive${qs ? `?${qs}` : ''}`
   },
 }

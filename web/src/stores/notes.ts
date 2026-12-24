@@ -1,5 +1,4 @@
-import { defineStore } from 'pinia'
-import { ref, shallowRef } from 'vue'
+import { create } from 'zustand'
 import type {
   NoteResponse,
   NoteListItem,
@@ -32,39 +31,57 @@ const PAGE_SIZE = 100
 /** Hard stop so a misbehaving `total` can never loop forever. */
 const MAX_NOTES = 10_000
 
-export const useNotesStore = defineStore('notes', () => {
-  const notes = shallowRef<NoteListItem[]>([])
-  const folders = shallowRef<NoteFolderResponse[]>([])
-  const currentNote = ref<NoteResponse | null>(null)
-  const total = ref(0)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+interface NotesState {
+  notes: NoteListItem[]
+  folders: NoteFolderResponse[]
+  currentNote: NoteResponse | null
+  total: number
+  loading: boolean
+  error: string | null
+  /** Fetch every note (all pages) into `notes`; explicit offset/limit = one page. */
+  fetchNotes: (params?: NoteListParams) => Promise<void>
+  fetchFolders: () => Promise<void>
+  selectNote: (id: number | null) => Promise<void>
+  createNote: (data: NoteCreate) => Promise<NoteResponse>
+  updateNote: (id: number, data: NoteUpdate) => Promise<NoteResponse>
+  deleteNote: (id: number) => Promise<void>
+  togglePin: (id: number, is_pinned: boolean) => Promise<NoteResponse>
+  createFolder: (name: string, parentId?: number | null) => Promise<void>
+  updateFolder: (id: number, data: NoteFolderUpdate) => Promise<NoteFolderResponse>
+  deleteFolder: (id: number) => Promise<void>
+  createPage: (data: NotePageCreate) => Promise<NotePageResponse | null>
+  updatePage: (pageId: number, data: NotePageUpdate) => Promise<void>
+  deletePage: (pageId: number) => Promise<void>
+  reorderPages: (items: NotePageReorderItem[]) => Promise<void>
+  reorderNotes: (items: ReorderItem[]) => Promise<void>
+  reorderFolders: (items: ReorderItem[]) => Promise<void>
+}
 
+export const useNotesStore = create<NotesState>()((set, get) => {
   // Failures are surfaced app-wide through the toast host (the store's `error`
-  // ref stays for state/tests, but is no longer the only place they land).
+  // field stays for state/tests, but is no longer the only place they land).
   function fail(fallback: string, e: unknown, toastMessage?: string) {
     const message = errorMessage(e) || fallback
-    error.value = message
-    useToastStore().error(`${toastMessage ?? fallback}: ${message}`)
+    set({ error: message })
+    useToastStore.getState().error(`${toastMessage ?? fallback}: ${message}`)
   }
 
   /** Fetch every note (all pages) into `notes`. The tree/list is virtualized,
    *  so the header's true total and the rendered list always agree — the old
    *  `limit: 100` fetch silently hid everything past the first hundred. */
   async function fetchNotes(params?: NoteListParams) {
-    loading.value = true
-    error.value = null
+    set({ loading: true })
+    set({ error: null })
     try {
       // Explicit params (filters, search-style narrow queries) behave as before.
       if (params && (params.offset != null || params.limit != null)) {
         const res = await notesApi.list(params)
-        notes.value = res.items
-        total.value = res.total
+        set({ notes: res.items, total: res.total })
         return
       }
       const first = await notesApi.list({ offset: 0, limit: PAGE_SIZE })
       const items = [...first.items]
-      total.value = first.total
+      set({ total: first.total })
       let offset = PAGE_SIZE
       while (
         items.length < Math.min(first.total, MAX_NOTES) &&
@@ -75,17 +92,17 @@ export const useNotesStore = defineStore('notes', () => {
         items.push(...res.items)
         offset += PAGE_SIZE
       }
-      notes.value = items
+      set({ notes: items })
     } catch (e: unknown) {
       fail('Failed to load notes', e)
     } finally {
-      loading.value = false
+      set({ loading: false })
     }
   }
 
   async function fetchFolders() {
     try {
-      folders.value = await notesApi.listFolders()
+      set({ folders: await notesApi.listFolders() })
     } catch (e: unknown) {
       fail('Failed to load folders', e)
     }
@@ -93,25 +110,24 @@ export const useNotesStore = defineStore('notes', () => {
 
   async function selectNote(id: number | null) {
     if (id == null) {
-      currentNote.value = null
+      set({ currentNote: null })
       return
     }
     try {
-      currentNote.value = await notesApi.get(id)
+      set({ currentNote: await notesApi.get(id) })
     } catch (e: unknown) {
       fail('Failed to load note', e)
     }
   }
 
   async function createNote(data: NoteCreate) {
-    error.value = null
+    set({ error: null })
     try {
       const note = await notesApi.create(data)
       // Surface the new row immediately so callers don't refetch the whole
       // library (up to MAX_NOTES) just to show one note.
-      if (!notes.value.some((n) => n.id === note.id)) {
-        notes.value = [toListItem(note), ...notes.value]
-        total.value += 1
+      if (!get().notes.some((n) => n.id === note.id)) {
+        set((s) => ({ notes: [toListItem(note), ...s.notes], total: s.total + 1 }))
       }
       return note
     } catch (e: unknown) {
@@ -121,11 +137,11 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function updateNote(id: number, data: NoteUpdate) {
-    error.value = null
+    set({ error: null })
     try {
       const note = await notesApi.update(id, data)
-      notes.value = notes.value.map((n) => (n.id === id ? toListItem(note) : n))
-      if (currentNote.value?.id === id) currentNote.value = note
+      set((s) => ({ notes: s.notes.map((n) => (n.id === id ? toListItem(note) : n)) }))
+      if (get().currentNote?.id === id) set({ currentNote: note })
       return note
     } catch (e: unknown) {
       fail('Failed to save note', e)
@@ -134,11 +150,11 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function deleteNote(id: number) {
-    error.value = null
+    set({ error: null })
     try {
       await notesApi.delete(id)
-      notes.value = notes.value.filter((n) => n.id !== id)
-      if (currentNote.value?.id === id) currentNote.value = null
+      set((s) => ({ notes: s.notes.filter((n) => n.id !== id) }))
+      if (get().currentNote?.id === id) set({ currentNote: null })
     } catch (e: unknown) {
       fail('Failed to delete note', e)
       throw e
@@ -146,11 +162,11 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function togglePin(id: number, is_pinned: boolean) {
-    error.value = null
+    set({ error: null })
     try {
       const note = await notesApi.setPinned(id, is_pinned)
-      notes.value = notes.value.map((n) => (n.id === id ? toListItem(note) : n))
-      if (currentNote.value?.id === id) currentNote.value = note
+      set((s) => ({ notes: s.notes.map((n) => (n.id === id ? toListItem(note) : n)) }))
+      if (get().currentNote?.id === id) set({ currentNote: note })
       return note
     } catch (e: unknown) {
       fail('Failed to pin note', e)
@@ -159,7 +175,7 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function createFolder(name: string, parentId?: number | null) {
-    error.value = null
+    set({ error: null })
     try {
       await notesApi.createFolder({ name, parent_id: parentId ?? null })
       await fetchFolders()
@@ -170,7 +186,7 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function updateFolder(id: number, data: NoteFolderUpdate) {
-    error.value = null
+    set({ error: null })
     try {
       const folder = await notesApi.updateFolder(id, data)
       await fetchFolders()
@@ -182,7 +198,7 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function deleteFolder(id: number) {
-    error.value = null
+    set({ error: null })
     try {
       await notesApi.deleteFolder(id)
       await fetchFolders()
@@ -195,20 +211,21 @@ export const useNotesStore = defineStore('notes', () => {
   // ── Sub-pages (EPIM-style page tabs) ──────────────────────────────────────
   // Pages belong to the active note; CRUD updates currentNote.pages in place.
   function _patchPages(fn: (pages: NotePageResponse[]) => NotePageResponse[]) {
-    if (!currentNote.value) return
-    currentNote.value = {
-      ...currentNote.value,
-      pages: fn(currentNote.value.pages),
-    }
+    set((s) =>
+      s.currentNote
+        ? { currentNote: { ...s.currentNote, pages: fn(s.currentNote.pages) } }
+        : s,
+    )
   }
 
   async function createPage(
     data: NotePageCreate,
   ): Promise<NotePageResponse | null> {
-    if (!currentNote.value) return null
-    error.value = null
+    const note = get().currentNote
+    if (!note) return null
+    set({ error: null })
     try {
-      const page = await notesApi.createPage(currentNote.value.id, data)
+      const page = await notesApi.createPage(note.id, data)
       _patchPages((pages) => [...pages, page])
       return page
     } catch (e: unknown) {
@@ -221,10 +238,11 @@ export const useNotesStore = defineStore('notes', () => {
     pageId: number,
     data: NotePageUpdate,
   ): Promise<void> {
-    if (!currentNote.value) return
-    error.value = null
+    const note = get().currentNote
+    if (!note) return
+    set({ error: null })
     try {
-      const page = await notesApi.updatePage(currentNote.value.id, pageId, data)
+      const page = await notesApi.updatePage(note.id, pageId, data)
       _patchPages((pages) => pages.map((p) => (p.id === pageId ? page : p)))
     } catch (e: unknown) {
       fail('Failed to save page', e)
@@ -233,10 +251,11 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function deletePage(pageId: number): Promise<void> {
-    if (!currentNote.value) return
-    error.value = null
+    const note = get().currentNote
+    if (!note) return
+    set({ error: null })
     try {
-      await notesApi.deletePage(currentNote.value.id, pageId)
+      await notesApi.deletePage(note.id, pageId)
       _patchPages((pages) => pages.filter((p) => p.id !== pageId))
     } catch (e: unknown) {
       fail('Failed to delete page', e)
@@ -245,10 +264,11 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function reorderPages(items: NotePageReorderItem[]): Promise<void> {
-    if (!currentNote.value) return
-    error.value = null
+    const note = get().currentNote
+    if (!note) return
+    set({ error: null })
     try {
-      await notesApi.reorderPages(currentNote.value.id, items)
+      await notesApi.reorderPages(note.id, items)
       const order = new Map(items.map((i) => [i.id, i.sort_order]))
       _patchPages((pages) =>
         [...pages].sort(
@@ -263,13 +283,15 @@ export const useNotesStore = defineStore('notes', () => {
 
   // ── Rail reorder (DND-3) ──────────────────────────────────────────────────
   async function reorderNotes(items: ReorderItem[]): Promise<void> {
-    error.value = null
+    set({ error: null })
     try {
       await notesApi.reorderNotes(items)
       const order = new Map(items.map((i) => [i.id, i.sort_order]))
-      notes.value = notes.value.map((n) =>
-        order.has(n.id) ? { ...n, sort_order: order.get(n.id)! } : n,
-      )
+      set((s) => ({
+        notes: s.notes.map((n) =>
+          order.has(n.id) ? { ...n, sort_order: order.get(n.id)! } : n,
+        ),
+      }))
     } catch (e: unknown) {
       fail('Failed to reorder notes', e)
       throw e
@@ -277,17 +299,16 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   async function reorderFolders(items: ReorderItem[]): Promise<void> {
-    error.value = null
+    set({ error: null })
     try {
       await notesApi.reorderFolders(items)
       const order = new Map(items.map((i) => [i.id, i.sort_order]))
       // Same ordering the backend list uses: sort_order, then name.
-      folders.value = folders.value
-        .map((f) => (order.has(f.id) ? { ...f, sort_order: order.get(f.id)! } : f))
-        .sort(
-          (a, b) =>
-            a.sort_order - b.sort_order || a.name.localeCompare(b.name),
-        )
+      set((s) => ({
+        folders: s.folders
+          .map((f) => (order.has(f.id) ? { ...f, sort_order: order.get(f.id)! } : f))
+          .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
+      }))
     } catch (e: unknown) {
       fail('Failed to reorder notebooks', e)
       throw e
@@ -295,12 +316,12 @@ export const useNotesStore = defineStore('notes', () => {
   }
 
   return {
-    notes,
-    folders,
-    currentNote,
-    total,
-    loading,
-    error,
+    notes: [],
+    folders: [],
+    currentNote: null,
+    total: 0,
+    loading: false,
+    error: null,
     fetchNotes,
     fetchFolders,
     selectNote,

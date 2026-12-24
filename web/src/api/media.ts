@@ -1,5 +1,4 @@
-import { request, formDataRequest, API_ORIGIN } from './client'
-import { urlOr } from '../utils/runtime'
+import { request, formDataRequest, API_BASE_PATH } from './client'
 import type { MediaResponse, MediaTimelineResponse } from '../types'
 
 export const mediaApi = {
@@ -19,8 +18,7 @@ export const mediaApi = {
     return request(`/media/${id}`)
   },
 
-  /** Import a local file by absolute path as entry media (Tauri native
-   *  drag-drop gives a path, not a File object). Sandboxed to home+temp. */
+  /** Import a local file by absolute path as entry media. Sandboxed to home+temp. */
   uploadFromPath(
     entryId: number,
     path: string,
@@ -41,12 +39,7 @@ export const mediaApi = {
   },
 
   fileUrl(id: number): string {
-    // Mobile streams via the Rust media:// protocol (Android webview form:
-    // http://media.localhost); Range requests are honored for A/V seek.
-    return urlOr(
-      `http://media.localhost/file/${id}`,
-      `${API_ORIGIN}/api/v1/media/${id}/file`,
-    )
+    return `${API_BASE_PATH}/media/${id}/file`
   },
 
   /** Cached WebP thumbnail whose longest side is ≤ `max` px (default and
@@ -54,14 +47,9 @@ export const mediaApi = {
    *  viewer fetches the full /file only once the user zooms past ~2×
    *  viewport, or on download). Pass a small `max` for tiles: a 640 px
    *  thumbnail shown at ~100 px still decodes a 640 px bitmap. For a VIDEO id
-   *  the backend answers with a poster frame (404 when it can't make one).
-   *  On mobile: the Rust media:// protocol's /thumb route, which serves the
-   *  file itself and ignores query strings — so `max` is dropped there. */
+   *  the backend answers with a poster frame (404 when it can't make one). */
   thumbUrl(id: number, max?: number): string {
-    return urlOr(
-      `http://media.localhost/thumb/${id}`,
-      `${API_ORIGIN}/api/v1/media/${id}/thumb${max ? `?max=${max}` : ''}`,
-    )
+    return `${API_BASE_PATH}/media/${id}/thumb${max ? `?max=${max}` : ''}`
   },
 
   delete(id: number): Promise<void> {

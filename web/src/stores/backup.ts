@@ -1,77 +1,78 @@
-import { defineStore } from 'pinia'
-import { ref, shallowRef } from 'vue'
+import { create } from 'zustand'
 import type { BackupConfigResponse, BackupSnapshotResponse } from '../types'
 import { backupApi } from '../api/backup'
 import { failStoreError } from './storeError'
 
-export const useBackupStore = defineStore('backup', () => {
-  const configs = shallowRef<BackupConfigResponse[]>([])
-  const snapshots = shallowRef<BackupSnapshotResponse[]>([])
-  const loading = ref(false)
-  const error = ref<string | null>(null)
-  const lastBackupResult = ref<BackupSnapshotResponse | null>(null)
-  const lastRestoreResult = ref<Record<string, unknown> | null>(null)
+interface BackupState {
+  configs: BackupConfigResponse[]
+  snapshots: BackupSnapshotResponse[]
+  loading: boolean
+  error: string | null
+  lastBackupResult: BackupSnapshotResponse | null
+  lastRestoreResult: Record<string, unknown> | null
+  fetchConfigs: () => Promise<void>
+  fetchSnapshots: (configId?: number) => Promise<void>
+  runBackup: (configId: number) => Promise<BackupSnapshotResponse>
+  restore: (configId: number) => ReturnType<typeof backupApi.restore>
+  deleteConfig: (configId: number) => Promise<void>
+}
 
-
-  async function fetchConfigs() {
-    loading.value = true
-    try {
-      configs.value = await backupApi.getConfigs()
-      error.value = null
-    } catch (e: unknown) {
-      failStoreError(error, 'Failed to load backup configs', e)
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function fetchSnapshots(configId?: number) {
-    try {
-      const res = await backupApi.listSnapshots(configId)
-      snapshots.value = res.items
-      error.value = null
-    } catch (e: unknown) {
-      failStoreError(error, 'Failed to load backups', e)
-    }
-  }
-
-  async function runBackup(configId: number) {
-    lastBackupResult.value = null
-    const snapshot = await backupApi.runBackup(configId)
-    lastBackupResult.value = snapshot
-    // Refresh data
-    await Promise.all([fetchConfigs(), fetchSnapshots()])
-    return snapshot
-  }
-
-  async function restore(configId: number) {
-    lastRestoreResult.value = null
-    const result = await backupApi.restore(configId)
-    lastRestoreResult.value = result
-    return result
-  }
-
-  async function deleteConfig(configId: number) {
-    try {
-      await backupApi.deleteConfig(configId)
-    } catch (e: unknown) {
-      failStoreError(error, 'Failed to delete backup config', e)
-      throw e
-    }
-    await fetchConfigs()
-  }
+export const useBackupStore = create<BackupState>()((set, get) => {
+  const fail = (fallback: string, e: unknown) =>
+    failStoreError((error) => set({ error }), fallback, e)
 
   return {
-    configs,
-    snapshots,
-    loading,
-    error,
-    lastBackupResult,
-    lastRestoreResult,
-    fetchConfigs,
-    fetchSnapshots,
-    runBackup,
-    restore,
-    deleteConfig,
+    configs: [],
+    snapshots: [],
+    loading: false,
+    error: null,
+    lastBackupResult: null,
+    lastRestoreResult: null,
+
+    async fetchConfigs() {
+      set({ loading: true })
+      try {
+        set({ configs: await backupApi.getConfigs(), error: null })
+      } catch (e: unknown) {
+        fail('Failed to load backup configs', e)
+      } finally {
+        set({ loading: false })
+      }
+    },
+
+    async fetchSnapshots(configId) {
+      try {
+        const res = await backupApi.listSnapshots(configId)
+        set({ snapshots: res.items, error: null })
+      } catch (e: unknown) {
+        fail('Failed to load backups', e)
+      }
+    },
+
+    async runBackup(configId) {
+      set({ lastBackupResult: null })
+      const snapshot = await backupApi.runBackup(configId)
+      set({ lastBackupResult: snapshot })
+      // Refresh data
+      await Promise.all([get().fetchConfigs(), get().fetchSnapshots()])
+      return snapshot
+    },
+
+    async restore(configId) {
+      set({ lastRestoreResult: null })
+      const result = await backupApi.restore(configId)
+      set({ lastRestoreResult: result })
+      return result
+    },
+
+    async deleteConfig(configId) {
+      try {
+        await backupApi.deleteConfig(configId)
+      } catch (e: unknown) {
+        fail('Failed to delete backup config', e)
+        throw e
+      }
+      await get().fetchConfigs()
+    },
   }
 })

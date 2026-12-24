@@ -5,7 +5,7 @@
  * slower older month used to settle last and render the wrong month.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import type { CalendarEntryResponse } from '../types'
 
 const { calendarMonth } = vi.hoisted(() => ({ calendarMonth: vi.fn() }))
@@ -37,7 +37,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  resetStores(useEntriesStore)
   calendarMonth.mockReset()
 })
 
@@ -49,7 +49,7 @@ describe('entries store fetchCalendarMonth stale-response guard', () => {
       .mockImplementationOnce(() => jan.promise)
       .mockImplementationOnce(() => feb.promise)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const p1 = store.fetchCalendarMonth(2026, 0)
     const p2 = store.fetchCalendarMonth(2026, 1)
 
@@ -71,7 +71,7 @@ describe('entries store fetchCalendarMonth stale-response guard', () => {
         Promise.resolve([entry(3, 'Fresh', '2026-03-02')]),
       )
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const p1 = store.fetchCalendarMonth(2026, 0)
     const p2 = store.fetchCalendarMonth(2026, 1)
     await p2
@@ -91,7 +91,7 @@ describe('entries store fetchCalendarMonth stale-response guard', () => {
       .mockImplementationOnce(() => slowOld.promise)
       .mockImplementationOnce(() => slowNew.promise)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const p1 = store.fetchCalendarMonth(2026, 0)
     const p2 = store.fetchCalendarMonth(2026, 1)
 

@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { useState, type RefObject } from 'react'
 import { callAiTool } from '../api/ai'
 import {
   AI_TOOL_BY_ID,
@@ -6,212 +6,230 @@ import {
   truncateForAi,
   type AiTruncation,
 } from './aiToolRegistry'
+import type { EditorBuffer } from './editorBuffer'
+import { useStateRef } from './useStateRef'
 import { errorMessage } from '../utils/errorMessage'
 import { useToastStore } from '../stores/toast'
 
 // Re-exported so existing imports from this module keep resolving.
 export type { AiTruncation } from './aiToolRegistry'
 
-export function useAiTools(
-  body: Ref<string>,
-  getSelection: () => string,
-  applyToSelection: (text: string) => void,
-  cachedSelStart: Ref<number>,
-  cachedSelEnd: Ref<number>,
-  textarea: Ref<HTMLTextAreaElement | null>,
-  pushHistory: () => void,
-  markDirty: () => void,
-) {
-  const aiLoading = ref(false)
-  const aiToolActive = ref<string | null>(null)
-  const aiResult = ref<string | null>(null)
-  const aiResultMode = ref<string | null>(null)
-  const aiOriginalText = ref('')
-  const aiOriginalStart = ref(0)
-  const aiOriginalEnd = ref(0)
+export interface AiToolsOptions extends EditorBuffer {
+  getSelection: () => string
+  applyToSelection: (text: string) => void
+  cachedSelStart: Readonly<RefObject<number>>
+  cachedSelEnd: Readonly<RefObject<number>>
+  pushHistory: () => void
+  markDirty: () => void
+}
+
+/** The callbacks must be stable or read refs only: the first ones are kept. */
+export function useAiTools(opts: AiToolsOptions) {
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiToolActive, setAiToolActive] = useState<string | null>(null)
+  const [aiResult, setAiResult, aiResultRef] = useStateRef<string | null>(null)
+  const [aiResultMode, setAiResultMode, aiResultModeRef] = useStateRef<string | null>(null)
   /** Current parameter value for the active tool (mode / language…). */
-  const aiParamValue = ref<string>('')
+  const [aiParamValue, setAiParamValue, aiParamValueRef] = useStateRef('')
   /** Non-null when the selection was cut to the backend limit (spec AI3). */
-  const aiTruncation = ref<AiTruncation | null>(null)
-  /** 0-based retry attempt; each retry bumps backend temperature (spec AI5). */
-  const aiAttempt = ref(0)
+  const [aiTruncation, setAiTruncation] = useState<AiTruncation | null>(null)
 
-  async function runAiTool(mode: string, paramOverride?: string, attempt = 0) {
-    const def = AI_TOOL_BY_ID[mode]
-    if (!def) return
+  const [engine] = useState(() => {
+    const {
+      body,
+      setBody,
+      textarea,
+      getSelection,
+      applyToSelection,
+      cachedSelStart,
+      cachedSelEnd,
+      pushHistory,
+      markDirty,
+    } = opts
+    let aiOriginalText = ''
+    let aiOriginalStart = 0
+    let aiOriginalEnd = 0
+    /** 0-based retry attempt; each retry bumps backend temperature (spec AI5). */
+    let aiAttempt = 0
 
-    const selectedText = getSelection()
-    if (!selectedText.trim()) {
-      useToastStore().error('Select some text in the editor first.')
-      return
-    }
-    // The AI schemas cap text at 50k — an over-long selection would come back
-    // as a raw 422 validation toast; fail soft with a clear message instead.
-    if (selectedText.length > 50_000) {
-      useToastStore().error(
-        'AI tools work on selections up to 50,000 characters — shorten the selection and try again.',
-      )
-      return
-    }
+    async function runAiTool(mode: string, paramOverride?: string, attempt = 0) {
+      const def = AI_TOOL_BY_ID[mode]
+      if (!def) return
 
-    const el = textarea.value
-    if (el) {
-      const focused = document.activeElement === el
-      aiOriginalStart.value = focused ? el.selectionStart : cachedSelStart.value
-      aiOriginalEnd.value = focused ? el.selectionEnd : cachedSelEnd.value
-    } else {
-      aiOriginalStart.value = cachedSelStart.value
-      aiOriginalEnd.value = cachedSelEnd.value
-    }
-    aiOriginalText.value = selectedText
-
-    if (paramOverride !== undefined) {
-      aiParamValue.value = paramOverride
-    } else if (def.param) {
-      aiParamValue.value = def.param.default
-    }
-
-    // Non-silent truncation (spec AI3): the notice is set BEFORE the request so
-    // it is visible while the tool runs, not only with the result.
-    const sent = truncateForAi(selectedText)
-    aiTruncation.value = sent.truncation
-    aiAttempt.value = attempt
-
-    aiLoading.value = true
-    aiResultMode.value = mode
-    aiToolActive.value = mode
-
-    try {
-      const { text } = await callAiTool(def, sent.text, aiParamValue.value, {
-        attempt,
-        entryContext: currentEntryContext(),
-      })
-      if (text) {
-        aiResult.value = text
-      } else {
-        // A 200 with empty text used to just stop the spinner with nothing
-        // shown — say so instead (the drawer has no result to render).
-        useToastStore().error('The model returned no text.')
+      const selectedText = getSelection()
+      if (!selectedText.trim()) {
+        useToastStore.getState().error('Select some text in the editor first.')
+        return
       }
-    } catch (e: unknown) {
-      useToastStore().error(`AI tool failed: ${errorMessage(e)}`)
-      aiResultMode.value = null
-    } finally {
-      aiLoading.value = false
-      aiToolActive.value = null
-    }
-  }
+      // The AI schemas cap text at 50k — an over-long selection would come back
+      // as a raw 422 validation toast; fail soft with a clear message instead.
+      if (selectedText.length > 50_000) {
+        useToastStore.getState().error(
+          'AI tools work on selections up to 50,000 characters — shorten the selection and try again.',
+        )
+        return
+      }
 
-  /** The request can run for minutes on a local model; typing while it runs
-   *  shifts the captured offsets. Splicing into a stale span would silently
-   *  mangle unrelated text, so both apply paths re-validate the anchor first
-   *  and bail out (result stays up for Copy) when it has moved. */
-  function aiAnchorIsStale(atEnd = false): boolean {
-    const original = aiOriginalText.value
-    // runAiTool always captures a non-empty selection, so the empty case is
-    // only the legacy append-at-end flow — there is no anchor to invalidate.
-    if (!original) return atEnd && aiOriginalEnd.value > body.value.length
-    return atEnd
-      ? body.value.slice(aiOriginalEnd.value - original.length, aiOriginalEnd.value) !== original
-      : body.value.slice(aiOriginalStart.value, aiOriginalEnd.value) !== original
-  }
-
-  function aiResultReplace() {
-    if (!aiResult.value) return
-    if (aiAnchorIsStale()) {
-      useToastStore().error(
-        'The text changed while the AI tool ran — reselect and try again.',
-      )
-      return
-    }
-    if (aiOriginalText.value) {
-      const el = textarea.value
+      const el = textarea.current
       if (el) {
-        el.focus()
-        el.selectionStart = aiOriginalStart.value
-        el.selectionEnd = aiOriginalEnd.value
+        const focused = document.activeElement === el
+        aiOriginalStart = focused ? el.selectionStart : cachedSelStart.current
+        aiOriginalEnd = focused ? el.selectionEnd : cachedSelEnd.current
+      } else {
+        aiOriginalStart = cachedSelStart.current
+        aiOriginalEnd = cachedSelEnd.current
       }
-      applyToSelection(aiResult.value)
-    } else {
-      body.value += aiResult.value
+      aiOriginalText = selectedText
+
+      if (paramOverride !== undefined) {
+        setAiParamValue(paramOverride)
+      } else if (def.param) {
+        setAiParamValue(def.param.default)
+      }
+
+      // Non-silent truncation (spec AI3): the notice is set BEFORE the request so
+      // it is visible while the tool runs, not only with the result.
+      const sent = truncateForAi(selectedText)
+      setAiTruncation(sent.truncation)
+      aiAttempt = attempt
+
+      setAiLoading(true)
+      setAiResultMode(mode)
+      setAiToolActive(mode)
+
+      try {
+        const { text } = await callAiTool(def, sent.text, aiParamValueRef.current, {
+          attempt,
+          entryContext: currentEntryContext(),
+        })
+        if (text) {
+          setAiResult(text)
+        } else {
+          // A 200 with empty text used to just stop the spinner with nothing
+          // shown — say so instead (the drawer has no result to render).
+          useToastStore.getState().error('The model returned no text.')
+        }
+      } catch (e: unknown) {
+        useToastStore.getState().error(`AI tool failed: ${errorMessage(e)}`)
+        setAiResultMode(null)
+      } finally {
+        setAiLoading(false)
+        setAiToolActive(null)
+      }
+    }
+
+    /** The request can run for minutes on a local model; typing while it runs
+     *  shifts the captured offsets. Splicing into a stale span would silently
+     *  mangle unrelated text, so both apply paths re-validate the anchor first
+     *  and bail out (result stays up for Copy) when it has moved. */
+    function aiAnchorIsStale(atEnd = false): boolean {
+      const original = aiOriginalText
+      // runAiTool always captures a non-empty selection, so the empty case is
+      // only the legacy append-at-end flow — there is no anchor to invalidate.
+      if (!original) return atEnd && aiOriginalEnd > body.current.length
+      return atEnd
+        ? body.current.slice(aiOriginalEnd - original.length, aiOriginalEnd) !== original
+        : body.current.slice(aiOriginalStart, aiOriginalEnd) !== original
+    }
+
+    function aiResultReplace() {
+      if (!aiResultRef.current) return
+      if (aiAnchorIsStale()) {
+        useToastStore.getState().error(
+          'The text changed while the AI tool ran — reselect and try again.',
+        )
+        return
+      }
+      if (aiOriginalText) {
+        const el = textarea.current
+        if (el) {
+          el.focus()
+          el.selectionStart = aiOriginalStart
+          el.selectionEnd = aiOriginalEnd
+        }
+        applyToSelection(aiResultRef.current)
+      } else {
+        setBody(body.current + aiResultRef.current)
+        pushHistory()
+        markDirty()
+      }
+      clearAiResult()
+    }
+
+    function aiResultInsert() {
+      if (!aiResultRef.current) return
+      const end = aiOriginalEnd
+      // Insert lands right after the original selection — verifying the text
+      // just before `end` still matches confirms the point hasn't moved.
+      if (aiAnchorIsStale(true)) {
+        useToastStore.getState().error(
+          'The text changed while the AI tool ran — reselect and try again.',
+        )
+        return
+      }
+      setBody(
+        body.current.slice(0, end) + '\n' + aiResultRef.current + body.current.slice(end),
+      )
       pushHistory()
       markDirty()
-    }
-    clearAiResult()
-  }
-
-  function aiResultInsert() {
-    if (!aiResult.value) return
-    const end = aiOriginalEnd.value
-    // Insert lands right after the original selection — verifying the text
-    // just before `end` still matches confirms the point hasn't moved.
-    if (aiAnchorIsStale(true)) {
-      useToastStore().error(
-        'The text changed while the AI tool ran — reselect and try again.',
-      )
-      return
-    }
-    body.value =
-      body.value.slice(0, end) + '\n' + aiResult.value + body.value.slice(end)
-    pushHistory()
-    markDirty()
-    clearAiResult()
-  }
-
-  function aiResultRetry() {
-    const mode = aiResultMode.value
-    if (!mode) return
-    // Vary the request (spec AI5): next attempt raises the temperature.
-    runAiTool(mode, undefined, aiAttempt.value + 1)
-  }
-
-  async function aiResultCopy() {
-    if (!aiResult.value) return
-    // A rejected clipboard permission must not become an unhandled rejection
-    // (the copy button would look like it worked) — surface it and keep the
-    // result up so the user can retry or copy it manually (EntryEditor's
-    // copyToClipboard/cutToClipboard guard pattern).
-    try {
-      await navigator.clipboard.writeText(aiResult.value)
       clearAiResult()
-    } catch {
-      useToastStore().error(
-        'Clipboard unavailable — copy was blocked by the browser.',
-      )
     }
-  }
 
-  function clearAiResult() {
-    aiResult.value = null
-    aiResultMode.value = null
-    aiOriginalText.value = ''
-    aiTruncation.value = null
-  }
+    function aiResultRetry() {
+      const mode = aiResultModeRef.current
+      if (!mode) return
+      // Vary the request (spec AI5): next attempt raises the temperature.
+      runAiTool(mode, undefined, aiAttempt + 1)
+    }
 
-  function applyToolParam(value: string) {
-    const mode = aiResultMode.value
-    if (!mode) return
-    // A param change is a fresh request, not a retry — reset the attempt.
-    runAiTool(mode, value, 0)
-  }
+    async function aiResultCopy() {
+      if (!aiResultRef.current) return
+      // A rejected clipboard permission must not become an unhandled rejection
+      // (the copy button would look like it worked) — surface it and keep the
+      // result up so the user can retry or copy it manually (EntryEditor's
+      // copyToClipboard/cutToClipboard guard pattern).
+      try {
+        await navigator.clipboard.writeText(aiResultRef.current)
+        clearAiResult()
+      } catch {
+        useToastStore.getState().error(
+          'Clipboard unavailable — copy was blocked by the browser.',
+        )
+      }
+    }
+
+    function clearAiResult() {
+      setAiResult(null)
+      setAiResultMode(null)
+      aiOriginalText = ''
+      setAiTruncation(null)
+    }
+
+    function applyToolParam(value: string) {
+      const mode = aiResultModeRef.current
+      if (!mode) return
+      // A param change is a fresh request, not a retry — reset the attempt.
+      runAiTool(mode, value, 0)
+    }
+
+    return {
+      runAiTool,
+      aiResultReplace,
+      aiResultInsert,
+      aiResultRetry,
+      aiResultCopy,
+      applyToolParam,
+      clearAiResult,
+    }
+  })
 
   return {
     aiLoading,
     aiToolActive,
     aiResult,
     aiResultMode,
-    aiOriginalText,
-    aiOriginalStart,
-    aiOriginalEnd,
     aiParamValue,
     aiTruncation,
-    aiAttempt,
-    runAiTool,
-    aiResultReplace,
-    aiResultInsert,
-    aiResultRetry,
-    aiResultCopy,
-    applyToolParam,
-    clearAiResult,
+    ...engine,
   }
 }

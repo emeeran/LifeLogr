@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { dismissWhatsNew, skipStartupOverlays } from './helpers'
 
-// The memorial dedication splash (SplashScreen.vue) is a full-screen z-[200]
+// The memorial dedication splash (SplashScreen.tsx) is a full-screen z-[200]
 // overlay shown on startup while the "memorial-title" feature is on; it holds
 // for up to 10s. It defaults ON, so on a fresh browser context it covers the
 // editor and stalls every selector below. This spec exercises the voice
 // recorder, not the splash, so disable it deterministically before first paint
-// — App.vue reads `lifelogr-memorial-title` from localStorage on mount.
+// — App.tsx reads `lifelogr-memorial-title` from localStorage on mount.
 test.beforeEach(async ({ page }) => {
   await skipStartupOverlays(page)
 })

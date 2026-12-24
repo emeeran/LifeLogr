@@ -1,79 +1,93 @@
-import { ref, computed, nextTick, type Ref } from 'vue'
+import { useState } from 'react'
+import type { EditorBuffer } from './editorBuffer'
+import { useNextTick } from './useNextTick'
+import { useStateRef } from './useStateRef'
 
-export function useFindReplace(
-  body: Ref<string>,
-  textarea: Ref<HTMLTextAreaElement | null>,
-  pushHistory: () => void,
-) {
-  const showFind = ref(false)
-  const findQuery = ref('')
-  const replaceQuery = ref('')
-  const findIndex = ref(-1)
-  const findCount = ref(0)
+export function useFindReplace(buffer: EditorBuffer, pushHistory: () => void) {
+  const [showFind, setShowFind, showFindRef] = useStateRef(false)
+  const [findQuery, setFindQuery, findQueryRef] = useStateRef('')
+  const [replaceQuery, setReplaceQuery, replaceQueryRef] = useStateRef('')
+  const [findIndex, setFindIndex, findIndexRef] = useStateRef(-1)
+  const [findCount, setFindCount] = useState(0)
+  const nextTick = useNextTick()
 
-  const findMatches = computed(() => {
-    if (!findQuery.value) {
-      findIndex.value = -1
-      findCount.value = 0
-      return []
+  const [engine] = useState(() => {
+    const { body, setBody, textarea } = buffer
+
+    /** Searched on demand (jump / replace), not per keystroke: the count in
+     *  the find bar therefore updates when a match is visited. */
+    function findMatches(): number[] {
+      if (!findQueryRef.current) {
+        setFindIndex(-1)
+        setFindCount(0)
+        return []
+      }
+      const matches: number[] = []
+      const q = findQueryRef.current.toLowerCase()
+      const txt = body.current.toLowerCase()
+      let i = -1
+      while ((i = txt.indexOf(q, i + 1)) !== -1) matches.push(i)
+      setFindCount(matches.length)
+      return matches
     }
-    const matches: number[] = []
-    const q = findQuery.value.toLowerCase()
-    const txt = body.value.toLowerCase()
-    let i = -1
-    while ((i = txt.indexOf(q, i + 1)) !== -1) matches.push(i)
-    findCount.value = matches.length
-    return matches
+
+    function jumpToMatch(dir: 1 | -1 = 1) {
+      const matches = findMatches()
+      if (!matches.length) {
+        setFindIndex(-1)
+        return
+      }
+      if (findIndexRef.current === -1) {
+        setFindIndex(0)
+      } else {
+        setFindIndex((findIndexRef.current + dir + matches.length) % matches.length)
+      }
+      const pos = matches[findIndexRef.current]
+      nextTick(() => {
+        const el = textarea.current
+        if (!el) return
+        el.focus()
+        el.selectionStart = pos
+        el.selectionEnd = pos + findQueryRef.current.length
+      })
+    }
+
+    function replaceOne() {
+      if (findIndexRef.current < 0) return
+      const matches = findMatches()
+      if (!matches.length) return
+      const pos = matches[findIndexRef.current]
+      setBody(
+        body.current.slice(0, pos) +
+          replaceQueryRef.current +
+          body.current.slice(pos + findQueryRef.current.length),
+      )
+      pushHistory()
+      nextTick(() => jumpToMatch(1))
+    }
+
+    function replaceAll() {
+      if (!findQueryRef.current) return
+      setBody(body.current.split(findQueryRef.current).join(replaceQueryRef.current))
+      pushHistory()
+      setFindIndex(-1)
+    }
+
+    return { jumpToMatch, replaceOne, replaceAll }
   })
-
-  function jumpToMatch(dir: 1 | -1 = 1) {
-    if (!findMatches.value.length) {
-      findIndex.value = -1
-      return
-    }
-    if (findIndex.value === -1) {
-      findIndex.value = 0
-    } else {
-      findIndex.value =
-        (findIndex.value + dir + findMatches.value.length) %
-        findMatches.value.length
-    }
-    const pos = findMatches.value[findIndex.value]
-    nextTick(() => {
-      if (!textarea.value) return
-      textarea.value.focus()
-      textarea.value.selectionStart = pos
-      textarea.value.selectionEnd = pos + findQuery.value.length
-    })
-  }
-
-  function replaceOne() {
-    if (findIndex.value < 0 || !findMatches.value.length) return
-    const pos = findMatches.value[findIndex.value]
-    body.value =
-      body.value.slice(0, pos) +
-      replaceQuery.value +
-      body.value.slice(pos + findQuery.value.length)
-    pushHistory()
-    nextTick(() => jumpToMatch(1))
-  }
-
-  function replaceAll() {
-    if (!findQuery.value) return
-    body.value = body.value.split(findQuery.value).join(replaceQuery.value)
-    pushHistory()
-    findIndex.value = -1
-  }
 
   return {
     showFind,
+    setShowFind,
+    showFindRef,
     findQuery,
+    setFindQuery,
+    findQueryRef,
     replaceQuery,
+    setReplaceQuery,
     findIndex,
+    setFindIndex,
     findCount,
-    findMatches,
-    jumpToMatch,
-    replaceOne,
-    replaceAll,
+    ...engine,
   }
 }

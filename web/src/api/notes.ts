@@ -1,5 +1,4 @@
-import { request, textRequest, UPLOAD_TIMEOUT_MS, API_ORIGIN } from './client'
-import { urlOr } from '../utils/runtime'
+import { request, textRequest, UPLOAD_TIMEOUT_MS, API_BASE_PATH } from './client'
 import type { JobStartResponse } from './backup'
 import type {
   NoteResponse,
@@ -223,22 +222,18 @@ export const notesApi = {
   },
 
   mediaFileUrl(noteId: number, mediaId: number): string {
-    // Mobile: the Rust media:// protocol's /note/{id} route.
-    return urlOr(
-      `http://media.localhost/note/${mediaId}`,
-      `${API_ORIGIN}/api/v1/notes/${noteId}/media/${mediaId}/file`,
-    )
+    return `${API_BASE_PATH}/notes/${noteId}/media/${mediaId}/file`
   },
 
   // ── Notes import / export ──
   exportMarkdownUrl(): string {
-    return `${API_ORIGIN}/api/v1/notes/export/markdown`
+    return `${API_BASE_PATH}/notes/export/markdown`
   },
   exportSingleMarkdownUrl(id: number): string {
-    return `${API_ORIGIN}/api/v1/notes/${id}/export/markdown`
+    return `${API_BASE_PATH}/notes/${id}/export/markdown`
   },
   exportJsonUrl(): string {
-    return `${API_ORIGIN}/api/v1/notes/export/json`
+    return `${API_BASE_PATH}/notes/export/json`
   },
   /** Full notes export as HTML text (goes through the shared transport so
    *  failures carry the backend's detail, not a bare status code). */

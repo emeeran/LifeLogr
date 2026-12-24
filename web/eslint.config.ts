@@ -1,44 +1,30 @@
-// ESLint flat config. Deliberately pragmatic: catches real defects (unused
-// vars, unsanitized HTML, leaking loops) without fighting the existing style.
-// Style/formatting stays with prettier-if-ever-added; nothing here enforces
-// quote/comma taste.
-import pluginVue from 'eslint-plugin-vue'
-import { defineConfigWithVueTs, vueTsConfigs } from '@vue/eslint-config-typescript'
+// ESLint flat config. Deliberately pragmatic: real defects only, no style.
+import js from '@eslint/js'
+import reactHooks from 'eslint-plugin-react-hooks'
+import globals from 'globals'
+import tseslint from 'typescript-eslint'
 
-export default defineConfigWithVueTs(
+export default tseslint.config(
+  { ignores: ['dist/**', 'node_modules/**', 'vendor/**', 'test-results/**', 'playwright-report/**'] },
+  js.configs.recommended,
+  tseslint.configs.recommended,
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'test-results/**', 'playwright-report/**'],
-  },
-  pluginVue.configs['flat/recommended'],
-  vueTsConfigs.recommended,
-  {
-    files: ['**/*.vue', '**/*.ts'],
+    files: ['**/*.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.browser } },
+    plugins: { 'react-hooks': reactHooks },
     rules: {
       '@typescript-eslint/no-unused-vars': [
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' },
       ],
-      // The codebase uses this shape throughout; not worth a mass reformat.
-      'vue/multi-word-component-names': 'off',
-      // Pure style — the codebase predates it and churn helps no one.
-      'vue/attributes-order': 'off',
-      'vue/max-attributes-per-line': 'off',
-      'vue/singleline-html-element-content-newline': 'off',
-      'vue/html-self-closing': 'off',
-      'vue/html-indent': 'off',
-      'vue/html-closing-bracket-newline': 'off',
-      'vue/first-attribute-linebreak': 'off',
-      'vue/attribute-hyphenation': 'off',
-      'vue/component-name-in-template-casing': 'off',
-      // v-html is always paired with DOMPurify here; the shared
-      // renderMarkdown() util is the enforced pattern going forward.
-      'vue/no-v-html': 'warn',
-    },
-  },
-  {
-    files: ['src/**/*.test.ts', 'tests/**/*.ts'],
-    rules: {
-      '@typescript-eslint/no-non-null-assertion': 'off',
+      'react-hooks/rules-of-hooks': 'error',
+      // A deliberately partial dependency list goes through `useWatch`
+      // (see CLAUDE.md) instead of a disable comment.
+      'react-hooks/exhaustive-deps': 'error',
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      // The stores' seq guards return from `finally`-adjacent blocks; the TS
+      // compiler already covers undefined names.
+      'no-undef': 'off',
     },
   },
 )

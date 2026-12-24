@@ -2,7 +2,7 @@
  * Single source of truth for the editor's AI tools.
  *
  * Every consumer — the AI drawer, the right-click context menu, and the
- * useAiTools composable — iterates `AI_TOOLS`. The menu presents the folded
+ * useAiTools hook — iterates `AI_TOOLS`. The menu presents the folded
  * tool contract set: rewrite-style operations are one "Rewrite" tool with a
  * mode parameter, and summarize/key-points/actions fold into one "Summarize"
  * tool with a mode parameter. `define` is dropped from the menu (its backend
@@ -11,7 +11,6 @@
  * Adding a tool is a data change here (plus its backend prompt builder for
  * `/ai/tool/<id>` tools).
  */
-import type { Component } from 'vue'
 import {
   FileText,
   Heading,
@@ -21,7 +20,8 @@ import {
   PenLine,
   Type,
   Wand2,
-} from 'lucide-vue-next'
+  type LucideIcon,
+} from 'lucide-react'
 import { useEntriesStore } from '../stores/entries'
 import { useUiStore } from '../stores/ui'
 
@@ -41,8 +41,8 @@ export interface AiToolDef {
   id: string
   /** Short label for buttons / menu items. */
   label: string
-  /** lucide-vue-next icon component. */
-  icon: Component
+  /** lucide-react icon component. */
+  icon: LucideIcon
   /** API endpoint relative to the client base. */
   endpoint: string
   /** Response field holding the result text. */
@@ -184,15 +184,15 @@ export interface AiEntryContext {
 
 /** Read the entry context from the currently open journal entry, if any. */
 export function currentEntryContext(): AiEntryContext | null {
-  const entry = useEntriesStore().currentEntry
+  const entry = useEntriesStore.getState().currentEntry
   if (!entry) return null
   // Only the entry actually open in the editor is valid context. A fresh
   // "new entry" (editingEntryId === -1) never clears currentEntry, so without
   // this guard AI tools on it would carry the PREVIOUS entry's date, title
   // and tags into the system channel. Both stores are read at call time
   // (same pattern as useEntriesStore above) — this module is a plain registry,
-  // not a composable running inside a component setup.
-  if (useUiStore().editingEntryId !== entry.id) return null
+  // not a hook.
+  if (useUiStore.getState().editingEntryId !== entry.id) return null
   return {
     date: entry.entry_date ?? null,
     title: entry.title ?? null,

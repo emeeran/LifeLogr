@@ -54,7 +54,7 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
   files are unlinked only during permanent purge and only **after** the DB commit.
 - **Inline migrations, no Alembic.** Schema evolution lives in
   `backend/app/core/database.py` and must be idempotent on every boot.
-- **Version parity.** Five version sources move together via `make bump`; docs
+- **Version parity.** Six version sources move together via `make bump`; docs
   version strings must match `web/package.json` (`make check-version`,
   `make docs-check`).
 - **No silent failures.** Never write `except: pass`; log with context.
@@ -68,16 +68,16 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
 | Tool | Version / notes |
 |---|---|
 | Python | 3.11+ (backend). Managed **only** with `uv` — never `pip`. |
-| Node.js | 20+ (frontend). |
+| Node.js | 20+, with pnpm 10.28 for `web/` (npm for the phone UI). |
 | Rust | stable toolchain + Tauri v2 CLI (Android app in `mobile/` only). |
 | System libs | `tesseract-ocr` for OCR; GStreamer/`libportaudio2` for media/audio. |
 
 ### Install and run
 
 ```bash
-make setup        # backend: uv sync --frozen · frontend: npm ci
+make setup        # backend: uv sync --frozen · web UI: pnpm · phone UI: npm ci
 make run          # backend on http://127.0.0.1:8000 (uvicorn --reload)
-cd web && npm run dev   # Vite on http://localhost:5173, proxies /api
+cd web && pnpm dev      # Vite on http://localhost:5173, proxies /api
 
 ./dev.sh          # optional: both servers on auto-picked free ports
 ```
@@ -137,18 +137,20 @@ Frequently used variables:
 
 | Command | What it does |
 |---|---|
-| `make setup` | `uv sync --frozen` + `npm ci` |
+| `make setup` | `uv sync --frozen`, `pnpm install` (`web/`), `npm ci` (`mobile/ui/`) |
 | `make run` | Backend dev server (`:8000`) |
 | `make test` | Backend pytest (stubs `web/dist` if missing) |
 | `make lint` | `ruff check` + `mypy app/` (strict) |
 | `make fe-test` | Vitest |
-| `make fe-typecheck` | `vue-tsc -b` |
+| `make fe-typecheck` | `tsc --noEmit` |
 | `make fe-lint` | ESLint over `src` and `tests` |
 | `make fe-build` | Production SPA build |
-| `make check` | Everything CI runs: backend lint+tests, frontend typecheck+tests+lint |
-| `make check-version` | The five version sources agree |
+| `make phone-ui-check` | Phone UI (`mobile/ui`): `vue-tsc`, Vitest, ESLint |
+| `make phone-ui-build` | Phone UI build as the Android app embeds it |
+| `make check` | Everything CI runs: backend lint+tests, web and phone UI typecheck+tests+lint, Go |
+| `make check-version` | The six version sources agree |
 | `make docs-check` | Docs version strings match `web/package.json` |
-| `make bump V=x.y.z` | Bump all five version sources |
+| `make bump V=x.y.z` | Bump all six version sources |
 | `make clean` | Remove Python caches |
 
 ---
@@ -166,16 +168,17 @@ LifeSuvadi/
 │   │   ├── schemas/            # Pydantic v2 request/response models
 │   │   └── services/           # business logic (no HTTP concerns)
 │   └── tests/                  # unit/, integration/, golden/, helpers/, conftest.py
-├── web/                   # Vue 3 + Vite + TypeScript SPA
+├── web/                        # React + Vite + TypeScript SPA
 │   └── src/
 │       ├── api/                # typed backend clients (one module per domain)
 │       ├── components/<area>/  # UI, grouped by feature
-│       ├── composables/        # reusable stateful logic
-│       ├── stores/             # Pinia stores
+│       ├── composables/        # reusable hooks
+│       ├── stores/             # zustand stores
 │       ├── utils/              # pure helpers
-│       ├── router.ts, main.ts, App.vue
+│       ├── router.tsx, main.tsx, App.tsx
 │       └── test/               # vitest setup/shim
 │   └── tests/                  # Playwright e2e specs
+├── mobile/                     # Tauri Android app; its Vue 3 UI is mobile/ui/
 ├── scripts/                    # check_version.py, build-web-deb.sh
 ├── docs/                       # architecture, manuals, plans, design, schema
 ├── assets/                     # app logo / shipped static assets
@@ -330,28 +333,29 @@ listener is off unless `ALLOW_DEVICE_SYNC=true`.
 
 ### Bootstrap
 
-`src/main.ts` creates the app, installs Pinia and the router, migrates legacy
-localStorage keys, keeps `ui.activeView` in sync with the route, installs global
-error reporting (Vue handler + `error`/`unhandledrejection`), and mounts (a legacy desktop-shell branch that asked the Tauri shell for
-the backend port remains, unreachable in shipping builds). `App.vue` renders either
-`AppShell` (desktop/web) or `MobileShell`, plus the toaster, confirm host,
-shutdown overlay and health banner.
+This tour covers the web UI in `web/` (conventions: `web/CLAUDE.md`). The phone app
+embeds the Vue app in `mobile/ui/`, which has the same folders.
+
+`src/main.tsx` installs global error reporting (React's `onUncaughtError` +
+`error`/`unhandledrejection`) and mounts the router. `App.tsx` renders `AppShell`
+plus the toaster, confirm host and splash screen.
 
 ### Routing
 
-`src/router.ts` maps views to lazy-loaded components:
+`src/router.tsx` maps views to lazy-loaded components:
 
 | Path | Component |
 |---|---|
-| `/` | redirects to `/calendar` (mobile → `/timeline`) |
-| `/calendar` | `components/calendar/CalendarGrid.vue` |
-| `/timeline` | `components/timeline/TimelineView.vue` |
-| `/notes` | `components/notes/NotesView.vue` |
-| `/media` | `components/media/MediaTimelineView.vue` |
-| `/trash` | `components/trash/TrashView.vue` |
-| `/settings` | `components/settings/SettingsView.vue` |
+| `/` | redirects to `/calendar` |
+| `/calendar` | `components/calendar/CalendarGrid.tsx` |
+| `/timeline` | `components/timeline/TimelineView.tsx` |
+| `/notes` | `components/notes/NotesView.tsx` |
+| `/media` | `components/media/MediaTimelineView.tsx` |
+| `/trash` | `components/trash/TrashView.tsx` |
+| `/settings` | `components/settings/SettingsView.tsx` |
 
-A global `beforeEach` guard prompts before leaving a dirty editor.
+A guard prompts before leaving a dirty editor; `router.tsx` also keeps
+`ui.activeView` in sync with the route.
 
 ### API layer
 
@@ -363,7 +367,7 @@ proxies `/api` and `/health` to `VITE_BACKEND_PORT` (default `8000`).
 
 ### Stores & composables
 
-- Pinia stores: `entries`, `notes`, `ui`, `search`, `tags`, `backup`,
+- zustand stores: `entries`, `notes`, `ui`, `search`, `tags`, `backup`,
   `systemHealth`, `templates`, `toast`.
 - Composables: editor (`useRichTextEditor`, `useEditorHistory`, `useAutoSave`,
   `useFindReplace`, `useDraftRecovery`), attachments/recordings, calendar,
@@ -381,7 +385,7 @@ Grouped by feature under `src/components/`: `calendar/`, `common/`, `editor/`,
 `views/` directory — routed components live in their feature folder.
 
 Rendering markdown/HTML goes through the shared sanitizing path (DOMPurify);
-`v-html` without sanitization is a review blocker. Styling is Tailwind CSS v4.
+`dangerouslySetInnerHTML` without sanitization is a review blocker. Styling is Tailwind CSS v4.
 
 ---
 
@@ -408,22 +412,23 @@ Docker). The Tauri **Android** shell lives in `mobile/` — see `mobile/README.m
   request/response shape.
 - Prefer explicit, typed code; model registrations belong in `models/__init__.py`.
 
-### TypeScript / Vue
+### TypeScript / React
 
-- `vue-tsc -b` must pass. Use `<script setup lang="ts">` and the Composition API.
-- State belongs in Pinia stores; reusable stateful logic in composables.
+- `pnpm typecheck` must pass. Function components and hooks; the rules are in
+  `web/CLAUDE.md` (and `mobile/ui/CLAUDE.md` for the phone's Vue UI).
+- State belongs in zustand stores; reusable stateful logic in `composables/` hooks.
 - Use `useConfirm` for confirmations and `useModalFocus` for dialogs (accessible
   focus trap, Esc, focus restore).
 - Sanitize any rendered HTML (`renderMarkdown` / DOMPurify).
-- ESLint is pragmatic: unused vars are errors (`_`-prefixed ignored), `v-html`
-  warns. Don't reformat unrelated code.
+- ESLint is pragmatic: unused vars are errors (`_`-prefixed ignored), and
+  so are hook-dependency gaps. Don't reformat unrelated code.
 
 ### Files and names
 
 - Backend: `snake_case.py`; one router/service/schema per resource.
-- Frontend: `PascalCase.vue` for components, `useX.ts` for composables,
+- Frontend: `PascalCase.tsx` (+ `.css`) for components, `useX.ts` for composables,
   `x.ts` for stores/api modules.
-- Tests sit next to the code (`*.test.ts`) or under `tests/` (Playwright,
+- Tests sit next to the code (`*.test.ts`, `*.test.tsx`) or under `tests/` (Playwright,
   integration/golden fixtures).
 
 ### Comments
@@ -479,13 +484,13 @@ The suite enforces `fail_under = 78` coverage. Tests must exercise the real path
 
 ### Frontend (Vitest)
 
-`web/vitest.config.ts` runs `src/**/*.test.ts` under `happy-dom`, with a
-storage shim and the Vue plugin. Tests cover pure helpers and setup-order
+`web/vitest.config.ts` runs `src/**/*.test.{ts,tsx}` under `happy-dom`, with a
+storage shim and the React plugin. Tests cover pure helpers and setup-order
 regressions (store races, autosave/close ordering, date masking, AI guards).
 
 ```bash
-cd web && npm test                 # or make fe-test
-cd web && npx vitest run src/stores/entries.store.test.ts
+cd web && pnpm test                # or make fe-test
+cd web && pnpm vitest run src/stores/entries.store.test.ts
 ```
 
 ### End-to-end (Playwright)
@@ -495,18 +500,18 @@ recordings, trash/shell, blank-screen boot). Config starts the Vite dev server o
 `:5173`; retries and traces are enabled.
 
 ```bash
-cd web && npm run test:e2e
+cd web && pnpm test:e2e
 ```
 
 ### The pre-push gate
 
 ```bash
-make check          # ruff + mypy + pytest + vue-tsc + vitest + eslint
+make check          # ruff + mypy + pytest + typecheck + vitest + eslint (web/, mobile/ui/) + Go
 make check-version  # version sources agree
 make docs-check     # docs version strings match
 ```
 
-`make check` mirrors CI's backend/frontend jobs. CI additionally runs Playwright,
+`make check` mirrors CI's backend, frontend, phone-ui and go jobs. CI additionally runs Playwright,
 shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 
 ---
@@ -553,9 +558,9 @@ shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 
 ### Add a frontend view
 
-1. Create `src/components/<area>/<View>.vue`.
-2. Add the route in `src/router.ts` (lazy import).
-3. Add `ViewType`, the sidebar entry and the `VIEW_NAMES` list in `main.ts`
+1. Create `src/components/<area>/<View>.tsx`.
+2. Add the view to `VIEWS` in `src/router.tsx` (lazy import).
+3. Add it to `VIEW_NAMES` in `src/navigation.ts` and to the sidebar
    together — they must stay in lockstep.
 4. Add the API module/store if needed.
 5. Add a Vitest or Playwright test.
@@ -600,7 +605,7 @@ Practical notes:
 bash scripts/build-web-deb.sh
 
 # Plain production SPA
-cd web && npm run build
+cd web && pnpm install --frozen-lockfile && pnpm build
 ```
 
 ### Docker
@@ -616,8 +621,8 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 ### CI
 
-- `ci.yml` — merge gate: backend (ruff, mypy, pytest + coverage), frontend
-  (lint, typecheck, vitest, build), Playwright e2e, version parity + docs-check,
+- `ci.yml` — merge gate: backend (ruff, mypy, pytest + coverage), web UI and
+  phone UI (lint, typecheck, vitest, build), Go, Playwright e2e, version parity + docs-check,
   mobile-core Rust checks, web-deb script checks/build, `docker build`.
 - `build.yml` — release: reuses `ci.yml`, builds the web `.deb`
   (`scripts/build-web-deb.sh`) and writes `checksums.txt` (detached GPG
@@ -633,9 +638,9 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 Full checklist: [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
-### The five version sources
+### The six version sources
 
-`web/package.json` (source of truth for gates), `backend/pyproject.toml`,
+`web/package.json` (source of truth for gates), `mobile/ui/package.json`, `backend/pyproject.toml`,
 `backend/app/core/config.py` (`APP_VERSION`), `mobile/src-tauri/Cargo.toml`, and
 `mobile/src-tauri/tauri.conf.json` (the Android APK's `versionName`/`versionCode`).
 

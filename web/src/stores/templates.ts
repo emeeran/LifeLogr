@@ -1,67 +1,70 @@
-import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { create } from 'zustand'
 import { templatesApi } from '../api/templates'
-import type { TemplateResponse, TemplateCreate, TemplateUpdate } from '../types'
-import { errorMessage } from '../utils/errorMessage'
-import { useToastStore } from './toast'
+import type { TemplateCreate, TemplateResponse, TemplateUpdate } from '../types'
+import { failStoreError } from './storeError'
 
-export const useTemplatesStore = defineStore('templates', () => {
-  const templates = ref<TemplateResponse[]>([])
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+interface TemplatesState {
+  templates: TemplateResponse[]
+  loading: boolean
+  error: string | null
+  fetchAll: () => Promise<void>
+  create: (data: TemplateCreate) => Promise<TemplateResponse>
+  update: (id: number, data: TemplateUpdate) => Promise<TemplateResponse>
+  remove: (id: number) => Promise<void>
+}
 
-  /** Set `error` + toast — the one place template failures reach the user. */
-  function fail(fallback: string, e: unknown) {
-    const message = errorMessage(e) || fallback
-    error.value = message
-    useToastStore().error(`${fallback}: ${message}`)
+export const useTemplatesStore = create<TemplatesState>()((set) => {
+  const fail = (fallback: string, e: unknown) =>
+    failStoreError((error) => set({ error }), fallback, e)
+
+  return {
+    templates: [],
+    loading: false,
+    error: null,
+
+    async fetchAll() {
+      set({ loading: true })
+      try {
+        set({ templates: await templatesApi.list(), error: null })
+      } catch (e: unknown) {
+        fail('Failed to load templates', e)
+      } finally {
+        set({ loading: false })
+      }
+    },
+
+    async create(data) {
+      try {
+        const t = await templatesApi.create(data)
+        set((s) => ({
+          templates: [...s.templates, t].sort((a, b) => a.name.localeCompare(b.name)),
+        }))
+        return t
+      } catch (e: unknown) {
+        fail('Failed to create template', e)
+        throw e
+      }
+    },
+
+    async update(id, data) {
+      try {
+        const t = await templatesApi.update(id, data)
+        set((s) => ({ templates: s.templates.map((x) => (x.id === id ? t : x)) }))
+        return t
+      } catch (e: unknown) {
+        fail('Failed to update template', e)
+        throw e
+      }
+    },
+
+    async remove(id) {
+      try {
+        await templatesApi.remove(id)
+      } catch (e: unknown) {
+        fail('Failed to delete template', e)
+        throw e
+      }
+      set((s) => ({ templates: s.templates.filter((x) => x.id !== id) }))
+    },
   }
-
-  async function fetchAll() {
-    loading.value = true
-    try {
-      templates.value = await templatesApi.list()
-      error.value = null
-    } catch (e: unknown) {
-      fail('Failed to load templates', e)
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function create(data: TemplateCreate) {
-    try {
-      const t = await templatesApi.create(data)
-      templates.value.push(t)
-      templates.value.sort((a, b) => a.name.localeCompare(b.name))
-      return t
-    } catch (e: unknown) {
-      fail('Failed to create template', e)
-      throw e
-    }
-  }
-
-  async function update(id: number, data: TemplateUpdate) {
-    try {
-      const t = await templatesApi.update(id, data)
-      const idx = templates.value.findIndex((x) => x.id === id)
-      if (idx >= 0) templates.value[idx] = t
-      return t
-    } catch (e: unknown) {
-      fail('Failed to update template', e)
-      throw e
-    }
-  }
-
-  async function remove(id: number) {
-    try {
-      await templatesApi.remove(id)
-    } catch (e: unknown) {
-      fail('Failed to delete template', e)
-      throw e
-    }
-    templates.value = templates.value.filter((x) => x.id !== id)
-  }
-
-  return { templates, loading, error, fetchAll, create, update, remove }
 })

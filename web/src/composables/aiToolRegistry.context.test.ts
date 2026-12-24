@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import { useEntriesStore } from '../stores/entries'
 import { useUiStore } from '../stores/ui'
 import { currentEntryContext } from './aiToolRegistry'
@@ -12,11 +12,12 @@ import { currentEntryContext } from './aiToolRegistry'
  */
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  localStorage.clear()
+  resetStores(useEntriesStore, useUiStore)
 })
 
 function loadEntry(id: number) {
-  const entries = useEntriesStore()
+  const entries = live(useEntriesStore)
   entries.currentEntry = {
     id,
     entry_date: '2026-11-07',
@@ -42,7 +43,7 @@ function loadEntry(id: number) {
 describe('currentEntryContext', () => {
   it('omits entry fields when the editor sits on a different entry (stale currentEntry)', () => {
     loadEntry(42)
-    const ui = useUiStore()
+    const ui = live(useUiStore)
     // "New entry" click: editingEntryId = -1, currentEntry still 42.
     ui.startEditing(-1)
 
@@ -51,7 +52,7 @@ describe('currentEntryContext', () => {
 
   it('omits entry fields when no entry is open at all', () => {
     loadEntry(42)
-    const ui = useUiStore()
+    const ui = live(useUiStore)
     ui.startEditing(null)
 
     expect(currentEntryContext()).toBeNull()
@@ -59,7 +60,7 @@ describe('currentEntryContext', () => {
 
   it('includes the entry that is actually being edited', () => {
     loadEntry(42)
-    const ui = useUiStore()
+    const ui = live(useUiStore)
     ui.startEditing(42)
 
     expect(currentEntryContext()).toEqual({

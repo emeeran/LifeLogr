@@ -1,66 +1,60 @@
-import { fileURLToPath, URL } from 'node:url'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import tailwindcss from '@tailwindcss/vite'
-import vue from '@vitejs/plugin-vue'
+import react from '@vitejs/plugin-react'
 import { visualizer } from 'rollup-plugin-visualizer'
 import { defineConfig } from 'vite'
 
+import { grootAliases } from './vite.groot.ts'
+
+const root = path.dirname(fileURLToPath(import.meta.url))
+const backend = `http://127.0.0.1:${process.env.VITE_BACKEND_PORT ?? 8000}`
+
 // Bundle-composition report, gated so it never slows a normal build.
-// Emit into the gitignored local/ dir: `npm run build:analyze` → local/bundle-stats.html
+// `pnpm build:analyze` → ../local/bundle-stats.html (gitignored).
 const analyze = process.env.VITE_BUNDLE_ANALYZE === '1'
 
-export default defineConfig(() => ({
+export default defineConfig({
   plugins: [
-    vue(),
+    react(),
     tailwindcss(),
     ...(analyze
       ? [
           visualizer({
-            filename: fileURLToPath(new URL('../local/bundle-stats.html', import.meta.url)),
+            filename: path.resolve(root, '../local/bundle-stats.html'),
             open: false,
             gzipSize: true,
           }),
         ]
       : []),
   ],
+  resolve: { alias: grootAliases(root) },
   server: {
+    // utils/changelogRaw.ts imports the repo-root CHANGELOG.md.
+    fs: { allow: [path.resolve(root, '..')] },
     proxy: {
-      '/api': {
-        target: `http://localhost:${process.env.VITE_BACKEND_PORT || 8000}`,
-        timeout: 300000,
-      },
-      '/health': `http://localhost:${process.env.VITE_BACKEND_PORT || 8000}`,
+      '/api': { target: backend, timeout: 300000 },
+      '/static': backend,
+      '/health': backend,
     },
   },
   build: {
-    // Mobile (Android WebView) gets an older baseline: Android 11 devices
-    // often still run a Chromium 83–90 System WebView — es2022 syntax is a
-    // parse error there, which kills the whole bundle (blank screen on boot).
-    target:
-      process.env.VITE_APP_PLATFORM === 'mobile' ? ['es2020', 'chrome90'] : 'es2022',
-    minify: true,
+    outDir: path.resolve(root, 'dist'),
+    emptyOutDir: true,
+    target: 'es2022',
     sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
-          // Stable vendor libs split into named chunks. In Tauri these load from
-          // local disk (near-free), so splitting aids cacheability and keeps the
-          // entry chunk small without a network penalty.
-          if (
-            id.includes('node_modules/vue/') ||
-            id.includes('node_modules/@vue/') ||
-            id.includes('node_modules/vue-router/') ||
-            id.includes('node_modules/pinia/')
-          ) {
-            return 'vendor-vue'
+          // Stable vendor libs in named chunks, so an app release keeps them cached.
+          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler|zustand)\//.test(id)) {
+            return 'react-vendor'
           }
-          if (id.includes('node_modules/@tauri-apps/')) return 'vendor-tauri'
-          if (id.includes('node_modules/marked/') || id.includes('node_modules/dompurify/')) {
-            return 'vendor-markdown'
-          }
-          if (id.includes('node_modules/lucide-vue-next/')) return 'vendor-icons'
+          if (/node_modules\/(marked|dompurify)\//.test(id)) return 'vendor-markdown'
+          if (id.includes('node_modules/lucide-react/')) return 'vendor-icons'
         },
       },
     },
   },
-}))
+})

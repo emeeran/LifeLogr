@@ -1,79 +1,59 @@
-import { ref } from 'vue'
 import { mediaApi } from '../api/media'
+import { useToastStore } from '../stores/toast'
 import type { MediaResponse } from '../types'
 import { errorMessage } from '../utils/errorMessage'
 import { isImageType } from './useFormat'
-import { useToastStore } from '../stores/toast'
+import { useStableCallback } from './useStableCallback'
+import { useStateRef } from './useStateRef'
 
+/** The getters run after awaits: read a ref or a store, not a render variable. */
 export function useAttachments(
   hasEntry: () => boolean,
   editingEntryId: () => number | null,
   refreshAll: () => void,
 ) {
-  const attachments = ref<MediaResponse[]>([])
+  const [attachments, setAttachments] = useStateRef<MediaResponse[]>([])
 
-  async function loadAttachments() {
+  const loadAttachments = useStableCallback(async () => {
     if (!hasEntry()) {
-      attachments.value = []
+      setAttachments([])
       return
     }
     try {
-      // Images live inline in the entry body (see EntryEditor.embedImageFile);
+      // Images live inline in the entry body (see EntryEditor's media embed);
       // the side panel/grid surfaces only non-image attachments.
       const all = await mediaApi.listByEntry(editingEntryId()!)
-      attachments.value = all.filter((m) => !isImageType(m.media_type))
+      setAttachments(all.filter((m) => !isImageType(m.media_type)))
     } catch (e: unknown) {
       // Best-effort load (the attachments panel is secondary to the editor),
       // but never silent — an empty panel should be traceable in the console.
       console.warn('[useAttachments] failed to load attachments:', e)
     }
-  }
+  })
 
-  /** Accepts a FileList (the <input>) or a plain File[] (drop / paste paths) —
-   *  callers used to build fake `FileList` objects to bridge the two. */
-  async function handleFileUpload(files: File[] | FileList | null) {
+  /** Accepts a FileList (the <input>) or a plain File[] (drop / paste). */
+  const handleFileUpload = useStableCallback(async (files: File[] | FileList | null) => {
     if (!files?.length || !hasEntry()) return
     for (const file of Array.from(files)) {
       try {
         const m = await mediaApi.upload(editingEntryId()!, file)
-        attachments.value.push(m)
+        setAttachments((list) => [...list, m])
       } catch (e: unknown) {
-        useToastStore().error(`Upload failed: ${errorMessage(e)}`)
+        useToastStore.getState().error(`Upload failed: ${errorMessage(e)}`)
       }
     }
     refreshAll()
-  }
+  })
 
-  /** Desktop-native picker flow: the file arrives as an absolute path (Tauri
-   *  dialog) and imports via /media/from-path — no bytes through the webview,
-   *  and the native dialog honors document filters that WebKitGTK's
-   *  <input accept> drops (why the picker used to show images only). */
-  async function uploadFromPath(path: string) {
-    if (!hasEntry()) return
-    try {
-      const m = await mediaApi.uploadFromPath(editingEntryId()!, path)
-      attachments.value.push(m)
-      refreshAll()
-    } catch (e: unknown) {
-      useToastStore().error(`Upload failed: ${errorMessage(e)}`)
-    }
-  }
-
-  async function removeAttachment(id: number) {
+  const removeAttachment = useStableCallback(async (id: number) => {
     try {
       await mediaApi.delete(id)
-      attachments.value = attachments.value.filter((m) => m.id !== id)
+      setAttachments((list) => list.filter((m) => m.id !== id))
       refreshAll()
     } catch (e: unknown) {
-      useToastStore().error(`Delete failed: ${errorMessage(e)}`)
+      useToastStore.getState().error(`Delete failed: ${errorMessage(e)}`)
     }
-  }
+  })
 
-  return {
-    attachments,
-    loadAttachments,
-    handleFileUpload,
-    uploadFromPath,
-    removeAttachment,
-  }
+  return { attachments, loadAttachments, handleFileUpload, removeAttachment }
 }

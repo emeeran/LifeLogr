@@ -1,20 +1,8 @@
-import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
-import { StorageSerializers, useLocalStorage, useWindowSize } from '@vueuse/core'
-import router from '../router'
-import { isNavigationFailure, NavigationFailureType } from 'vue-router'
-import { isMobile } from '../utils/runtime'
+import { create } from 'zustand'
+import { navigateTo, type ViewType } from '../navigation'
+import { persistFields, readPersisted, withDerived } from './lib'
 
-export type ViewType =
-  | 'today'
-  | 'calendar'
-  | 'timeline'
-  | 'notes'
-  | 'media'
-  | 'trash'
-  | 'settings'
-  /** Phone-only hub (search, media, trash, settings). */
-  | 'more'
+export type { ViewType }
 export type DrawerPanel = 'ai' | 'attachments' | 'context'
 
 /** Share of the window the journal editor takes until the user drags it. */
@@ -28,316 +16,245 @@ export function clampEditorWidth(w: number, windowWidth: number): number {
   return Math.round(Math.min(max, Math.max(EDITOR_MIN_WIDTH, w)))
 }
 
-export const useUiStore = defineStore('ui', () => {
-  const activeView = useLocalStorage<ViewType>('lifelogr-view', isMobile ? 'today' : 'calendar')
-  const sidebarCollapsed = useLocalStorage('lifelogr-sidebar-collapsed', false)
+const PERSISTED = {
+  activeView: { key: 'lifelogr-view', default: 'calendar' as ViewType },
+  sidebarCollapsed: { key: 'lifelogr-sidebar-collapsed', default: false as boolean },
   // Persisted: reopening the app keeps the layout the user left it in.
-  const detailPanelOpen = useLocalStorage('lifelogr-detail-panel-open', true)
-  const editingEntryId = ref<number | null>(null)
-  const newEntryDate = ref<string | null>(null)
-  const darkMode = useLocalStorage('lifelogr-dark', true)
-  const fontFamily = useLocalStorage<string>('lifelogr-font', 'system-ui')
-  const fontSize = useLocalStorage<number>('lifelogr-font-size', 14)
+  detailPanelOpen: { key: 'lifelogr-detail-panel-open', default: true as boolean },
+  darkMode: { key: 'lifelogr-dark', default: true as boolean },
+  fontFamily: { key: 'lifelogr-font', default: 'system-ui' as string },
+  fontSize: { key: 'lifelogr-font-size', default: 14 as number },
   // Journal editor column. null = never dragged → a proportional default
   // (EDITOR_DEFAULT_RATIO of the window) so the editor isn't a narrow strip on
   // wide screens. A dragged width is remembered, clamped to the window live.
   // (New key: the old 'lifelogr-right-panel-width' stored 480 for everyone.)
-  const editorWidthPref = useLocalStorage<number | null>(
-    'lifelogr-editor-width',
-    null,
-    { serializer: StorageSerializers.object },
-  )
-  const { width: windowWidth } = useWindowSize()
-  const rightPanelWidth = computed(() =>
-    clampEditorWidth(
-      editorWidthPref.value ?? windowWidth.value * EDITOR_DEFAULT_RATIO,
-      windowWidth.value,
-    ),
-  )
-  const defaultTitle = useLocalStorage<string>('lifelogr-default-title', '')
+  editorWidthPref: { key: 'lifelogr-editor-width', default: null as number | null },
+  defaultTitle: { key: 'lifelogr-default-title', default: '' as string },
   // Daily word-count goal — 0 disables the goal chip in the editor status bar.
-  const dailyWordGoal = useLocalStorage<number>('lifelogr-daily-word-goal', 0)
+  dailyWordGoal: { key: 'lifelogr-daily-word-goal', default: 0 as number },
   // Composer context sidebar (local photos + ICS calendar). Master opt-in: when
   // false, the editor shows no entry point and the app never touches the
   // filesystem — the backend endpoints are stateless, so gating here is total.
-  const contextSidebarEnabled = useLocalStorage('lifelogr-context-enabled', false)
+  contextSidebarEnabled: { key: 'lifelogr-context-enabled', default: false as boolean },
+  scribbleOpen: { key: 'lifelogr-scribble-open', default: false as boolean },
+  // Distraction-free writing: hides sidebar + center list, full-width editor.
+  // Distinct from the editor's own focusMode/fullscreen (a per-editor control).
+  zenMode: { key: 'lifelogr-zen-mode', default: false as boolean },
+}
 
-  // Pending switch (used by save-prompt dialog)
-  const pendingSwitch = ref<{ entryId: number; date?: string } | null>(null)
-  const showSavePrompt = ref(false)
-  // Shared editor-dirty flags, one per editor surface. The journal editor owns
-  // `editorIsDirty`; the notes editor mirrors its `isDirty` into
-  // `notesEditorIsDirty` so the router guard (see router.ts) can block route
-  // changes that would silently drop unsaved edits from either surface.
-  const editorIsDirty = ref(false)
-  const notesEditorIsDirty = ref(false)
-  const hasDirtyEditor = computed(
-    () => editorIsDirty.value || notesEditorIsDirty.value,
-  )
+type Persisted = { [K in keyof typeof PERSISTED]: (typeof PERSISTED)[K]['default'] }
 
+export interface UiState extends Persisted {
+  /** null = closed, -1 = a new entry, else the entry id. */
+  editingEntryId: number | null
+  newEntryDate: string | null
+  /** Marks the default-open editor of the first load (vs an explicit "New
+   *  entry" click): only the auto-open may be transparently re-pointed at an
+   *  existing entry for the same date (see EntryEditor's loadEntry). */
+  autoOpenedEditor: boolean
+  windowWidth: number
+  /** Pending switch (used by the save-prompt dialog). */
+  pendingSwitch: { entryId: number; date?: string } | null
+  showSavePrompt: boolean
+  /** Shared editor-dirty flags, one per editor surface. Each editor mirrors its
+   *  dirty state here so the router guard (router.tsx) can block route changes
+   *  that would silently drop unsaved edits. */
+  editorIsDirty: boolean
+  notesEditorIsDirty: boolean
+  searchPaletteOpen: boolean
+  /** Lets a component jump straight to a Settings tab. */
+  requestedSettingsTab: string | null
+  /** Optional sub-pill for tabbed tabs (e.g. Data's "Maintenance" panel) so a
+   *  deep link can land on the exact panel. Consumed by SettingsView and passed
+   *  down as a prop. */
+  requestedDataPill: string | null
+  /** Tool drawer (side panel — only one panel open at a time). */
+  activeDrawer: DrawerPanel | null
+  /** Ctrl+Shift+N from anywhere: NotesView consumes this once it has loaded
+   *  (or immediately, when it is already mounted) and creates a note. */
+  pendingNewNote: boolean
+  /** Bumped by every explicit startEditing, so a repeated identical request
+   *  (new draft → Discard) still reloads the editor even though the id and
+   *  date didn't change. */
+  editRequestNonce: number
+
+  // ── Derived (never set these) ──
+  rightPanelWidth: number
+  showEditor: boolean
+  hasDirtyEditor: boolean
+
+  /** Clear both dirty flags (the user chose to abandon the edits). */
+  clearDirtyEditors: () => void
   /** The mounted notes editor's save, registered while it is mounted, so a
    *  route change can persist pending (autosave-window) edits before the
    *  guard decides whether anything would actually be lost. */
-  let notesEditorFlush: (() => Promise<void>) | null = null
-  function setNotesEditorFlush(fn: (() => Promise<void>) | null) {
-    notesEditorFlush = fn
-  }
-  async function flushNotesEditor() {
-    if (notesEditorIsDirty.value && notesEditorFlush) await notesEditorFlush()
-  }
-
-  /** Clear both dirty flags (the user chose to abandon the edits). */
-  function clearDirtyEditors() {
-    editorIsDirty.value = false
-    notesEditorIsDirty.value = false
-  }
-
-  const showEditor = computed(() => editingEntryId.value !== null)
-
-  // Global search palette
-  const searchPaletteOpen = ref(false)
-
-  // Lets a component (e.g. the health banner) jump straight to a Settings tab.
-  const requestedSettingsTab = ref<string | null>(null)
-  // Optional sub-pill for tabbed tabs (e.g. Data's "Maintenance" panel) so a
-  // deep link can land on the exact panel, not whatever was last selected.
-  // Consumed by SettingsView and passed down as a prop — DataTab itself stays
-  // store-free (its mount test mounts without Pinia).
-  const requestedDataPill = ref<string | null>(null)
-
-  // Tool drawer (side panel — only one panel open at a time)
-  const activeDrawer = ref<DrawerPanel | null>(null)
-
-  // Scribble pad
-  const scribbleOpen = useLocalStorage('lifelogr-scribble-open', false)
-
-  // Distraction-free writing: hides sidebar + center list, full-width editor.
-  // Distinct from the editor's own focusMode/fullscreen (a per-editor control).
-  const zenMode = useLocalStorage('lifelogr-zen-mode', false)
-
-  function openSearchPalette() {
-    searchPaletteOpen.value = true
-  }
-  function closeSearchPalette() {
-    searchPaletteOpen.value = false
-  }
-
-  function toggleDrawer(panel: DrawerPanel) {
-    activeDrawer.value = activeDrawer.value === panel ? null : panel
-  }
-  function closeDrawer() {
-    activeDrawer.value = null
-  }
-
-  function toggleScribble() {
-    scribbleOpen.value = !scribbleOpen.value
-  }
-
-  function toggleZenMode() {
-    zenMode.value = !zenMode.value
-  }
-
-  /**
-   * Navigate to a view. `ViewType` doubles as the vue-router route name, so
-   * the URL is the source of truth: this pushes the route (a no-op when
-   * already there) and mirrors the flag on success only, so an aborted
-   * navigation (the unsaved-edit guard) never leaves the sidebar pointing at
-   * a view the user was kept out of. `router.afterEach` (main.ts) syncs the
-   * flag back for browser Back/Forward and the initial load.
-   */
-  function setView(view: ViewType): Promise<boolean> {
-    return router.push({ name: view }).then(
-      (failure) => {
-        // push resolves (not rejects) with a NavigationFailure when a guard
-        // aborts it; only a confirmed (or already-there) navigation moves
-        // the flag.
-        if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
-          activeView.value = view
-          return true
-        }
-        return false
-      },
-      () => {
-        // Navigation aborted/duplicated — leave current state untouched.
-        return false
-      },
-    )
-  }
-
-  /** Switch to a specific Settings tab (used by the health banner's "View").
-   *  `pill` optionally targets a sub-panel of tabbed tabs (Data's pills). */
-  function requestSettingsTab(id: string, pill?: string) {
-    requestedSettingsTab.value = id
-    requestedDataPill.value = pill ?? null
-    setView('settings')
-  }
-
-  /** Check dirty and request edit switch — returns true if switched immediately */
-  function requestEdit(entryId: number, date?: string) {
-    if (showEditor.value && editorIsDirty.value) {
-      pendingSwitch.value = { entryId, date }
-      showSavePrompt.value = true
-      return false
-    }
-    startEditing(entryId, date)
-    return true
-  }
-
+  setNotesEditorFlush: (fn: (() => Promise<void>) | null) => void
+  flushNotesEditor: () => Promise<void>
+  /** Navigate to a view; resolves false when the unsaved-edit guard kept the
+   *  user in place. `activeView` moves on success only. */
+  setView: (view: ViewType) => Promise<boolean>
+  /** Open a Settings tab; `pill` optionally targets a sub-panel of it. */
+  requestSettingsTab: (id: string, pill?: string) => void
+  startEditing: (entryId: number | null, date?: string) => void
+  /** Check dirty and request edit switch — returns true if switched immediately. */
+  requestEdit: (entryId: number, date?: string) => boolean
   /** Like requestEdit, but for a brand-new entry on a given date (the editor
    *  pre-fills that date via newEntryDate). Same dirty-editor guard. */
-  function requestNewEntry(date?: string) {
-    return requestEdit(-1, date)
-  }
-
-  function confirmSwitchSave() {
-    showSavePrompt.value = false
-    // Caller (AppShell) handles save then calls startEditing
-  }
-
-  function confirmSwitchDiscard() {
-    showSavePrompt.value = false
-    if (pendingSwitch.value) {
-      startEditing(pendingSwitch.value.entryId, pendingSwitch.value.date)
-      pendingSwitch.value = null
-    }
-  }
-
-  function cancelSwitch() {
-    showSavePrompt.value = false
-    pendingSwitch.value = null
-  }
-
-  /** Bumped by every explicit startEditing, so a repeated identical request
-   *  (Ctrl+N on a dirty new draft → Discard) still reloads the editor even
-   *  though the id and date didn't change. */
-  const editRequestNonce = ref(0)
-  function startEditing(entryId: number | null, date?: string) {
-    editingEntryId.value = entryId
-    newEntryDate.value = date ?? null
-    autoOpenedEditor.value = false
-    editRequestNonce.value++
-  }
-
-  function toggleSidebar() {
-    sidebarCollapsed.value = !sidebarCollapsed.value
-  }
-
-  function toggleTheme() {
-    darkMode.value = !darkMode.value
-    applyTheme()
-  }
-
-  function applyTheme() {
-    const el = document.documentElement
-    el.classList.toggle('dark', darkMode.value)
-    el.style.setProperty('--editor-font', fontFamily.value)
-    el.style.setProperty('--editor-font-size', `${fontSize.value}px`)
-  }
-
-  function setFontFamily(f: string) {
-    fontFamily.value = f
-    document.documentElement.style.setProperty('--editor-font', f)
-  }
-
-  function setFontSize(s: number) {
-    fontSize.value = s
-    document.documentElement.style.setProperty('--editor-font-size', `${s}px`)
-  }
-
-  function setRightPanelWidth(w: number) {
-    editorWidthPref.value = clampEditorWidth(w, windowWidth.value)
-  }
+  requestNewEntry: (date?: string) => boolean
+  confirmSwitchSave: () => void
+  confirmSwitchDiscard: () => void
+  cancelSwitch: () => void
+  toggleSidebar: () => void
+  toggleTheme: () => void
+  setFontFamily: (f: string) => void
+  setFontSize: (s: number) => void
+  setRightPanelWidth: (w: number) => void
   /** Back to the proportional default (double-click the splitter). */
-  function resetRightPanelWidth() {
-    editorWidthPref.value = null
-  }
+  resetRightPanelWidth: () => void
+  requestNewNote: () => Promise<void>
+  openSearchPalette: () => void
+  closeSearchPalette: () => void
+  toggleDrawer: (panel: DrawerPanel) => void
+  closeDrawer: () => void
+  toggleScribble: () => void
+  toggleZenMode: () => void
+}
 
-  // Ctrl+Shift+N from anywhere: NotesView consumes this once it has loaded
-  // (or immediately, when it is already mounted) and creates a note.
-  // Set only once Notes is actually reached: a navigation the unsaved-edit
-  // guard cancels must not leave a stale request behind.
-  const pendingNewNote = ref(false)
-  async function requestNewNote() {
-    if (pendingNewNote.value) return // one in flight already (key repeat)
-    if (activeView.value === 'notes') {
-      pendingNewNote.value = true
-      return
-    }
-    pendingNewNote.value = true
-    if (!(await setView('notes'))) pendingNewNote.value = false
-  }
+export const useUiStore = create<UiState>()(
+  withDerived<UiState>(
+    (set, get) => {
+      let notesEditorFlush: (() => Promise<void>) | null = null
 
-  // Apply on store creation so refresh keeps theme + font prefs
-  applyTheme()
+      function applyTheme() {
+        const { darkMode, fontFamily, fontSize } = get()
+        const el = document.documentElement
+        el.classList.toggle('dark', darkMode)
+        el.style.setProperty('--editor-font', fontFamily)
+        el.style.setProperty('--editor-font-size', `${fontSize}px`)
+      }
 
-  // Auto-collapse sidebar on small screens
-  if (window.innerWidth < 768) {
-    sidebarCollapsed.value = true
-  }
+      return {
+        ...readPersisted(PERSISTED),
+        // Default to new entry on first load so three-column layout is visible.
+        editingEntryId: -1,
+        newEntryDate: null,
+        autoOpenedEditor: true,
+        windowWidth: window.innerWidth,
+        pendingSwitch: null,
+        showSavePrompt: false,
+        editorIsDirty: false,
+        notesEditorIsDirty: false,
+        searchPaletteOpen: false,
+        requestedSettingsTab: null,
+        requestedDataPill: null,
+        activeDrawer: null,
+        pendingNewNote: false,
+        editRequestNonce: 0,
+        rightPanelWidth: 0,
+        showEditor: true,
+        hasDirtyEditor: false,
 
-  // Default to new entry on first load so three-column layout is visible.
-  // autoOpenedEditor marks this default-open (vs an explicit "New entry"
-  // click): only the auto-open may be transparently re-pointed at an
-  // existing entry for the same date (see EntryEditor's loadEntry).
-  const autoOpenedEditor = ref(false)
-  // Mobile never auto-opens the composer: the FAB is the entry point (PRD
-  // G1) and a hidden editor state would suppress it.
-  if (!isMobile && editingEntryId.value === null) {
-    editingEntryId.value = -1
-    autoOpenedEditor.value = true
-  }
+        clearDirtyEditors: () => set({ editorIsDirty: false, notesEditorIsDirty: false }),
+        setNotesEditorFlush(fn) {
+          notesEditorFlush = fn
+        },
+        async flushNotesEditor() {
+          if (get().notesEditorIsDirty && notesEditorFlush) await notesEditorFlush()
+        },
 
-  return {
-    activeView,
-    sidebarCollapsed,
-    detailPanelOpen,
-    editingEntryId,
-    newEntryDate,
-    autoOpenedEditor,
-    darkMode,
-    fontFamily,
-    fontSize,
-    rightPanelWidth,
-    defaultTitle,
-    dailyWordGoal,
-    contextSidebarEnabled,
-    showEditor,
-    showSavePrompt,
-    pendingSwitch,
-    editorIsDirty,
-    notesEditorIsDirty,
-    hasDirtyEditor,
-    clearDirtyEditors,
-    setNotesEditorFlush,
-    flushNotesEditor,
-    searchPaletteOpen,
-    activeDrawer,
-    scribbleOpen,
-    zenMode,
-    setView,
-    startEditing,
-    requestEdit,
-    requestNewEntry,
-    confirmSwitchSave,
-    confirmSwitchDiscard,
-    cancelSwitch,
-    toggleSidebar,
-    toggleTheme,
-    setFontFamily,
-    setFontSize,
-    setRightPanelWidth,
-    resetRightPanelWidth,
-    pendingNewNote,
-    editRequestNonce,
-    requestNewNote,
-    openSearchPalette,
-    closeSearchPalette,
-    toggleDrawer,
-    closeDrawer,
-    toggleScribble,
-    toggleZenMode,
-    requestedSettingsTab,
-    requestedDataPill,
-    requestSettingsTab,
-  }
-})
+        async setView(view) {
+          const ok = await navigateTo(`/${view}`)
+          if (ok) set({ activeView: view })
+          return ok
+        },
+        requestSettingsTab(id, pill) {
+          set({ requestedSettingsTab: id, requestedDataPill: pill ?? null })
+          void get().setView('settings')
+        },
+
+        startEditing: (entryId, date) =>
+          set((s) => ({
+            editingEntryId: entryId,
+            newEntryDate: date ?? null,
+            autoOpenedEditor: false,
+            editRequestNonce: s.editRequestNonce + 1,
+          })),
+        requestEdit(entryId, date) {
+          const { showEditor, editorIsDirty, startEditing } = get()
+          if (showEditor && editorIsDirty) {
+            set({ pendingSwitch: { entryId, date }, showSavePrompt: true })
+            return false
+          }
+          startEditing(entryId, date)
+          return true
+        },
+        requestNewEntry: (date) => get().requestEdit(-1, date),
+        // The caller (AppShell) handles the save, then calls startEditing.
+        confirmSwitchSave: () => set({ showSavePrompt: false }),
+        confirmSwitchDiscard() {
+          const { pendingSwitch, startEditing } = get()
+          set({ showSavePrompt: false, pendingSwitch: null })
+          if (pendingSwitch) startEditing(pendingSwitch.entryId, pendingSwitch.date)
+        },
+        cancelSwitch: () => set({ showSavePrompt: false, pendingSwitch: null }),
+
+        toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+        toggleTheme() {
+          set((s) => ({ darkMode: !s.darkMode }))
+          applyTheme()
+        },
+        setFontFamily(f) {
+          set({ fontFamily: f })
+          document.documentElement.style.setProperty('--editor-font', f)
+        },
+        setFontSize(s) {
+          set({ fontSize: s })
+          document.documentElement.style.setProperty('--editor-font-size', `${s}px`)
+        },
+        setRightPanelWidth: (w) =>
+          set((s) => ({ editorWidthPref: clampEditorWidth(w, s.windowWidth) })),
+        resetRightPanelWidth: () => set({ editorWidthPref: null }),
+
+        async requestNewNote() {
+          if (get().pendingNewNote) return // one in flight already (key repeat)
+          set({ pendingNewNote: true })
+          if (get().activeView === 'notes') return
+          // A navigation the unsaved-edit guard cancels must not leave a stale
+          // request behind.
+          if (!(await get().setView('notes'))) set({ pendingNewNote: false })
+        },
+
+        openSearchPalette: () => set({ searchPaletteOpen: true }),
+        closeSearchPalette: () => set({ searchPaletteOpen: false }),
+        toggleDrawer: (panel) =>
+          set((s) => ({ activeDrawer: s.activeDrawer === panel ? null : panel })),
+        closeDrawer: () => set({ activeDrawer: null }),
+        toggleScribble: () => set((s) => ({ scribbleOpen: !s.scribbleOpen })),
+        toggleZenMode: () => set((s) => ({ zenMode: !s.zenMode })),
+      }
+    },
+    (s) => ({
+      rightPanelWidth: clampEditorWidth(
+        s.editorWidthPref ?? s.windowWidth * EDITOR_DEFAULT_RATIO,
+        s.windowWidth,
+      ),
+      showEditor: s.editingEntryId !== null,
+      hasDirtyEditor: s.editorIsDirty || s.notesEditorIsDirty,
+    }),
+  ),
+)
+persistFields(useUiStore, PERSISTED)
+
+window.addEventListener('resize', () => useUiStore.setState({ windowWidth: window.innerWidth }))
+
+// Apply on store creation so refresh keeps theme + font prefs.
+{
+  const { darkMode, fontFamily, fontSize } = useUiStore.getState()
+  const el = document.documentElement
+  el.classList.toggle('dark', darkMode)
+  el.style.setProperty('--editor-font', fontFamily)
+  el.style.setProperty('--editor-font-size', `${fontSize}px`)
+}
+
+// Auto-collapse sidebar on small screens.
+if (window.innerWidth < 768) useUiStore.setState({ sidebarCollapsed: true })

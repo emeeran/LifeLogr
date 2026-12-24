@@ -4,17 +4,18 @@
 # rate-limits / rejects the shared GitHub runner IPs, which kept failing CI.
 FROM mirror.gcr.io/library/node:22-slim AS frontend-build
 WORKDIR /app/web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
-# AboutTab and WhatsNewDialog import the repo-root CHANGELOG.md with a ?raw
-# import (inlined into the bundle at build time) — five levels up from
-# src/components/settings/tabs, i.e. the parent of the frontend root. Copy
-# it to that spot in the stage or the vite build fails with
+# pnpm at the version web/package.json's packageManager pins.
+RUN npm install -g pnpm@10.28.0
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+# src/utils/changelogRaw.ts imports the repo-root CHANGELOG.md with a ?raw
+# import (inlined into the bundle at build time), i.e. from the parent of
+# the frontend root. Copy it to that spot in the stage or the vite build fails with
 # UNRESOLVED_IMPORT (the full-repo CI checkout has it; the Docker context
 # never did).
 COPY CHANGELOG.md /app/CHANGELOG.md
 COPY web/ ./
-RUN npm run build
+RUN pnpm build
 
 # ── Stage 2: Production image ──
 # Debian slim, not alpine: the locked wheels are resolved for manylinux

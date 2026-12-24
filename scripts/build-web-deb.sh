@@ -47,7 +47,7 @@ need_cmd() {
     exit 1
   fi
 }
-need_cmd npm "Install Node.js: https://nodejs.org"
+need_cmd pnpm "Install Node.js (https://nodejs.org), then: npm install -g pnpm@10.28.0"
 need_cmd uv "Install uv: https://docs.astral.sh/uv/"
 need_cmd dpkg-deb "Install dpkg: apt install dpkg"
 
@@ -63,10 +63,10 @@ mkdir -p "$STAGE/DEBIAN" \
 # ── 1. Build frontend ─────────────────────────────────────────────────────
 echo "[1/4] Building frontend..."
 cd "$ROOT/web"
-npm ci --quiet
+pnpm install --frozen-lockfile --silent
 # Inject the version at build time so the About tab matches the bundle without
 # waiting on a backend /settings round-trip (see web/src/version.ts).
-VITE_APP_VERSION="$VERSION" npm run build
+VITE_APP_VERSION="$VERSION" pnpm build
 echo "  → web/dist/ ($(du -sh dist/ | cut -f1))"
 
 # ── 2. Export locked requirements + stage the bundled uv binary ───────────

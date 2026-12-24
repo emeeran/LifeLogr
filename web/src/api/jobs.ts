@@ -1,4 +1,4 @@
-import { request, blobRequest, API_ORIGIN } from './client'
+import { request, blobRequest, API_BASE_PATH } from './client'
 
 /** State of a background data operation (backup/restore/import/export),
  *  mirrored from the backend's in-memory job registry. */
@@ -30,12 +30,11 @@ export const jobsApi = {
   /** Start an export as a polled job. Takes one of the api/*Url() builders'
    *  full URLs; `as_job=true` is appended and the JSON body returned. */
   startExport(url: string): Promise<JobStartResponse> {
-    let path = API_ORIGIN && url.startsWith(API_ORIGIN)
-      ? url.slice(API_ORIGIN.length)
+    // The builders return `/api/v1/…` URLs (some callers fetch them directly);
+    // request() adds the prefix itself.
+    const path = url.startsWith(`${API_BASE_PATH}/`)
+      ? url.slice(API_BASE_PATH.length)
       : url
-    // The builders return full `${API_ORIGIN}/api/v1/…` URLs (some callers
-    // fetch them directly); request() adds the /api/v1 prefix itself.
-    if (path.startsWith('/api/v1/')) path = path.slice('/api/v1'.length)
     const sep = path.includes('?') ? '&' : '?'
     return request(`${path}${sep}as_job=true`)
   },

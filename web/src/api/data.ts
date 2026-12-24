@@ -2,9 +2,9 @@
  *  Bulk/media imports stay in `api/backup.ts` (archive) and `api/entries.ts`
  *  / `api/notes.ts` (multipart uploads) — they are request wrappers, not URLs.
  */
-import { API_ORIGIN, textRequest } from './client'
+import { API_BASE_PATH, textRequest } from './client'
 
-const BASE_URL = `${API_ORIGIN}/api/v1`
+const BASE_URL = API_BASE_PATH
 
 export async function exportHtml(
   startDate?: string,

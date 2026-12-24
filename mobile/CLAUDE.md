@@ -1,7 +1,8 @@
 # Mobile conventions
 
 Loaded when working under `mobile/`. Project-wide rules (including the synced-entity
-registry contract) stay in the root `AGENTS.md`.
+registry contract) stay in the root `AGENTS.md`; the phone's Vue UI has its own
+guide in `mobile/ui/CLAUDE.md`.
 
 - **Mobile sync engine (Phase E):** the phone half of
   `docs/design/sync-protocol.md` is `mobile/src-tauri/core/src/sync/` with a

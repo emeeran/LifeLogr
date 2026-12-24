@@ -7,7 +7,7 @@
  * persisted search history (dedupe, front-insert, 10-entry cap).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import type { GlobalSearchResponse, SearchResultEntry } from '../types'
 
 const { globalSearch } = vi.hoisted(() => ({ globalSearch: vi.fn() }))
@@ -43,17 +43,16 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
-  setActivePinia(createPinia())
-  globalSearch.mockReset()
-  // searchMode/searchHistory persist via useLocalStorage — start every test clean.
   localStorage.clear()
+  resetStores(useSearchStore, useToastStore)
+  globalSearch.mockReset()
 })
 
 describe('search store search', () => {
   it('stores results, total and the query duration on success', async () => {
     globalSearch.mockResolvedValue(response([item(1, 'beach day'), item(2, 'beach sunset')]))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     await store.search('beach')
 
     expect(globalSearch).toHaveBeenCalledWith('beach', { mode: 'hybrid' })
@@ -67,7 +66,7 @@ describe('search store search', () => {
   it('skips the API and clears state for a blank query', async () => {
     globalSearch.mockResolvedValue(response([item(1, 'old')]))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     await store.search('beach')
     expect(store.results).toHaveLength(1)
 
@@ -85,7 +84,7 @@ describe('search store search', () => {
   it('passes the persisted mode and pagination params to the API', async () => {
     globalSearch.mockResolvedValue(response([]))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     store.searchMode = 'keyword'
     await store.search('term', { offset: 20, limit: 5 })
 
@@ -96,7 +95,7 @@ describe('search store search', () => {
     const pending = deferred<GlobalSearchResponse>()
     globalSearch.mockImplementationOnce(() => pending.promise)
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     const p = store.search('beach')
     expect(store.loading).toBe(true)
 
@@ -110,7 +109,7 @@ describe('search store search', () => {
       .mockResolvedValueOnce(response([item(1, 'old result')]))
       .mockRejectedValueOnce(new Error('backend down'))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     await store.search('first')
 
     // The store swallows the failure (the palette doesn't rethrow) — but no
@@ -121,7 +120,7 @@ describe('search store search', () => {
     expect(store.total).toBe(0)
     expect(store.error).toBe('backend down')
     expect(store.loading).toBe(false)
-    const toast = useToastStore()
+    const toast = live(useToastStore)
     expect(toast.toasts.map((t) => t.message)).toContain('Search failed: backend down')
   })
 
@@ -130,7 +129,7 @@ describe('search store search', () => {
       .mockRejectedValueOnce(new Error('backend down'))
       .mockResolvedValueOnce(response([item(2, 'hit')]))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     await store.search('first')
     expect(store.error).toBe('backend down')
 
@@ -142,7 +141,7 @@ describe('search store search', () => {
 
 describe('search store addToHistory', () => {
   it('records queries newest-first', () => {
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     store.addToHistory('beach')
     store.addToHistory('hike')
 
@@ -150,7 +149,7 @@ describe('search store addToHistory', () => {
   })
 
   it('moves a repeated query to the front without duplicates', () => {
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     store.addToHistory('beach')
     store.addToHistory('hike')
     store.addToHistory('beach')
@@ -159,7 +158,7 @@ describe('search store addToHistory', () => {
   })
 
   it('ignores blank queries', () => {
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     store.addToHistory('')
     store.addToHistory('   ')
 
@@ -167,7 +166,7 @@ describe('search store addToHistory', () => {
   })
 
   it('caps the history at ten entries, evicting the oldest', () => {
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     for (let i = 1; i <= 12; i++) store.addToHistory(`query ${i}`)
 
     expect(store.searchHistory).toHaveLength(10)
@@ -181,7 +180,7 @@ describe('search store clear', () => {
   it('resets results, total, duration, error and loading', async () => {
     globalSearch.mockResolvedValue(response([item(1, 'hit')]))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     await store.search('beach')
     expect(store.results).toHaveLength(1)
 
@@ -201,7 +200,7 @@ describe('search store flow', () => {
       .mockResolvedValueOnce(response([item(1, 'beach partial')]))
       .mockResolvedValueOnce(response([item(2, 'beach day'), item(3, 'beach sunset')]))
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     await store.search('bea')
     store.addToHistory('beach')
 

@@ -223,7 +223,7 @@ then records the cursor.
   when the toggle is on, bound to the LAN interface, serving only `/sync/*`.
 * Settings → **Sync** (desktop): "Allow device sync" toggle (persisted across
   restarts), pairing code, and the paired-device list with revoke (FR-28).
-  `SyncTab.vue` reads listener state from `GET /settings` (`device_sync`) and
+  `SyncTab.tsx` reads listener state from `GET /settings` (`device_sync`) and
   calls `PUT /settings/device-sync` to toggle it. Pairing uses
   `POST /sync/pair/init` from the desktop (loopback ⇒ the 6-digit `code` is
   returned only here); a phone that was told just the code resolves

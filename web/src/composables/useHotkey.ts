@@ -5,8 +5,8 @@
  *   useHotkey('escape', close, { scope: 'modal', allowInInput: true })
  *
  * Every registration shares a single document-level keydown listener (installed
- * on first use), and `onScopeDispose` removes it when the owning component
- * unmounts — no more paired addEventListener/removeEventListener boilerplate.
+ * on first use) and is dropped when the owning component unmounts. The handler
+ * always runs its latest closure. Register conditionally with `enabled`.
  *
  * Combo grammar: '-'-separated modifiers + key, case-insensitive. `mod` means
  * Ctrl on Linux/Windows and Cmd on macOS, matching the rest of the app. A bare
@@ -20,7 +20,8 @@
  *  • Scope precedence — for a given combo, the most specific scope that has a
  *    handler wins and lower scopes are not run ('modal' → 'editor' → 'global').
  */
-import { onScopeDispose } from 'vue'
+import { useLayoutEffect } from 'react'
+import { useStableCallback } from './useStableCallback'
 
 type HotkeyScope = 'modal' | 'editor' | 'global'
 
@@ -30,6 +31,8 @@ export interface HotkeyOptions {
   allowInInput?: boolean
   /** preventDefault() before invoking the handler (default true). */
   preventDefault?: boolean
+  /** Register only while true (default true). */
+  enabled?: boolean
 }
 
 interface HotkeyEntry {
@@ -139,11 +142,12 @@ function ensureListener() {
   listening = true
 }
 
-export function useHotkey(
+/** Register a hotkey from plain code; returns the unregister function. */
+export function registerHotkey(
   combo: string,
   handler: (e: KeyboardEvent) => void,
-  opts: HotkeyOptions = {},
-) {
+  opts: Omit<HotkeyOptions, 'enabled'> = {},
+): () => void {
   const normalized = normalizeCombo(combo)
   const scope = opts.scope ?? 'global'
   const entry: HotkeyEntry = {
@@ -153,21 +157,31 @@ export function useHotkey(
   }
 
   let byScope = registry.get(normalized)
-  if (!byScope) {
-    byScope = new Map()
-    registry.set(normalized, byScope)
-  }
+  if (!byScope) registry.set(normalized, (byScope = new Map()))
   let entries = byScope.get(scope)
-  if (!entries) {
-    entries = new Set()
-    byScope.set(scope, entries)
-  }
+  if (!entries) byScope.set(scope, (entries = new Set()))
   entries.add(entry)
   ensureListener()
 
-  onScopeDispose(() => {
-    entries?.delete(entry)
-    if (entries && !entries.size) byScope?.delete(scope)
-    if (byScope && !byScope.size) registry.delete(normalized)
-  })
+  return () => {
+    // Re-read the maps: they may have been dropped and rebuilt since.
+    const scopes = registry.get(normalized)
+    const set = scopes?.get(scope)
+    set?.delete(entry)
+    if (set && !set.size) scopes?.delete(scope)
+    if (scopes && !scopes.size) registry.delete(normalized)
+  }
+}
+
+export function useHotkey(
+  combo: string,
+  handler: (e: KeyboardEvent) => void,
+  opts: HotkeyOptions = {},
+): void {
+  const run = useStableCallback(handler)
+  const { scope, allowInInput, preventDefault, enabled = true } = opts
+  useLayoutEffect(() => {
+    if (!enabled) return
+    return registerHotkey(combo, run, { scope, allowInInput, preventDefault })
+  }, [combo, run, scope, allowInInput, preventDefault, enabled])
 }

@@ -49,8 +49,8 @@ decision flows from a small set of principles:
 │                         LifeSuvadi (one user)                          │
 │                                                                      │
 │   ┌────────────────────┐        HTTP (127.0.0.1 only)               │
-│   │  Frontend (Vue 3)  │ ───────────────────────────────┐            │
-│   │  Vite · Pinia · TS │                                ▼            │
+│   │  Frontend (React)  │ ───────────────────────────────┐            │
+│   │ Vite · zustand · TS│                                ▼            │
 │   └─────────▲──────────┘                 ┌────────────────────────┐  │
 │             │ browser tab                 │  Backend (FastAPI)     │  │
 │                                           │  async · SQLAlchemy 2  │  │
@@ -79,10 +79,9 @@ decision flows from a small set of principles:
 | **Web (`.deb`)** | Backend serves `web/dist` as static files | On-demand launcher picks a free port (prefers **18765** for OAuth), runs `uvicorn` as the desktop user | `~/.local/share/lifelogr/` |
 | **Dev (from source)** | Vite dev server on `:5173` (proxies `/api` to backend) | `uv run uvicorn app.main:app --reload --port 8000` | `~/.local/share/lifelogr/` |
 
-The frontend uses relative URLs (served/proxied by the same origin). The
-`__TAURI_INTERNALS__` detection in `web/src/api/client.ts` and
-`utils/runtime.ts` remains for the Android shell (`mobile/`), which talks to
-its on-device store via `invoke()` instead of HTTP.
+The frontend uses relative URLs (served/proxied by the same origin). The Android
+shell (`mobile/`) embeds a separate UI, the Vue app in `mobile/ui/`, which talks
+to its on-device store via `invoke()` instead of HTTP.
 
 ---
 
@@ -101,16 +100,18 @@ lifelogr/                    # repo root (github.com/emeeran/LifeSuvadi)
 │   ├── tests/{unit,integration}/
 │   ├── .env.example         # documented env defaults
 │   └── pyproject.toml       # deps, ruff, mypy(strict), pytest, coverage gate
-├── web/                # Vue 3 SPA
+├── web/                     # React SPA (+ embed.go: embedded in the Go binary)
 │   ├── src/
 │   │   ├── api/             # shared fetch client + one module per domain
-│   │   ├── stores/          # Pinia stores
-│   │   ├── composables/     # reusable logic (incl. aiToolRegistry)
-│   │   ├── components/      # feature-grouped SFCs (no views/ dir)
+│   │   ├── stores/          # zustand stores
+│   │   ├── composables/     # reusable hooks (incl. aiToolRegistry)
+│   │   ├── components/      # feature-grouped .tsx + .css (no views/ dir)
 │   │   ├── utils/           # externalLink.ts, settings.ts, …
-│   │   ├── router.ts · main.ts · App.vue · version.ts
+│   │   ├── router.tsx · main.tsx · App.tsx · version.ts
 │   ├── tests/               # Playwright e2e (*.spec.ts)
+│   ├── vendor/groot/        # groot-go's UI kit (synced, read-only)
 │   └── vitest.config.ts · playwright.config.ts
+├── mobile/                  # Tauri Android app; its Vue 3 UI is mobile/ui/
 ├── scripts/                 # build-web-deb.sh · check_version.py · …
 ├── docs/                    # this file + design/ + schema/ + manual/ + plans/
 ├── Makefile                 # top-level dev targets
@@ -412,8 +413,8 @@ behind the `X-Sync-Session` header.
   `ProgressReporter` callback protocol (`phase, done, total`); services accept
   it with a no-op default so existing callers stay byte-compatible. The
   frontend polls `GET /api/v1/jobs/{id}` via `useJobProgress` and renders
-  `OperationProgress.vue` (determinate/indeterminate + error state).
-- **Data tab** (`SettingsView.vue`): Import / Export / Backup & Restore /
+  `OperationProgress.tsx` (determinate/indeterminate + error state).
+- **Data tab** (`SettingsView.tsx`): Import / Export / Backup & Restore /
   Maintenance / Storage panels; integrity lives solely in
   `GET/POST /system/integrity` (+ `rebuild-search-index`); export/import URL
   builders are consolidated in `api/data.ts`.
@@ -450,7 +451,7 @@ behind the `X-Sync-Session` header.
   identified by the row's `TreeItem` model, never a DOM index; and because
   `note_service.update_folder` ignores a cyclic re-parent *silently*, the client
   rejects a move into a notebook's own descendant and says why.
-- **Renderer failures are visible.** `main.ts` installs a Vue error handler plus
+- **Renderer failures are visible.** `main.tsx` installs React's `onUncaughtError` plus
   `error`/`unhandledrejection` listeners, and routed views sit inside
   `ErrorBoundary` (message, Reload, Copy). Reports go to
   `POST /api/v1/system/client-errors`: message/stack/component/view only, URL
@@ -477,12 +478,14 @@ behind the `X-Sync-Session` header.
 
 ### 5.1 Bootstrap & routing
 
-`main.ts` creates the Vue app, installs **Pinia** + **Vue Router**, runs a one-time
-`migrateLegacyKeys()` (localStorage key rename), and mounts. `App.vue` composes the
-`AppShell` layout, a `SystemHealthBanner`, the splash screen, and
+This section describes the web UI in `web/`; the phone's Vue UI (`mobile/ui/`) has
+the same stores, composables and component folders.
+
+`main.tsx` installs error reporting and mounts **react-router**. `App.tsx` composes the
+`AppShell` layout, the toaster and confirm hosts, the splash screen, and
 `installExternalLinkInterceptor()`.
 
-Routes (`router.ts`): `/` → `/calendar` (mobile runtimes land on `/timeline`); plus
+Routes (`router.tsx`): `/` → `/calendar`; plus
 `/timeline`, `/notes`, `/media`, `/trash`, `/settings`. There is intentionally **no `views/` directory** — screens are
 assembled from components under `components/<feature>/`.
 
@@ -500,7 +503,7 @@ Domain modules (`entries.ts`, `notes.ts`, `ai.ts`, `search.ts`, `settings.ts`,
 `encryption.ts`, `context.ts`, `jobs.ts`, `recordings.ts`, `templates.ts`) each export a
 typed API object; export/import URL builders live in `data.ts`.
 
-### 5.3 State — Pinia stores (`src/stores/`)
+### 5.3 State — zustand stores (`src/stores/`)
 
 | Store | Responsibility |
 |---|---|
@@ -538,7 +541,7 @@ this array — adding a tool is a one-line registry entry (front) + a prompt bui
 
 Feature-grouped folders: `layout/` (AppShell, Sidebar, PanelSplitter, SplashScreen),
 `calendar/` (CalendarGrid), `entry/` (EntryDetail, EntryEditor, AiDrawerPanel, AttachmentsPanel),
-`notes/` (NotesView, NoteEditor, SnipOverlay, WebClipModal),
+`notes/` (NotesView, NoteEditor, WebClipModal),
 `timeline/`, `media/`, `search/`
 (SearchPalette), `settings/` (SettingsView + `tabs/` + `panels/` + `dialogs/`),
 `editor/`, `entry/`, `recordings/`, `trash/`,
@@ -549,15 +552,14 @@ Feature-grouped folders: `layout/` (AppShell, Sidebar, PanelSplitter, SplashScre
 - **`version.ts`:** `APP_VERSION` is read from `import.meta.env.VITE_APP_VERSION`
   (injected at build time by `scripts/build-web-deb.sh`), so the **About** tab always matches the
   installed bundle without a backend round-trip.
-- **External links** (`utils/externalLink.ts`): `openExternal()` uses `window.open()` in the browser (a legacy Tauri
-  shell-plugin branch remains behind `isTauri`); a global **capture-phase**
+- **External links** (`utils/externalLink.ts`): `openExternal()` uses `window.open()`; a global **capture-phase**
   click handler intercepts `http(s):/mailto:/tel:` links and routes them through it, so
   they open in the system browser rather than navigating the app webview.
 
 ### 5.7 Code-splitting
 
 `AppShell` async-loads heavy panels (`AiDrawerPanel`, `AttachmentsPanel`,
-`WhatsNewDialog`) via `defineAsyncComponent`. This keeps the entry chunk small at startup.
+`WhatsNewDialog`) via `React.lazy`. This keeps the entry chunk small at startup.
 
 ---
 
@@ -679,23 +681,24 @@ the override file and moves the directory (carrying `.secret_key`).
 
 | Target | Purpose |
 |---|---|
-| `setup` | `uv sync` (backend) + `npm install` (frontend). |
+| `setup` | `uv sync` (backend), `pnpm install` (`web/`), `npm ci` (`mobile/ui/`). |
 | `run` | `uv run uvicorn app.main:app --reload` (dev server). |
 | `test` | Backend `pytest`. |
 | `lint` | `ruff check` + `mypy` (strict). |
-| `bump V=x.y.z` | Bump version in **all five** sources (see below). |
-| `check-version` | Fail if the five versions drift. |
+| `bump V=x.y.z` | Bump version in **all six** sources (see below). |
+| `check-version` | Fail if the six versions drift. |
 | `clean` | Remove caches. |
 
-### Versioning (5 sources, kept in sync)
+### Versioning (6 sources, kept in sync)
 
 `make bump V=x.y.z` updates:
 
 1. `backend/pyproject.toml`
 2. `backend/app/core/config.py` (`APP_VERSION`)
 3. `web/package.json`
-4. `mobile/src-tauri/Cargo.toml`
-5. `mobile/src-tauri/tauri.conf.json` (drives the Android APK's `versionName`/`versionCode`)
+4. `mobile/ui/package.json`
+5. `mobile/src-tauri/Cargo.toml`
+6. `mobile/src-tauri/tauri.conf.json` (drives the Android APK's `versionName`/`versionCode`)
 
 `scripts/check_version.py` enforces parity in CI. `VITE_APP_VERSION` is derived from
 `backend/pyproject.toml` and passed to the frontend build
@@ -716,9 +719,10 @@ enforcement, and prefers port 18765.
 | Job | Checks |
 |---|---|
 | `backend` | ruff, **mypy strict**, pytest with **coverage gate `fail_under = 78`**. |
-| `frontend` | `vue-tsc` typecheck, eslint, **vitest** unit tests, production build. |
+| `frontend` | `web/`: typecheck, eslint, **vitest** unit tests, production build. |
+| `phone-ui` | `mobile/ui/`: eslint, vitest, `vue-tsc` + build in browser and mobile mode. |
 | `e2e-settings` | Playwright e2e (settings / entries / recordings). |
-| `version-parity` | `check_version.py` across the 5 sources **and** `make docs-check`. |
+| `version-parity` | `check_version.py` across the 6 sources **and** `make docs-check`. |
 | `web-deb` | `bash -n` + `shellcheck` on the packaging script. |
 | `web-deb-build` | Manual dispatch only: builds the web `.deb` and validates its metadata. |
 | `docker-build` | `docker build` (no push) so the optional image can't silently rot. |
@@ -735,7 +739,7 @@ is green.
 - **PATCH absent-vs-`null`:** an omitted field is left untouched; an explicit `null`
   *clears* a nullable field (e.g. entry title/mood/coordinates). Non-nullable fields
   apply only when sent non-null.
-- **Version parity:** bump all five sources together with `make bump`, never by hand.
+- **Version parity:** bump all six sources together with `make bump`, never by hand.
 - **Commits:** conventional-commit prefixes (`feat:`, `fix:`, `test:`, `docs:`, …);
   **no** AI co-author trailers; never commit on `main`.
 
@@ -745,17 +749,17 @@ is green.
 
 ```bash
 # ── First-time setup ──
-make setup                       # backend uv sync + frontend npm install
+make setup                       # backend uv sync, web pnpm install, phone UI npm ci
 
 # ── Run locally (two terminals) ──
 cd backend && uv run uvicorn app.main:app --reload --port 8000
-cd web && npm run dev        # → http://localhost:5173 (proxies /api → :8000)
+cd web && pnpm dev           # → http://localhost:5173 (proxies /api → :8000)
 
 # ── Quality gates ──
 make test                         # backend pytest
 make lint                         # ruff + mypy (strict)
-cd web && npm run test       # vitest
-cd web && npx playwright test   # e2e (needs backend + vite running)
+cd web && pnpm test          # vitest
+cd web && pnpm test:e2e      # e2e (needs the backend running)
 
 # ── Build packages ──
 ./scripts/build-web-deb.sh        # → dist/lifelogr-web_<ver>_amd64.deb

@@ -1,56 +1,46 @@
-import { ref, watch } from 'vue'
+import { useMemo, useState } from 'react'
 import { renderMarkdown } from '../utils/markdown'
+import { useStableCallback } from './useStableCallback'
+import { useWatch } from './useWatch'
 
 /**
- * Composable for rendering a markdown preview of the entry body.
+ * Hook for rendering a markdown preview of the entry body.
  *
- * Accepts an ``active`` getter — when it returns ``false`` (e.g. preview pane
- * is closed), rendering is **skipped entirely**. This avoids running
- * ``marked`` + ``DOMPurify`` on every debounced keystroke when the user isn't
- * even looking at the preview, which is wasteful for long entries.
+ * While `active` is false (e.g. the preview pane is closed) rendering is
+ * **skipped entirely**. This avoids running ``marked`` + ``DOMPurify`` on every
+ * debounced keystroke when the user isn't even looking at the preview, which is
+ * wasteful for long entries.
+ *
+ * `previewHtml` is the memoised value for `dangerouslySetInnerHTML`: React
+ * rewrites the node whenever that object changes identity, which would throw
+ * away the resize wraps `useResizableMedia` added.
  *
  * The marked/DOMPurify setup itself lives in utils/markdown (shared with the
  * entry detail, scribble pad and changelog renders).
  */
-export function useMarkdownPreview(
-  body: () => string,
-  active: () => boolean = () => true,
-  debounceMs = 300,
-) {
-  const renderedPreview = ref('')
-
-  let timer: ReturnType<typeof setTimeout> | null = null
-
-  function render() {
-    if (!active()) return // Skip when preview isn't visible
-    renderedPreview.value = renderMarkdown(body())
-  }
-
-  let first = true
-  watch(
-    body,
-    () => {
-      if (timer) clearTimeout(timer)
-      // First render is synchronous: a note opened straight into preview
-      // must not flash an empty pane for the debounce window.
-      if (first) {
-        first = false
-        render()
-        return
-      }
-      timer = setTimeout(render, debounceMs)
-    },
-    { immediate: true },
+export function useMarkdownPreview(body: string, active = true, debounceMs = 300) {
+  // First render is synchronous: a note opened straight into preview must not
+  // flash an empty pane for the debounce window.
+  const [renderedPreview, setRenderedPreview] = useState(() =>
+    active ? renderMarkdown(body) : '',
   )
 
-  // Re-render immediately when the preview pane opens so the user doesn't
-  // see stale content from the last time it was visible.
-  watch(active, (now) => {
-    if (now) {
-      if (timer) clearTimeout(timer)
-      render()
-    }
+  // Re-render immediately when the preview pane opens so the user doesn't see
+  // stale content from the last time it was visible.
+  const [wasActive, setWasActive] = useState(active)
+  if (active !== wasActive) {
+    setWasActive(active)
+    if (active) setRenderedPreview(renderMarkdown(body))
+  }
+
+  const render = useStableCallback(() => {
+    if (active) setRenderedPreview(renderMarkdown(body)) // skip when not visible
+  })
+  useWatch(body, () => {
+    const timer = setTimeout(render, debounceMs)
+    return () => clearTimeout(timer)
   })
 
-  return { renderedPreview }
+  const previewHtml = useMemo(() => ({ __html: renderedPreview }), [renderedPreview])
+  return { renderedPreview, previewHtml }
 }

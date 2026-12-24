@@ -1,30 +1,5 @@
-// In Tauri desktop app, the frontend is served from tauri:// protocol (no Vite proxy).
-// Detect this and use the backend's direct URL instead of relative paths.
-// Mobile (Tauri Android) has NO backend at all — its requests are routed to
-// the on-device store adapter in api/mobile/router.ts, not to HTTP.
-import { isMobile } from '../utils/runtime'
-import { mobileBlob, mobileRequest, mobileText } from './mobile/router'
-
-const isTauri = '__TAURI_INTERNALS__' in window
-
-// Desktop backend origin. 18765 is the default port; when a foreign program
-// squats it, the Rust shell relaunches the sidecar on a free port and the
-// bootstrap in main.ts calls setBackendPort() with the real one before any
-// request fires. `export let` is a live binding — every API module that
-// imports API_ORIGIN sees the update (they read it at call time, not import
-// time).
-export let API_ORIGIN = isTauri ? 'http://127.0.0.1:18765' : ''
-
-/** Point the API client at the backend's actual port (desktop only). */
-export function setBackendPort(port: number): void {
-  if (!isTauri) return
-  API_ORIGIN = `http://127.0.0.1:${port}`
-}
-
-const baseUrl = () => `${API_ORIGIN}/api/v1`
-
-/** Backend-relative path prefix for shell-side streaming commands
- *  (saveUrlAs / uploadFileAs talk to the sidecar origin directly). */
+/** Path prefix of every backend endpoint. The app is always served from the
+ *  backend's own origin (or the Vite proxy), so URLs stay relative. */
 export const API_BASE_PATH = '/api/v1'
 
 /** Default request timeout. Generous, but no request hangs forever. */
@@ -32,33 +7,10 @@ const DEFAULT_TIMEOUT_MS = 30_000
 /** Uploads (media / backup import / entry import) can be large and slow. */
 export const UPLOAD_TIMEOUT_MS = 300_000
 
-// In Tauri, wait for the sidecar backend to be ready before making requests.
-// Mobile has no sidecar — the local store is ready at first invoke.
-let backendReady = !isTauri || isMobile
-
-async function waitForBackend(maxRetries = 30, delayMs = 500): Promise<void> {
-  if (backendReady) return
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      const res = await fetch(`${API_ORIGIN}/health`, {
-        signal: AbortSignal.timeout(2000),
-      })
-      if (res.ok) {
-        backendReady = true
-        return
-      }
-    } catch {
-      /* not ready yet */
-    }
-    await new Promise((r) => setTimeout(r, delayMs))
-  }
-  throw new Error('Backend failed to start')
-}
-
 /** Extract the backend's `detail` field from an error body — parsed once, here,
  *  so callers never regex raw `API 500: {"detail": …}` strings again. */
 async function parseDetail(res: Response): Promise<string> {
-  let body = ''
+  let body: string
   try {
     body = await res.text()
   } catch {
@@ -129,9 +81,6 @@ async function request<T>(
   options?: RequestOptions,
   config?: { signal?: AbortSignal },
 ): Promise<T> {
-  // Mobile: route to the on-device store (see api/mobile/router.ts).
-  if (isMobile) return mobileRequest<T>(path, options, config)
-  await waitForBackend()
   const headers: Record<string, string> = {
     ...(options?.headers as Record<string, string>),
   }
@@ -151,7 +100,7 @@ async function request<T>(
   const timer =
     timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
   try {
-    const res = await fetch(`${baseUrl()}${path}`, {
+    const res = await fetch(`${API_BASE_PATH}${path}`, {
       ...options,
       headers,
       signal: controller.signal,
@@ -178,9 +127,7 @@ function formDataRequest<T>(path: string, formData: FormData): Promise<T> {
  *  as `request()` — throws `ApiError` carrying the backend's `detail` instead
  *  of handing the caller a non-ok response to interpret. */
 export async function blobRequest(path: string): Promise<Blob> {
-  if (isMobile) return mobileBlob(path)
-  await waitForBackend()
-  const res = await fetch(`${baseUrl()}${path}`, {
+  const res = await fetch(`${API_BASE_PATH}${path}`, {
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   })
   if (!res.ok) throw new ApiError(res.status, await parseDetail(res))
@@ -190,13 +137,11 @@ export async function blobRequest(path: string): Promise<Blob> {
 /** GET a text payload (HTML / Diarium exports) with the same error contract
  *  as `request()` — throws `ApiError` carrying the backend's `detail`. */
 export async function textRequest(path: string): Promise<string> {
-  if (isMobile) return mobileText(path)
-  await waitForBackend()
-  const res = await fetch(`${baseUrl()}${path}`, {
+  const res = await fetch(`${API_BASE_PATH}${path}`, {
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   })
   if (!res.ok) throw new ApiError(res.status, await parseDetail(res))
   return await res.text()
 }
 
-export { request, formDataRequest, isTauri }
+export { request, formDataRequest }

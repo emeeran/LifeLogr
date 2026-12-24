@@ -23,7 +23,7 @@
 ### Prerequisites
 
 - **Python 3.11+** with `uv` package manager
-- **Node.js 20+** with npm
+- **Node.js 20+** with pnpm 10.28 (`npm install -g pnpm@10.28.0`)
 - **Rust** (only for the Android app in `mobile/`)
 - **Git**
 
@@ -40,7 +40,7 @@ uv sync
 
 # Install frontend dependencies
 cd ../web
-npm install
+pnpm install
 
 # Launch both servers (auto-picks available ports)
 cd ..
@@ -57,7 +57,7 @@ uv run uvicorn app.main:app --port 8000 --reload
 
 # Terminal 2: Frontend
 cd web
-npm run dev
+pnpm dev
 ```
 
 The frontend dev server proxies API requests to the backend via Vite's proxy config.
@@ -70,7 +70,7 @@ The frontend dev server proxies API requests to the backend via Vite's proxy con
 
 ```bash
 cd web
-npm run build
+pnpm build
 ```
 
 Output: `web/dist/` — static HTML/CSS/JS files ready to serve.
@@ -270,11 +270,11 @@ bash scripts/build-web-deb.sh
 # → dist/lifelogr-web_<version>_amd64.deb
 ```
 
-Prerequisites: `npm`, `uv`, `dpkg-deb`.
+Prerequisites: `pnpm`, `uv`, `dpkg-deb`.
 
 ### Build Steps Explained
 
-1. **Frontend build**: `npm ci && npm run build` → `web/dist/`
+1. **Frontend build**: `pnpm install --frozen-lockfile && pnpm build` → `web/dist/`
 2. **Requirements**: `uv export --frozen` writes a locked `requirements.txt`; the
    `uv` binary is bundled into the package
 3. **Staging**: backend source, built SPA and assets go under `/opt/lifelogr/`
@@ -299,8 +299,8 @@ the browser; `lifelogr --stop` stops it.
 
 Two workflows:
 
-- **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), frontend
-  lint/typecheck/unit/build, Playwright e2e, version parity across the five sources plus
+- **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), web UI
+  and phone UI lint/typecheck/unit/build, Playwright e2e, version parity across the six sources plus
   `make docs-check`, the `mobile-core` Rust checks, **web-deb** packaging-script
   syntax + `shellcheck`, the **web-deb-build** job (manual dispatch: builds and validates
   the web `.deb` metadata), and **docker-build** (`docker build`, no push).
@@ -337,7 +337,7 @@ bash scripts/build-web-deb.sh    # → dist/lifelogr-web_<version>_amd64.deb
 ### Release Workflow
 
 ```bash
-# 1. Update version (all five sources at once)
+# 1. Update version (all six sources at once)
 #   make bump V=x.y.z
 
 # 2. Commit and tag

@@ -3,7 +3,7 @@
  *
  * Offline-first philosophy: the app is fully usable without a network, so a
  * failed update check is the *normal* case and must never block or alarm the
- * user. The composable exposes reactive state that the UI reads; all network
+ * user. The hook exposes state that the UI reads; all network
  * errors collapse to a single `offline` status.
  *
  * Source of truth for the latest version is the GitHub Releases API for the
@@ -15,10 +15,11 @@
  * so the first-run "What's New" dialog can show what changed since the user's
  * previous version.
  */
-import { ref } from 'vue'
-import { useLocalStorage } from '@vueuse/core'
+import { useCallback, useState } from 'react'
 import { APP_VERSION } from '../version'
 import { errorMessage } from '../utils/errorMessage'
+import { readStorage, writeStorage } from '../utils/storage'
+import { useLocalStorage } from './useLocalStorage'
 
 /** Canonical GitHub repo (no trailing slash). */
 export const REPO_URL = 'https://github.com/emeeran/LifeSuvadi'
@@ -63,42 +64,42 @@ interface GitHubRelease {
   body: string | null
 }
 
+const AUTO_CHECK_KEY = 'lifelogr-update-autocheck'
+const LAST_CHECKED_KEY = 'lifelogr-update-last-checked'
+const LAST_SEEN_KEY = 'lifelogr-update-last-seen'
+
+/** Minimum gap between automatic background checks (7 days, in ms). */
+const AUTO_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Mark the current version as seen (suppresses the first-run dialog). */
+function markCurrentVersionSeen(): void {
+  writeStorage(LAST_SEEN_KEY, APP_VERSION)
+}
+
+/** True when an installed version NEWER than the last acknowledged one is
+ *  running — the What's New dialog shows once per upgrade. A downgrade must
+ *  not re-trigger it, so a plain inequality is not enough. */
+function isUnseenVersion(): boolean {
+  const last = readStorage(LAST_SEEN_KEY, '')
+  return !last || isNewer(last, APP_VERSION)
+}
+
 export function useUpdateChecker() {
-  const status = ref<UpdateStatus>({ kind: 'idle' })
-  const checkedAt = ref<Date | null>(null)
+  const [status, setStatus] = useState<UpdateStatus>({ kind: 'idle' })
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
 
   // ── Persisted preferences (shared across all callers via localStorage) ──
   /** Opt-in weekly background update check; off by default. */
-  const autoCheckEnabled = useLocalStorage<boolean>(
-    'lifelogr-update-autocheck',
-    false,
-  )
+  const [autoCheckEnabled, setAutoCheckEnabled] = useLocalStorage<boolean>(AUTO_CHECK_KEY, false)
   /** Epoch-ms of the last background check (throttle to once per week). */
-  const lastCheckedAt = useLocalStorage<number>(
-    'lifelogr-update-last-checked',
-    0,
-  )
+  const [lastCheckedAt] = useLocalStorage<number>(LAST_CHECKED_KEY, 0)
   /** The installed version the user last saw the "What's New" dialog for. */
-  const lastSeenVersion = useLocalStorage<string>(
-    'lifelogr-update-last-seen',
-    '',
-  )
+  const [lastSeenVersion] = useLocalStorage<string>(LAST_SEEN_KEY, '')
+  // Computed once per mount, so it stays true while the dialog marks it seen.
+  const [hasUnseenVersion] = useState(isUnseenVersion)
 
-  /** True when an installed version NEWER than the last acknowledged one is
-   *  running — the What's New dialog shows once per upgrade. A downgrade must
-   *  not re-trigger it, so a plain inequality is not enough. */
-  const hasUnseenVersion = (() => {
-    const last = lastSeenVersion.value
-    return !last || isNewer(last, APP_VERSION)
-  })()
-
-  /** Mark the current version as seen (suppresses the first-run dialog). */
-  function markCurrentVersionSeen(): void {
-    lastSeenVersion.value = APP_VERSION
-  }
-
-  async function check(): Promise<void> {
-    status.value = { kind: 'checking' }
+  const check = useCallback(async (): Promise<void> => {
+    setStatus({ kind: 'checking' })
     try {
       const res = await fetch(RELEASES_API, {
         headers: { Accept: 'application/vnd.github+json' },
@@ -114,50 +115,38 @@ export function useUpdateChecker() {
       }
       const data = (await res.json()) as GitHubRelease
       const latest = data.tag_name
-      checkedAt.value = new Date()
+      setCheckedAt(new Date())
       if (isNewer(APP_VERSION, latest)) {
-        status.value = {
+        setStatus({
           kind: 'available',
           latest,
           url: data.html_url,
           publishedAt: data.published_at ?? null,
           notes: data.body ?? null,
-        }
+        })
       } else {
-        status.value = { kind: 'up-to-date', latest }
+        setStatus({ kind: 'up-to-date', latest })
       }
     } catch (e) {
-      status.value = {
-        kind: 'offline',
-        message: errorMessage(e) || 'Network unavailable',
-      }
+      setStatus({ kind: 'offline', message: errorMessage(e) || 'Network unavailable' })
     }
-  }
+  }, [])
 
-  function reset(): void {
-    status.value = { kind: 'idle' }
-  }
-
-  /** Minimum gap between automatic background checks (7 days, in ms). */
-  const AUTO_CHECK_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000
+  const reset = useCallback(() => setStatus({ kind: 'idle' }), [])
 
   /**
    * Run a background check if the user opted in and a week has passed.
    * Safe to call on every app startup. Returns true if a check was performed.
    * Never throws — offline-first.
    */
-  async function maybeAutoCheck(): Promise<boolean> {
-    if (!autoCheckEnabled.value) return false
-    const elapsed = Date.now() - (lastCheckedAt.value || 0)
+  const maybeAutoCheck = useCallback(async (): Promise<boolean> => {
+    if (!readStorage(AUTO_CHECK_KEY, false)) return false
+    const elapsed = Date.now() - (readStorage(LAST_CHECKED_KEY, 0) || 0)
     if (elapsed < AUTO_CHECK_INTERVAL_MS) return false
-    lastCheckedAt.value = Date.now()
-    try {
-      await check()
-    } catch {
-      /* swallow — background check must never interrupt the user */
-    }
+    writeStorage(LAST_CHECKED_KEY, Date.now())
+    await check()
     return true
-  }
+  }, [check])
 
   return {
     status,
@@ -165,6 +154,7 @@ export function useUpdateChecker() {
     check,
     reset,
     autoCheckEnabled,
+    setAutoCheckEnabled,
     lastCheckedAt,
     lastSeenVersion,
     hasUnseenVersion,

@@ -25,10 +25,7 @@ export const recordingsApi = {
 
   /** Stop the active capture; the backend encodes it to Ogg/Vorbis and returns it.
    *
-   * Sent as FormData (a CORS "simple" request) — deliberately matching `start`.
-   * A body-less `Content-Type: application/json` POST would trigger a CORS
-   * preflight, which WebKit2GTK (the Tauri webview) mishandles for loopback,
-   * surfacing as "Load failed". FormData avoids the preflight entirely. */
+   * Sent as FormData, matching `start`. */
   stop(): Promise<VoiceRecordingResponse> {
     return formDataRequest('/recordings/stop', new FormData())
   },

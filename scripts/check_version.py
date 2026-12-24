@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Assert the app version is consistent across all five source-of-truth files.
+"""Assert the app version is consistent across all six source-of-truth files.
 
-LifeSuvadi's version is duplicated in five places (see ``make bump``); a manual
+LifeSuvadi's version is duplicated in six places (see ``make bump``); a manual
 edit to any one drifts silently and ships a mismatched bundle. This script
 extracts each and exits non-zero if they disagree, so CI catches the drift
 before release. Run locally with ``make check-version``.
@@ -68,11 +68,19 @@ def _frontend_version() -> str:
     return str(data["version"])
 
 
+def _phone_ui_version() -> str:
+    data = json.loads((ROOT / "mobile" / "ui" / "package.json").read_text())
+    if "version" not in data:
+        raise RuntimeError("Could not find version in mobile/ui/package.json")
+    return str(data["version"])
+
+
 def main() -> int:
     sources = {
         "backend/pyproject.toml": _pyproject_version(),
         "backend/app/core/config.py": _config_version(),
         "web/package.json": _frontend_version(),
+        "mobile/ui/package.json": _phone_ui_version(),
         "mobile/src-tauri/Cargo.toml": _mobile_cargo_version(),
         "mobile/src-tauri/tauri.conf.json": _mobile_tauri_conf_version(),
     }
@@ -85,12 +93,12 @@ def main() -> int:
     if release is None or lock_version != release:
         print(
             "\n✘ Version drift detected — run `make bump V=<version>` to sync "
-            "all five sources (and refresh mobile/Cargo.lock).",
+            "all six sources (and refresh mobile/Cargo.lock).",
             file=sys.stderr,
         )
         print(f"  mobile/Cargo.lock (lifelogr-mobile): {lock_version}", file=sys.stderr)
         return 1
-    print(f"\nAll five sources agree: {release}")
+    print(f"\nAll six sources agree: {release}")
     print(f"mobile/Cargo.lock entry matches: {lock_version}")
     return 0
 

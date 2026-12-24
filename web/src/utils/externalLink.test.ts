@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { isExternalHref } from './externalLink'
 
 describe('isExternalHref', () => {
-  it('accepts absolute http(s)/mailto/tel URLs (handed to the OS)', () => {
+  it('accepts absolute http(s)/mailto/tel URLs (opened in a new tab)', () => {
     expect(isExternalHref('https://example.com')).toBe(true)
     expect(isExternalHref('http://example.com/path')).toBe(true)
     expect(isExternalHref('mailto:user@example.com')).toBe(true)
     expect(isExternalHref('tel:+12025550100')).toBe(true)
   })
 
-  it('rejects relative / anchor / query links so vue-router keeps handling them', () => {
+  it('rejects relative / anchor / query links so react-router keeps handling them', () => {
     // Regression guard: treating these as external would preventDefault() the
     // click and break all in-app navigation (see the docstring).
     expect(isExternalHref('/settings')).toBe(false)

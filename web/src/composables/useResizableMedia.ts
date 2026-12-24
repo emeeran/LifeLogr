@@ -22,10 +22,15 @@
  *
  * Shared by the journal (EntryEditor) and notes (NoteEditor) editors.
  */
-import { useLocalStorage, type RemovableRef } from '@vueuse/core'
-import { onUnmounted } from 'vue'
+import { useState } from 'react'
 
 import { getMediaSize } from '../utils/markdownMedia'
+import { readStorage, writeStorage } from '../utils/storage'
+import { useUnmounted } from './useMounted'
+import { useStableCallback } from './useStableCallback'
+
+/** Accepts React's synthetic event and the native one. */
+type PreviewMouseEvent = Pick<MouseEvent, 'target' | 'preventDefault'>
 
 export interface MediaSizes {
   [src: string]: { w: number; h: number }
@@ -60,7 +65,10 @@ const RESIZE_WRITE_MS = 300
 /** How close to the viewport a deferred embed must be before it mounts. */
 const DEFER_ROOT_MARGIN = '400px'
 
-export function useResizableMedia(opts: ResizableMediaOptions) {
+const NO_SIZES: MediaSizes = {}
+
+/** One instance per mounted editor. */
+function createResizer(opts: ResizableMediaOptions) {
   const {
     storageKey,
     ocrButton = false,
@@ -69,7 +77,10 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
     onResize,
     maxInline,
   } = opts
-  const mediaSizes = useLocalStorage<MediaSizes>(storageKey, {})
+  // Read and written directly: subscribing would re-render the whole editor
+  // on every drag tick.
+  const readSizes = () => readStorage<MediaSizes>(storageKey, NO_SIZES)
+  const writeSizes = (next: MediaSizes) => writeStorage(storageKey, next)
   let observers: ResizeObserver[] = []
   let controllers: AbortController[] = []
   let dragTimers: ReturnType<typeof setTimeout>[] = []
@@ -123,10 +134,10 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
       writeTimer = null
     }
     if (!pendingWrites.size) return
-    const next = { ...mediaSizes.value }
+    const next = { ...readSizes() }
     pendingWrites.forEach((v, k) => (next[k] = v))
     pendingWrites.clear()
-    mediaSizes.value = next
+    writeSizes(next)
   }
 
   /** Record a drag tick, writing at most once per RESIZE_WRITE_MS (the last
@@ -176,7 +187,7 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
   /** Delegated click handler for the OCR pills — bind once on the preview
    *  container; pills are re-created on every re-render so per-element
    *  listeners wouldn't survive. */
-  function onPreviewClick(e: MouseEvent) {
+  function onPreviewClick(e: PreviewMouseEvent) {
     if (!onOcr) return
     const btn = (e.target as HTMLElement).closest('.ocr-btn')
     if (!btn) return
@@ -189,7 +200,7 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
 
   /** Delegated double-click: opens the media in the full-screen viewer
    *  (zoom/resize there). Bind on the preview container. */
-  function onPreviewDblClick(e: MouseEvent) {
+  function onPreviewDblClick(e: PreviewMouseEvent) {
     if (!onMediaDblClick) return
     const media = (e.target as HTMLElement).closest<HTMLElement>(
       '.rmedia img, .rmedia video',
@@ -200,6 +211,13 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
   function wrapResizableMedia(root: HTMLElement | null) {
     disconnect()
     if (!root) return
+    // Same HTML wrapped a second time (preview toggled, StrictMode re-running
+    // the shell's effect): take the old wraps off, or they would nest.
+    root.querySelectorAll<HTMLElement>('.rmedia').forEach((old) => {
+      const media = old.querySelector('img, video')
+      if (media) old.replaceWith(media)
+      else old.remove()
+    })
     root.querySelectorAll('img, video').forEach((node) => {
       const media = node as HTMLImageElement | HTMLVideoElement
       const parent = media.parentElement
@@ -215,13 +233,13 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
       // Body-encoded size wins; a superseded legacy localStorage entry is
       // dropped so the two can't disagree.
       const encoded = getMediaSize(src)
-      const legacy = mediaSizes.value[src]
+      const legacy = readSizes()[src]
       if (encoded) {
         wrap.style.width = encoded.w + 'px'
         wrap.style.height = encoded.h + 'px'
         if (legacy) {
-          const { [src]: _superseded, ...rest } = mediaSizes.value
-          mediaSizes.value = rest
+          const { [src]: _superseded, ...rest } = readSizes()
+          writeSizes(rest)
         }
       } else if (legacy && legacy.w) {
         wrap.style.width = legacy.w + 'px'
@@ -488,13 +506,18 @@ export function useResizableMedia(opts: ResizableMediaOptions) {
     deferred.forEach((wrap) => gateObserver!.observe(wrap))
   }
 
-  onUnmounted(disconnect)
+  return { wrapResizableMedia, onPreviewClick, onPreviewDblClick, disconnect }
+}
 
-  return {
-    mediaSizes: mediaSizes as RemovableRef<MediaSizes>,
-    wrapResizableMedia,
-    onPreviewClick,
-    onPreviewDblClick,
-    disconnect,
-  }
+export function useResizableMedia(opts: ResizableMediaOptions) {
+  const onOcr = useStableCallback((src: string, el: HTMLImageElement) => opts.onOcr?.(src, el))
+  const onMediaDblClick = useStableCallback((el: HTMLImageElement | HTMLVideoElement) =>
+    opts.onMediaDblClick?.(el),
+  )
+  const onResize = useStableCallback((src: string, w: number, h: number) =>
+    opts.onResize?.(src, w, h),
+  )
+  const [resizer] = useState(() => createResizer({ ...opts, onOcr, onMediaDblClick, onResize }))
+  useUnmounted(resizer.disconnect)
+  return resizer
 }

@@ -1,4 +1,4 @@
-// Package web embeds the built UI (web/dist, produced by `make web`)
+// Package web embeds the built React UI (web/dist, produced by `make web`)
 // into the Go binary, so the app ships as one self-contained file.
 package web
 

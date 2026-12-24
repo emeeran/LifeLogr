@@ -9,7 +9,7 @@
 > WebDAV/Synology), and an AI writing assistant that runs **locally via Ollama by
 > default** (optionally any OpenAI-compatible cloud provider). It ships as a
 > browser web app — single-user, backend bound to `127.0.0.1`, all data on disk —
-> plus a Tauri Android phone app (`mobile/`) that syncs with it over the LAN.
+> plus a Tauri Android phone app (`mobile/`, with its own Vue UI in `mobile/ui`) that syncs with it over the LAN.
 > (The Tauri desktop shell and its PyInstaller sidecar were removed.)
 
 ## Go server (groot-go) — port in progress
@@ -25,6 +25,8 @@
 - Go tests call the real handler against a real SQLite file with the real
   schema (`app/testdata/schema.sql`); expected values are literals. Standard
   library first: a new Go dependency needs a reason in the PR.
+- `web/` is the React UI (pnpm); its groot kit (`web/vendor/groot`,
+  `web/vite.groot.ts`, `web/tsconfig.groot.json`) is synced and read-only.
 - `make go-check` vets and tests Go; `make build` builds the UI and `bin/lifesuvadi`.
 
 ## Conventions
@@ -61,8 +63,8 @@
   **Notes keep the tags-in-text convention:** a note's tags are the `#hashtags`
   in its body, extracted by `services/hashtag.py` (`extract_hashtags` +
   `resolve_tag_ids`) and synced on save, with inline `#` autocomplete
-  (`composables/useInlineTags.ts`, `components/editor/TagAutocomplete.vue`).
-- **Area guides load on demand:** frontend conventions live in `web/CLAUDE.md`, the phone sync engine in `mobile/CLAUDE.md`, and the version-bump / release procedure in the `release` skill (`.claude/skills/release/SKILL.md`).
+  (`composables/useInlineTags.ts`, `components/editor/TagAutocomplete.tsx`).
+- **Area guides load on demand:** web UI (React) conventions live in `web/CLAUDE.md`, the phone UI's (Vue) in `mobile/ui/CLAUDE.md`, the phone sync engine in `mobile/CLAUDE.md`, and the version-bump / release procedure in the `release` skill (`.claude/skills/release/SKILL.md`).
 - **Notes are hierarchical:** `NoteFolder` supports nesting (sub-folders) with an acyclic guard; pages are tabbed sections within a note.
 - **Note links:** `[[Title]]` / `[[Title|label]]` in note bodies (`utils/noteMarkdown.ts`,
   code-aware). Backlinks are computed on read (`GET /notes/{id}/backlinks`, mobile
@@ -76,4 +78,4 @@
   trash sweep past `TRASH_RETENTION_DAYS`). Any new delete path must unlink
   files only AFTER the DB commit succeeds.
 - Body size limit: `max_length=1_000_000` on `EntryCreate.body`.
-- **AI tools are registry-driven:** the editor's AI tools are defined once in `web/src/composables/aiToolRegistry.ts` (id/label/icon/endpoint/resultField/param). The AI drawer, right-click context menu, and `useAiTools` composable all iterate it — no per-tool boilerplate. Tools backed by the generic `POST /api/v1/ai/tool/{tool_id}` endpoint also need a prompt builder added to `backend/app/services/ai_tool_registry.py`.
+- **AI tools are registry-driven:** the web editor's AI tools are defined once in `web/src/composables/aiToolRegistry.ts` (id/label/icon/endpoint/resultField/param). The AI drawer, right-click context menu, and `useAiTools` composable all iterate it — no per-tool boilerplate. Tools backed by the generic `POST /api/v1/ai/tool/{tool_id}` endpoint also need a prompt builder added to `backend/app/services/ai_tool_registry.py`.

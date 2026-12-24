@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { useConfirm } from './useConfirm'
+import { useConfirm, useConfirmStore } from './useConfirm'
 
 describe('useConfirm', () => {
   it('resolves true when settled with confirm', async () => {
-    const { confirm, current, settle } = useConfirm()
+    const { confirm, settle } = useConfirm()
     const p = confirm({ title: 'T', message: 'M' })
-    expect(current.value?.title).toBe('T')
+    expect(useConfirmStore.getState().current?.title).toBe('T')
     settle(true)
     await expect(p).resolves.toBe(true)
-    expect(current.value).toBeNull()
+    expect(useConfirmStore.getState().current).toBeNull()
   })
 
   it('resolves false when settled with cancel', async () => {

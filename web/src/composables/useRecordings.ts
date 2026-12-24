@@ -1,283 +1,239 @@
-import {
-  ref,
-  computed,
-  watch,
-  onUnmounted,
-  inject,
-  provide,
-  type InjectionKey,
-  type ComputedRef,
-  type Ref,
-} from 'vue'
+import { createContext, useContext, useMemo, useRef, useState } from 'react'
+import { useStore } from 'zustand'
+import { createStore, type StoreApi } from 'zustand/vanilla'
+import { mediaApi } from '../api/media'
 import { recordingsApi } from '../api/recordings'
-import { API_ORIGIN } from '../api/client'
-import { urlOr, isMobile } from '../utils/runtime'
+import { useToastStore } from '../stores/toast'
 import type { VoiceRecordingResponse } from '../types'
 import { errorMessage } from '../utils/errorMessage'
-import { useToastStore } from '../stores/toast'
-import { useConfirm } from './useConfirm'
+import { confirm } from './useConfirm'
+import { useMounted, useUnmounted } from './useMounted'
+import { useStableCallback } from './useStableCallback'
+import { useStateRef } from './useStateRef'
+import { useWatch } from './useWatch'
 
-// Mobile (WebView) capture: MediaRecorder runs locally, bytes upload via
-// recordingsApi on stop. Module-level because the composable instance that
-// starts the recorder is the one that stops it.
-let mobileRecorder: MediaRecorder | null = null
-let mobileChunks: Blob[] = []
-let mobileStartAt = 0
-
-async function stopMobileRecorder(entryId: number): Promise<VoiceRecordingResponse | null> {
-  const recorder = mobileRecorder
-  if (!recorder) return null
-  const elapsedSeconds = (Date.now() - mobileStartAt) / 1000
-  const mime = recorder.mimeType || 'audio/webm'
-  const done = new Promise<void>((resolve) => {
-    recorder.onstop = () => resolve()
-  })
-  recorder.stop()
-  await done
-  recorder.stream.getTracks().forEach((t) => t.stop())
-  mobileRecorder = null
-  const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm'
-  const blob = new Blob(mobileChunks, { type: mime })
-  mobileChunks = []
-  if (blob.size === 0) return null
-  const file = new File([blob], `recording.${ext}`, { type: mime })
-  return recordingsApi.upload(entryId, file, {
-    duration_seconds: elapsedSeconds,
-    audio_format: ext,
-  })
+/** The values that tick while recording or playing. */
+export interface RecordingsClock {
+  /** Seconds since the capture started. */
+  elapsed: number
+  /** Playback position and length, in seconds. */
+  current: number
+  duration: number
 }
 
 export interface RecordingsApi {
   /** Persisted recordings for the active entry. */
-  recordings: Ref<VoiceRecordingResponse[]>
+  recordings: VoiceRecordingResponse[]
   loadRecordings: () => Promise<void>
 
   /** Capture lifecycle. */
-  recording: Ref<boolean>
-  elapsed: Ref<number>
-  uploading: Ref<boolean>
-  hasEntry: ComputedRef<boolean>
+  recording: boolean
+  uploading: boolean
+  hasEntry: boolean
   toggleRecord: () => Promise<void>
 
   /** Playback state (shared so the embedded list + floating player stay in sync). */
-  activeId: Ref<number | null>
-  active: ComputedRef<VoiceRecordingResponse | null>
-  isPlaying: Ref<boolean>
-  current: Ref<number>
-  duration: Ref<number>
+  activeId: number | null
+  active: VoiceRecordingResponse | null
+  isPlaying: boolean
   togglePlay: (rec: VoiceRecordingResponse) => void
   seek: (t: number) => void
   closePlayback: () => void
-  remove: (rec: VoiceRecordingResponse) => void
+  remove: (rec: VoiceRecordingResponse) => Promise<void>
+
+  /** Lives outside React state, so that a tick re-renders only the component
+   *  that shows it (`useRecordingsClock`) and never the whole editor. */
+  clock: StoreApi<RecordingsClock>
 }
 
 /**
  * Centralised recording + playback state for the active entry.
  *
- * Capture runs in the BACKEND (sounddevice → Ogg/Vorbis) — the webview's
- * MediaRecorder is unreliable in the packaged WebKit2GTK build. We only drive
- * the capture remotely and keep a local timer + playback <audio> for the UI.
+ * Capture runs in the BACKEND (sounddevice → Ogg/Vorbis). We only drive the
+ * capture remotely and keep a local timer + playback <audio> for the UI.
  *
- * `entryIdRef` is a getter so the composable reacts to entry switches; entries
- * are id `-1` (new/unsaved) until persisted, so every op guards on `hasEntry`.
+ * `getEntryId` is read during render (to follow entry switches) and again
+ * right after `ensureSaved()`, before React has re-rendered. So it must read
+ * the `useStateRef` ref the save writes to, not a render variable:
+ *
+ *   const recs = useRecordings(() => entryIdRef.current, ensureSaved)
+ *   return <RecordingsContext value={recs}>…</RecordingsContext>
+ *
+ * Entries are id `-1` (new/unsaved) until persisted, so every op guards on it.
  */
 export function useRecordings(
-  entryIdRef: () => number | null,
+  getEntryId: () => number | null,
   ensureSaved: () => Promise<boolean>,
 ): RecordingsApi {
-  const recordings = ref<VoiceRecordingResponse[]>([])
-  const recording = ref(false)
-  const elapsed = ref(0)
-  const uploading = ref(false)
+  const [recordings, setRecordings, recordingsRef] = useStateRef<VoiceRecordingResponse[]>([])
+  const [recording, setRecording, recordingRef] = useStateRef(false)
+  const [uploading, setUploading, uploadingRef] = useStateRef(false)
+  const [activeId, setActiveId, activeIdRef] = useStateRef<number | null>(null)
+  const [isPlaying, setIsPlaying, isPlayingRef] = useStateRef(false)
+  const [clock] = useState(() =>
+    createStore<RecordingsClock>()(() => ({ elapsed: 0, current: 0, duration: 0 })),
+  )
+  const audio = useRef<HTMLAudioElement | null>(null)
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  /** The entry the running capture was started for. */
+  const captureEntryId = useRef<number | null>(null)
 
-  const activeId = ref<number | null>(null)
-  const isPlaying = ref(false)
-  const current = ref(0)
-  const duration = ref(0)
-  let audioEl: HTMLAudioElement | null = null
+  const entryId = getEntryId()
+  const hasEntry = entryId != null && entryId > 0
+  const active = recordings.find((r) => r.id === activeId) ?? null
 
-  let timer: ReturnType<typeof setInterval> | null = null
+  const toastError = (msg: string) => useToastStore.getState().error(msg)
+
   function clearTimer() {
-    if (timer) {
-      clearInterval(timer)
-      timer = null
-    }
+    if (timer.current) clearInterval(timer.current)
+    timer.current = null
   }
 
-  const hasEntry = computed(() => {
-    const id = entryIdRef()
-    return id != null && id > 0
-  })
+  function dropAudio() {
+    const a = audio.current
+    if (!a) return
+    // Forget it first: emptying `src` makes the element fire `error`, which
+    // must not reach the handlers in bindAudio.
+    audio.current = null
+    a.pause()
+    a.src = ''
+  }
 
-  const active = computed(
-    () => recordings.value.find((r) => r.id === activeId.value) ?? null,
-  )
-
-  async function loadRecordings() {
-    const id = entryIdRef()
+  const loadRecordings = useStableCallback(async () => {
+    const id = getEntryId()
     if (!id || id <= 0) {
-      recordings.value = []
+      setRecordings([])
       return
     }
     try {
-      recordings.value = await recordingsApi.listByEntry(id)
+      setRecordings(await recordingsApi.listByEntry(id))
     } catch {
       /* entry may have no recordings yet */
     }
-  }
+  })
+  /** The latest getter, for use after an await. */
+  const currentEntryId = useStableCallback(getEntryId)
 
-  async function toggleRecord() {
-    if (recording.value || uploading.value) {
+  const toggleRecord = useStableCallback(async () => {
+    if (recordingRef.current || uploadingRef.current) {
       await stop()
       return
     }
     // A persisted entry is required before the backend can attach a recording.
-    if (!hasEntry.value) {
+    if (!((currentEntryId() ?? 0) > 0)) {
       const ok = await ensureSaved()
       if (!ok) {
-        useToastStore().error('Please save this entry first, then record.')
+        toastError('Please save this entry first, then record.')
         return
       }
     }
-    recording.value = true
-    elapsed.value = 0
-    timer = setInterval(() => {
-      elapsed.value++
+    captureEntryId.current = currentEntryId()
+    setRecording(true)
+    clock.setState({ elapsed: 0 })
+    timer.current = setInterval(() => {
+      clock.setState((s) => ({ elapsed: s.elapsed + 1 }))
     }, 1000)
     try {
-      if (isMobile) {
-        // Mobile: no backend capture — record in the WebView via
-        // MediaRecorder, upload on stop (D7; WebView codec support decides
-        // the container, recorded from the actual stream).
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        mobileRecorder = new MediaRecorder(stream)
-        mobileChunks = []
-        mobileStartAt = Date.now()
-        mobileRecorder.ondataavailable = (e) => {
-          if (e.data.size > 0) mobileChunks.push(e.data)
-        }
-        mobileRecorder.start()
-      } else {
-        await recordingsApi.start(entryIdRef()!)
-      }
+      await recordingsApi.start(captureEntryId.current!)
     } catch (e: unknown) {
       clearTimer()
-      recording.value = false
-      useToastStore().error(
+      setRecording(false)
+      toastError(
         `Could not start recording: ${errorMessage(e)} — check that a microphone is connected.`,
       )
     }
-  }
+  })
 
   async function stop() {
     clearTimer()
-    const wasRecording = recording.value
-    recording.value = false
+    const wasRecording = recordingRef.current
+    setRecording(false)
     if (!wasRecording) return
-    uploading.value = true
+    setUploading(true)
     try {
-      if (isMobile) {
-        const rec = await stopMobileRecorder(entryIdRef()!)
-        if (rec) recordings.value.push(rec)
-      } else {
-        const rec = await recordingsApi.stop()
-        recordings.value.push(rec)
-      }
+      const rec = await recordingsApi.stop()
+      setRecordings([...recordingsRef.current, rec])
     } catch (e: unknown) {
-      useToastStore().error(`Recording failed: ${errorMessage(e)}`)
+      toastError(`Recording failed: ${errorMessage(e)}`)
     } finally {
-      uploading.value = false
+      setUploading(false)
     }
   }
 
-  function closePlayback() {
-    if (audioEl) {
-      audioEl.pause()
-      audioEl.src = ''
-      audioEl = null
-    }
-    activeId.value = null
-    isPlaying.value = false
-    current.value = 0
-    duration.value = 0
-  }
+  const closePlayback = useStableCallback(() => {
+    dropAudio()
+    setActiveId(null)
+    setIsPlaying(false)
+    clock.setState({ current: 0, duration: 0 })
+  })
 
   function bindAudio(a: HTMLAudioElement) {
-    a.addEventListener('timeupdate', () => {
-      current.value = a.currentTime
+    // Every handler ignores an element that was replaced or closed.
+    const on = (type: string, fn: () => void) =>
+      a.addEventListener(type, () => {
+        if (audio.current === a) fn()
+      })
+    const syncDuration = () => {
+      if (Number.isFinite(a.duration)) clock.setState({ duration: a.duration })
+    }
+    on('timeupdate', () => clock.setState({ current: a.currentTime }))
+    on('loadedmetadata', syncDuration)
+    on('durationchange', syncDuration)
+    on('ended', () => {
+      setIsPlaying(false)
+      clock.setState({ current: 0 })
     })
-    a.addEventListener('loadedmetadata', () => {
-      if (Number.isFinite(a.duration)) duration.value = a.duration
-    })
-    a.addEventListener('durationchange', () => {
-      if (Number.isFinite(a.duration)) duration.value = a.duration
-    })
-    a.addEventListener('ended', () => {
-      isPlaying.value = false
-      current.value = 0
-    })
-    a.addEventListener('error', () => {
-      const err = a.error
+    on('error', () => {
       // Network error (code 2) usually means the file is missing on disk.
       const msg =
-        err && err.code === 2
+        a.error?.code === 2
           ? 'This recording file is missing from disk.'
           : 'Playback failed for this recording.'
       closePlayback()
-      useToastStore().error(msg)
+      toastError(msg)
     })
   }
 
-  function togglePlay(rec: VoiceRecordingResponse) {
+  const togglePlay = useStableCallback((rec: VoiceRecordingResponse) => {
     // Same memo → toggle pause/play.
-    if (activeId.value === rec.id && audioEl) {
-      if (isPlaying.value) {
-        audioEl.pause()
-        isPlaying.value = false
+    const loaded = audio.current
+    if (activeIdRef.current === rec.id && loaded) {
+      if (isPlayingRef.current) {
+        loaded.pause()
+        setIsPlaying(false)
       } else {
-        void audioEl.play().catch(() => {
-          isPlaying.value = false
-        })
-        isPlaying.value = true
+        void loaded.play().catch(() => setIsPlaying(false))
+        setIsPlaying(true)
       }
       return
     }
     // New memo — tear down any prior audio first.
-    if (audioEl) {
-      audioEl.pause()
-      audioEl.src = ''
-      audioEl = null
-    }
-    activeId.value = rec.id
-    current.value = 0
-    duration.value = rec.duration_seconds || 0
-    isPlaying.value = true
-    const url = urlOr(
-      `http://media.localhost/file/${rec.media_id}`,
-      `${API_ORIGIN}/api/v1/media/${rec.media_id}/file`,
-    )
-    const a = new Audio(url)
+    dropAudio()
+    setActiveId(rec.id)
+    clock.setState({ current: 0, duration: rec.duration_seconds || 0 })
+    setIsPlaying(true)
+    const a = new Audio(mediaApi.fileUrl(rec.media_id))
     a.preload = 'auto'
+    audio.current = a
     bindAudio(a)
-    audioEl = a
     a.play().catch((e: unknown) => {
-      isPlaying.value = false
+      // Replaced or closed before it started: not this player's news any more.
+      if (audio.current !== a) return
+      setIsPlaying(false)
       const name = e instanceof Error ? e.name : ''
       if (name && name !== 'AbortError') {
-        useToastStore().error(`Couldn't start playback: ${errorMessage(e)}`)
+        toastError(`Couldn't start playback: ${errorMessage(e)}`)
       }
     })
-  }
+  })
 
-  function seek(t: number) {
-    if (audioEl) {
-      audioEl.currentTime = t
-      current.value = t
-    }
-  }
+  const seek = useStableCallback((t: number) => {
+    if (!audio.current) return
+    audio.current.currentTime = t
+    clock.setState({ current: t })
+  })
 
-  async function remove(rec: VoiceRecordingResponse) {
-    const { confirm } = useConfirm()
+  const remove = useStableCallback(async (rec: VoiceRecordingResponse) => {
     if (
       !(await confirm({
         title: 'Delete recording',
@@ -286,111 +242,96 @@ export function useRecordings(
       }))
     )
       return
-    if (activeId.value === rec.id) closePlayback()
+    if (activeIdRef.current === rec.id) closePlayback()
     try {
       await recordingsApi.delete(rec.id)
-      recordings.value = recordings.value.filter((r) => r.id !== rec.id)
+      setRecordings(recordingsRef.current.filter((r) => r.id !== rec.id))
     } catch (e: unknown) {
-      useToastStore().error(`Delete failed: ${errorMessage(e)}`)
+      toastError(`Delete failed: ${errorMessage(e)}`)
     }
-  }
+  })
 
-  // Tear down capture so the mic never stays hot after the user moves on.
-  // Desktop: the backend recorder is the only capture — stop it remotely.
-  // Mobile: `recordingsApi.stop()` has no route here (it throws
-  // notAvailableOnMobile) — stop the LOCAL MediaRecorder + release its
-  // tracks, uploading the partial clip to `entryId`, the entry it was
-  // recorded on (on entry switch that is the OLD id: this runs after
-  // entryIdRef already changed). A clip with no saved entry is discarded.
-  async function teardownCapture(entryId: number | null): Promise<void> {
-    if (!isMobile) {
-      await recordingsApi.stop()
-      return
-    }
-    if (entryId != null && entryId > 0) {
-      await stopMobileRecorder(entryId)
-      return
-    }
-    const recorder = mobileRecorder
-    if (!recorder) return
-    const done = new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve()
+  // Stop the capture so the mic never stays hot after the user moves on.
+  function teardownCapture(when: string) {
+    setRecording(false)
+    clearTimer()
+    void recordingsApi.stop().catch((e: unknown) => {
+      // Fire-and-forget by design, but never silently — a failed teardown
+      // means the capture may still be live.
+      console.warn(`[useRecordings] stop on ${when} failed:`, e)
     })
-    recorder.stop()
-    await done
-    recorder.stream.getTracks().forEach((t) => t.stop())
-    mobileRecorder = null
-    mobileChunks = []
   }
 
-  // Entry switch (or unmount): reload the list + tear down playback/capture so
-  // the mic doesn't keep recording into a stale entry.
-  watch(entryIdRef, (_newId, oldId) => {
+  // Entry switch: reload the list + tear down playback/capture so the mic
+  // doesn't keep recording into a stale entry. Recording into an unsaved entry
+  // gives it its id (-1 → n) and this runs after the capture has started, so
+  // compare with the entry being recorded rather than the previous id.
+  useWatch(entryId, (id) => {
     closePlayback()
-    if (recording.value) {
-      recording.value = false
-      clearTimer()
-      void teardownCapture(oldId ?? null).catch((e: unknown) => {
-        // Fire-and-forget by design (the entry is switching away), but never
-        // silently — a failed teardown means the capture may still be live.
-        console.warn('[useRecordings] stop on entry switch failed:', e)
-      })
-    }
+    if (recordingRef.current && captureEntryId.current !== id) teardownCapture('entry switch')
     void loadRecordings()
   })
 
-  onUnmounted(() => {
+  useMounted(() => {
+    void loadRecordings()
+  })
+  useUnmounted(() => {
     clearTimer()
-    if (audioEl) {
-      audioEl.pause()
-      audioEl = null
-    }
-    if (recording.value) {
-      recording.value = false
-      void teardownCapture(entryIdRef()).catch((e: unknown) => {
-        // Fire-and-forget by design (the editor unmounted), but never
-        // silently — a failed teardown means the capture may still be live.
-        console.warn('[useRecordings] stop on unmount failed:', e)
-      })
-    }
+    dropAudio()
+    if (recordingRef.current) teardownCapture('unmount')
   })
 
-  void loadRecordings()
-
-  return {
-    recordings,
-    loadRecordings,
-    recording,
-    elapsed,
-    uploading,
-    hasEntry,
-    toggleRecord,
-    activeId,
-    active,
-    isPlaying,
-    current,
-    duration,
-    togglePlay,
-    seek,
-    closePlayback,
-    remove,
-  }
+  return useMemo(
+    () => ({
+      recordings,
+      loadRecordings,
+      recording,
+      uploading,
+      hasEntry,
+      toggleRecord,
+      activeId,
+      active,
+      isPlaying,
+      togglePlay,
+      seek,
+      closePlayback,
+      remove,
+      clock,
+    }),
+    [
+      recordings,
+      loadRecordings,
+      recording,
+      uploading,
+      hasEntry,
+      toggleRecord,
+      activeId,
+      active,
+      isPlaying,
+      togglePlay,
+      seek,
+      closePlayback,
+      remove,
+      clock,
+    ],
+  )
 }
 
-/** Provide/inject key so the editor's three recording UI pieces share one instance. */
-const RecordingsKey: InjectionKey<RecordingsApi> = Symbol('recordings')
+/** Shares one instance between the editor's three recording UI pieces. */
+export const RecordingsContext = createContext<RecordingsApi | null>(null)
 
 export function useRecordingsInjected(): RecordingsApi {
-  const api = inject(RecordingsKey)
-  if (!api)
-    throw new Error(
-      'useRecordingsInjected() must be used within a component that provides RecordingsKey',
-    )
+  const api = useContext(RecordingsContext)
+  if (!api) throw new Error('useRecordingsInjected() must be used within <RecordingsContext>')
   return api
 }
 
-export function provideRecordings(api: RecordingsApi) {
-  provide(RecordingsKey, api)
+/** Subscribe to one ticking value: `useRecordingsClock(recs, (c) => c.elapsed)`. */
+export function useRecordingsClock(
+  recs: RecordingsApi,
+  select: (clock: RecordingsClock) => number,
+): number {
+  return useStore(recs.clock, select)
 }
 
 /** Format seconds as m:ss. */

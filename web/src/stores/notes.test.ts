@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import type { NoteListItem, NoteListResponse } from '../types'
 
 const { list, create } = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }))
@@ -23,7 +23,7 @@ function page(offset: number, size: number, total: number): NoteListResponse {
 const BACKEND_LIMIT_CAP = 100
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  resetStores(useNotesStore)
   list.mockReset()
   create.mockReset()
 })
@@ -36,7 +36,7 @@ describe('notes store fetchNotes', () => {
       return Promise.resolve(page(200, 50, 250))
     })
 
-    const store = useNotesStore()
+    const store = live(useNotesStore)
     await store.fetchNotes()
 
     expect(list.mock.calls.map((c) => c[0])).toEqual([
@@ -51,7 +51,7 @@ describe('notes store fetchNotes', () => {
   it('never requests a limit above the backend cap', async () => {
     list.mockResolvedValue(page(0, 100, 100))
 
-    const store = useNotesStore()
+    const store = live(useNotesStore)
     await store.fetchNotes()
 
     expect(list).toHaveBeenCalled()
@@ -68,7 +68,7 @@ describe('notes store fetchNotes', () => {
       Promise.resolve(offset === 0 ? page(0, 100, 500) : page(offset, 0, 500)),
     )
 
-    const store = useNotesStore()
+    const store = live(useNotesStore)
     await store.fetchNotes()
 
     expect(list).toHaveBeenCalledTimes(2)
@@ -78,7 +78,7 @@ describe('notes store fetchNotes', () => {
   it('passes explicit offset/limit params through as a single fetch', async () => {
     list.mockResolvedValue(page(0, 20, 20))
 
-    const store = useNotesStore()
+    const store = live(useNotesStore)
     await store.fetchNotes({ offset: 40, limit: 20 })
 
     expect(list).toHaveBeenCalledTimes(1)
@@ -89,7 +89,7 @@ describe('notes store fetchNotes', () => {
 
 describe('notes store createNote', () => {
   it('inserts the created note into the list without a refetch', async () => {
-    const store = useNotesStore()
+    const store = live(useNotesStore)
     create.mockResolvedValue({
       id: 7,
       title: '',

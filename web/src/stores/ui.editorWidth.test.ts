@@ -3,8 +3,7 @@
  * window (min EDITOR_MIN_WIDTH, max EDITOR_MAX_RATIO of it), resettable.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import {
   clampEditorWidth,
   EDITOR_DEFAULT_RATIO,
@@ -15,7 +14,7 @@ import {
 
 beforeEach(() => {
   localStorage.clear()
-  setActivePinia(createPinia())
+  resetStores(useUiStore)
 })
 
 describe('clampEditorWidth', () => {
@@ -31,17 +30,16 @@ describe('clampEditorWidth', () => {
 
 describe('ui.rightPanelWidth', () => {
   it('defaults to a share of the window, not a fixed 480px', () => {
-    const ui = useUiStore()
+    const ui = live(useUiStore)
     expect(ui.rightPanelWidth).toBe(
       clampEditorWidth(window.innerWidth * EDITOR_DEFAULT_RATIO, window.innerWidth),
     )
   })
-  it('remembers a dragged width and resets to the default', async () => {
-    const ui = useUiStore()
+  it('remembers a dragged width and resets to the default', () => {
+    const ui = live(useUiStore)
     const def = ui.rightPanelWidth
     ui.setRightPanelWidth(EDITOR_MIN_WIDTH + 10)
     expect(ui.rightPanelWidth).toBe(EDITOR_MIN_WIDTH + 10)
-    await nextTick()
     expect(localStorage.getItem('lifelogr-editor-width')).toBe(
       String(EDITOR_MIN_WIDTH + 10),
     )
@@ -52,7 +50,7 @@ describe('ui.rightPanelWidth', () => {
 
 describe('ui.requestNewNote', () => {
   it('flags a pending note for NotesView to create', () => {
-    const ui = useUiStore()
+    const ui = live(useUiStore)
     expect(ui.pendingNewNote).toBe(false)
     ui.requestNewNote()
     expect(ui.pendingNewNote).toBe(true)

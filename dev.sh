@@ -53,7 +53,7 @@ BACKEND_PID=$!
 echo "Starting frontend on port $FRONTEND_PORT"
 (
     cd "$FRONTEND_DIR"
-    VITE_BACKEND_PORT="$BACKEND_PORT" npx vite --port "$FRONTEND_PORT"
+    VITE_BACKEND_PORT="$BACKEND_PORT" pnpm exec vite --port "$FRONTEND_PORT"
 ) &
 FRONTEND_PID=$!
 

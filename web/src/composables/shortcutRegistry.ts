@@ -2,7 +2,7 @@
  * shortcutRegistry — the single source of truth for the app's keyboard
  * shortcuts. The cheatsheet dialog (KeyboardShortcutsDialog) renders this list,
  * so a binding only needs documenting here. Keep it in sync with the
- * `useHotkey()` registrations in AppShell.vue / ConfirmDialog.vue; the editors'
+ * `useHotkey()` registrations in AppShell.tsx / ConfirmDialog.tsx; the editors'
  * in-textarea bindings still live in useRichTextEditor (refactoring them onto
  * the composable is a deliberate follow-up — too invasive for one pass).
  */

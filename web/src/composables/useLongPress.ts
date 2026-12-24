@@ -1,24 +1,27 @@
 /**
  * useLongPress — touch-friendly "secondary click".
  *
- * Mobile has no right-click/double-click/hover, so the notes UI opens its
- * context menus on a long press. Bind the returned handlers to an element:
+ * Touch has no right-click/double-click/hover, so the notes UI also opens its
+ * context menus on a long press. Spread the returned handlers on an element:
  *
  *   const lp = useLongPress((x, y) => openMenu(x, y))
- *   <div v-on="lp.handlers" @click="lp.consumeClick($event) || open()">
+ *   <div {...lp.handlers} onClick={(e) => { if (!lp.consumeClick(e)) open() }}>
  *
  * A press fires after `delay` ms unless the pointer moves more than `slop` px
  * (a scroll) or lifts first. The click that follows a fired long press is
  * swallowed via `consumeClick`, so the row doesn't also open.
  */
-import { onScopeDispose } from 'vue'
+import { useEffect, useState } from 'react'
+import { useStableCallback } from './useStableCallback'
 
-export function useLongPress(
-  onLongPress: (x: number, y: number, e: PointerEvent) => void,
-  opts: { delay?: number; slop?: number } = {},
+type PointerLike = Pick<PointerEvent, 'pointerType' | 'clientX' | 'clientY'>
+type Cancellable = Pick<Event, 'preventDefault' | 'stopPropagation'>
+
+function createLongPress<E extends PointerLike>(
+  onLongPress: (x: number, y: number, e: E) => void,
+  delay: number,
+  slop: number,
 ) {
-  const delay = opts.delay ?? 500
-  const slop = opts.slop ?? 8
   let timer: ReturnType<typeof setTimeout> | null = null
   let startX = 0
   let startY = 0
@@ -31,7 +34,7 @@ export function useLongPress(
     }
   }
 
-  function onPointerdown(e: PointerEvent) {
+  function onPointerDown(e: E) {
     // Mouse users have right-click; long press is for touch/pen.
     if (e.pointerType === 'mouse') return
     fired = false
@@ -45,7 +48,7 @@ export function useLongPress(
     }, delay)
   }
 
-  function onPointermove(e: PointerEvent) {
+  function onPointerMove(e: E) {
     if (!timer) return
     if (Math.abs(e.clientX - startX) > slop || Math.abs(e.clientY - startY) > slop) {
       cancel()
@@ -53,7 +56,7 @@ export function useLongPress(
   }
 
   /** Returns true (and stops the event) if this click ends a long press. */
-  function consumeClick(e?: Event): boolean {
+  function consumeClick(e?: Cancellable): boolean {
     if (!fired) return false
     fired = false
     e?.preventDefault()
@@ -61,21 +64,29 @@ export function useLongPress(
     return true
   }
 
-  onScopeDispose(cancel)
-
   return {
     handlers: {
-      pointerdown: onPointerdown,
-      pointermove: onPointermove,
-      pointerup: cancel,
-      pointercancel: cancel,
-      pointerleave: cancel,
+      onPointerDown,
+      onPointerMove,
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+      onPointerLeave: cancel,
       // The OS long-press menu / text selection would fight ours.
-      contextmenu: (e: Event) => {
+      onContextMenu: (e: Pick<Event, 'preventDefault'>) => {
         if (fired || timer) e.preventDefault()
       },
     },
     consumeClick,
     cancel,
   }
+}
+
+export function useLongPress<E extends PointerLike = React.PointerEvent>(
+  onLongPress: (x: number, y: number, e: E) => void,
+  opts: { delay?: number; slop?: number } = {},
+) {
+  const run = useStableCallback(onLongPress)
+  const [press] = useState(() => createLongPress<E>(run, opts.delay ?? 500, opts.slop ?? 8))
+  useEffect(() => press.cancel, [press])
+  return press
 }

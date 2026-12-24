@@ -1,9 +1,10 @@
 # Moving LifeSuvadi onto groot-go
 
 LifeSuvadi's server is being ported from Python (FastAPI, `backend/`) to Go on
-[groot-go](https://github.com/AshikNesin/groot-go), one area at a time. The
-Vue UI in `web/` stays as it is and is embedded in the Go binary. The Android
-app moves to its own repository on
+[groot-go](https://github.com/AshikNesin/groot-go), one area at a time. The UI
+is ported: `web/` is now a React app on groot-go's kit, embedded in the Go
+binary. The former Vue UI is kept in `mobile/ui` for the phone app only, until
+the native Android app replaces it. That app moves to its own repository on
 [groot-mobile-app](https://github.com/AshikNesin/groot-mobile-app).
 
 The app keeps working throughout: nothing in `backend/` is deleted until its
@@ -33,13 +34,10 @@ browser ──► lifesuvadi (Go, BIND_PORT)
 | Path | What | Owner |
 | --- | --- | --- |
 | `app/`, `cmd/lifesuvadi/` | LifeSuvadi's Go server | this repo |
-| `groot/`, `.groot/`, `groot.mk`, `docs/groot/`, `web/embed.go` | groot-go's kit and sync tool | groot-go (`make groot-sync`) |
-| `web/` | the Vue UI | this repo |
+| `groot/`, `.groot/`, `groot.mk`, `docs/groot/`, `web/embed.go`, `web/vendor/groot`, `web/vite.groot.ts`, `web/tsconfig.groot.json` | groot-go's kit and sync tool | groot-go (`make groot-sync`) |
+| `web/` (the rest) | the React UI | this repo |
 | `backend/` | the Python backend, shrinking as routes are ported | this repo |
-| `mobile/` | the Tauri phone app, until the native Android app replaces it | this repo |
-
-groot's React UI (`web/vendor/groot`) is not used and is excluded from sync
-in `.groot/boilerplate-sync.json`.
+| `mobile/` | the Tauri phone app and its Vue UI (`mobile/ui`), until the native Android app replaces it | this repo |
 
 ## Porting a route
 
@@ -70,6 +68,9 @@ in `.groot/boilerplate-sync.json`.
 | backup | 20 | not started |
 | sync | 14 | not started (last: the phone depends on it) |
 
+The web UI is done: React in `web/`, same screens, routes and settings keys as
+the Vue one.
+
 Not routes, but also to port: boot safety (snapshot, integrity check,
 quarantine), the inline migrations, the FTS5 index, the daily jobs (use
 `groot/jobs`) and the phone sync listener.
@@ -87,7 +88,8 @@ quarantine), the inline migrations, the FTS5 index, the daily jobs (use
 - **Timestamps**: Python stores SQLAlchemy `DATETIME` text; groot stores Unix
   milliseconds. Ported routes read and write the existing text format.
 - **groot's auth, passkeys, MCP and storage** are not wired: LifeSuvadi is
-  single-user on the loopback and its UI has no sign-in page.
+  single-user on the loopback and its UI has no sign-in page. Of groot's UI kit
+  only the import paths are wired; no screen uses its components yet.
 
 ## When the port is complete
 

@@ -8,7 +8,7 @@
  * ordering, not the timing, is what's under test.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import type { GlobalSearchResponse, SearchResultEntry } from '../types'
 
 const { globalSearch } = vi.hoisted(() => ({ globalSearch: vi.fn() }))
@@ -43,7 +43,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  resetStores(useSearchStore)
   globalSearch.mockReset()
 })
 
@@ -55,7 +55,7 @@ describe('search store stale-response guard', () => {
       .mockImplementationOnce(() => first.promise)
       .mockImplementationOnce(() => second.promise)
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     const p1 = store.search('bea')
     const p2 = store.search('beach')
 
@@ -81,7 +81,7 @@ describe('search store stale-response guard', () => {
         Promise.resolve(response([item(3, 'fresh result')])),
       )
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     const p1 = store.search('old')
     const p2 = store.search('new')
     await p2
@@ -101,7 +101,7 @@ describe('search store stale-response guard', () => {
       .mockImplementationOnce(() => slowOld.promise)
       .mockImplementationOnce(() => slowNew.promise)
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     const p1 = store.search('a')
     const p2 = store.search('ab')
     expect(store.loading).toBe(true)
@@ -120,7 +120,7 @@ describe('search store stale-response guard', () => {
     const slow = deferred<GlobalSearchResponse>()
     globalSearch.mockImplementationOnce(() => slow.promise)
 
-    const store = useSearchStore()
+    const store = live(useSearchStore)
     const p = store.search('beach')
     expect(store.loading).toBe(true)
 

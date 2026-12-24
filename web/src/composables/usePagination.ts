@@ -1,31 +1,40 @@
-import { ref, computed } from 'vue'
+import { useCallback } from 'react'
+import { useStateRef } from './useStateRef'
 
+/** Offset pagination. The `*Ref`s are current right after a setter or
+ *  `nextPage()`, so `pagination.nextPage(); void load()` can read the new
+ *  offset from `pagination.offsetRef.current`. */
 export function usePagination(defaultLimit = 20) {
-  const offset = ref(0)
-  const limit = ref(defaultLimit)
-  const total = ref(0)
+  const [offset, setOffset, offsetRef] = useStateRef(0)
+  const [limit, setLimit, limitRef] = useStateRef(defaultLimit)
+  const [total, setTotal, totalRef] = useStateRef(0)
 
-  const page = computed(() => Math.floor(offset.value / limit.value) + 1)
-  const totalPages = computed(() => Math.ceil(total.value / limit.value))
-  const hasNext = computed(() => offset.value + limit.value < total.value)
-  const hasPrev = computed(() => offset.value > 0)
+  const nextPage = useCallback(() => {
+    if (offsetRef.current + limitRef.current < totalRef.current) {
+      setOffset(offsetRef.current + limitRef.current)
+    }
+  }, [offsetRef, limitRef, totalRef, setOffset])
 
-  function nextPage() {
-    if (hasNext.value) offset.value += limit.value
-  }
-
-  function prevPage() {
-    if (hasPrev.value) offset.value = Math.max(0, offset.value - limit.value)
-  }
+  const prevPage = useCallback(() => {
+    if (offsetRef.current > 0) {
+      setOffset(Math.max(0, offsetRef.current - limitRef.current))
+    }
+  }, [offsetRef, limitRef, setOffset])
 
   return {
     offset,
+    setOffset,
+    offsetRef,
     limit,
+    setLimit,
+    limitRef,
     total,
-    page,
-    totalPages,
-    hasNext,
-    hasPrev,
+    setTotal,
+    totalRef,
+    page: Math.floor(offset / limit) + 1,
+    totalPages: Math.ceil(total / limit),
+    hasNext: offset + limit < total,
+    hasPrev: offset > 0,
     nextPage,
     prevPage,
   }

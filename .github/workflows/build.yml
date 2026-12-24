@@ -23,7 +23,7 @@ jobs:
   # `needs:` can't reference jobs in another workflow, so the supported way to
   # gate a release on CI is to call CI as a reusable workflow. The build job
   # below depends on this — a tag can't produce installers unless backend lint/
-  # type/test, frontend build, and the Playwright e2e suite are all green.
+  # type/test, web and phone UI builds, and the Playwright e2e suite are all green.
   tests:
     uses: ./.github/workflows/ci.yml
 
@@ -41,6 +41,10 @@ jobs:
       HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
 
       - uses: actions/setup-node@v4
         with: { node-version: 20 }

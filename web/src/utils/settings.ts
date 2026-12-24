@@ -28,8 +28,7 @@ let migrated = false
 
 /**
  * Rename every `diarium-*` localStorage key to `lifelogr-*`, copying the
- * stored value. Must run BEFORE any `useLocalStorage('diarium-…')` store
- * binds (i.e. at the very top of main.ts, before the app mounts).
+ * stored value. Runs when utils/storage.ts loads, before anything reads a key.
  * Idempotent: a second run finds no `diarium-*` keys and does nothing.
  */
 export function migrateLegacyKeys(): void {

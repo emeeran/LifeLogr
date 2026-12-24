@@ -6,7 +6,7 @@
  * and that failures never half-write state.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import type { CalendarEntryResponse, EntryResponse } from '../types'
 
 const { calendarMonth, get, create, update, del, merge } = vi.hoisted(() => ({
@@ -74,7 +74,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  resetStores(useEntriesStore)
   calendarMonth.mockReset()
   get.mockReset()
   create.mockReset()
@@ -90,7 +90,7 @@ describe('entries store fetchCalendarMonth', () => {
       calendarEntry(2, 'Two', '2026-11-08'),
     ])
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 11)
 
     expect(calendarMonth).toHaveBeenCalledWith(2026, 11)
@@ -103,7 +103,7 @@ describe('entries store fetchCalendarMonth', () => {
     const pending = deferred<CalendarEntryResponse[]>()
     calendarMonth.mockImplementationOnce(() => pending.promise)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const p = store.fetchCalendarMonth(2026, 11)
     expect(store.loading).toBe(true)
 
@@ -117,7 +117,7 @@ describe('entries store fetchCalendarMonth', () => {
       .mockResolvedValueOnce([calendarEntry(1, 'One', '2026-11-07')])
       .mockRejectedValueOnce(new Error('network down'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 10)
     await store.fetchCalendarMonth(2026, 11)
 
@@ -130,7 +130,7 @@ describe('entries store fetchCalendarMonth', () => {
   it('falls back to the generic message when the error carries none', async () => {
     calendarMonth.mockRejectedValueOnce(new Error(''))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 11)
 
     expect(store.error).toBe('Failed to load entries')
@@ -141,7 +141,7 @@ describe('entries store fetchCalendarMonth', () => {
       .mockRejectedValueOnce(new Error('network down'))
       .mockResolvedValueOnce([calendarEntry(3, 'Three', '2026-11-09')])
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 11)
     expect(store.error).toBe('network down')
 
@@ -155,7 +155,7 @@ describe('entries store fetchCalendarMonth', () => {
     const pending = deferred<CalendarEntryResponse[]>()
     calendarMonth.mockImplementationOnce(() => pending.promise)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 11)
     expect(store.error).toBe('network down')
 
@@ -172,7 +172,7 @@ describe('entries store fetchEntry', () => {
     const loaded = entry(5, 'Five', 'body v1')
     get.mockResolvedValue(loaded)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const result = await store.fetchEntry(5)
 
     expect(get).toHaveBeenCalledWith(5)
@@ -186,7 +186,7 @@ describe('entries store fetchEntry', () => {
     const pending = deferred<EntryResponse>()
     get.mockImplementationOnce(() => pending.promise)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const p = store.fetchEntry(5)
     expect(store.loading).toBe(true)
 
@@ -200,7 +200,7 @@ describe('entries store fetchEntry', () => {
       .mockResolvedValueOnce(entry(5, 'Five', 'body v1'))
       .mockRejectedValueOnce(new Error('not found'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchEntry(5)
 
     const result = await store.fetchEntry(6)
@@ -219,7 +219,7 @@ describe('entries store createEntry', () => {
     create.mockResolvedValue(created)
     calendarMonth.mockResolvedValue([calendarEntry(1, 'One', '2026-11-07')])
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 11)
     const result = await store.createEntry({ entry_date: '2026-11-07', body: 'fresh body' })
 
@@ -232,7 +232,7 @@ describe('entries store createEntry', () => {
   it('sets error and rethrows when the create fails', async () => {
     create.mockRejectedValue(new Error('409 conflict'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await expect(
       store.createEntry({ entry_date: '2026-11-07', body: 'fresh body' }),
     ).rejects.toThrow('409 conflict')
@@ -247,7 +247,7 @@ describe('entries store updateEntry', () => {
     const saved = entry(5, 'Five', 'body v2')
     update.mockResolvedValue(saved)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     store.currentEntry = entry(5, 'Five', 'body v1')
 
     const result = await store.updateEntry(5, { body: 'body v2' })
@@ -261,7 +261,7 @@ describe('entries store updateEntry', () => {
   it('leaves currentEntry alone when a different entry is updated', async () => {
     update.mockResolvedValue(entry(7, 'Seven', 'other body'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const open = entry(5, 'Five', 'body v1')
     store.currentEntry = open
 
@@ -274,7 +274,7 @@ describe('entries store updateEntry', () => {
   it('sets error, rethrows and keeps the open entry when the update fails', async () => {
     update.mockRejectedValue(new Error('validation failed'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const open = entry(5, 'Five', 'body v1')
     store.currentEntry = open
 
@@ -290,7 +290,7 @@ describe('entries store deleteEntry', () => {
   it('clears currentEntry when the deleted entry is the open one', async () => {
     del.mockResolvedValue(undefined)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     store.currentEntry = entry(5, 'Five', 'body v1')
 
     await store.deleteEntry(5)
@@ -303,7 +303,7 @@ describe('entries store deleteEntry', () => {
   it('keeps currentEntry when another entry is deleted', async () => {
     del.mockResolvedValue(undefined)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const open = entry(5, 'Five', 'body v1')
     store.currentEntry = open
 
@@ -316,7 +316,7 @@ describe('entries store deleteEntry', () => {
   it('sets error, rethrows and keeps currentEntry when the delete fails', async () => {
     del.mockRejectedValue(new Error('forbidden'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const open = entry(5, 'Five', 'body v1')
     store.currentEntry = open
 
@@ -332,7 +332,7 @@ describe('entries store mergeEntries', () => {
     const survivor = entry(1, 'One', 'merged bodies')
     merge.mockResolvedValue(survivor)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     store.currentEntry = entry(2, 'Two', 'body v2')
 
     const result = await store.mergeEntries([1, 2])
@@ -347,7 +347,7 @@ describe('entries store mergeEntries', () => {
   it('keeps currentEntry when it was not part of the merge', async () => {
     merge.mockResolvedValue(entry(1, 'One', 'merged bodies'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const open = entry(3, 'Three', 'body v3')
     store.currentEntry = open
 
@@ -359,7 +359,7 @@ describe('entries store mergeEntries', () => {
   it('sets error, rethrows and keeps currentEntry when the merge fails', async () => {
     merge.mockRejectedValue(new Error('server error'))
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const open = entry(2, 'Two', 'body v2')
     store.currentEntry = open
 
@@ -375,7 +375,8 @@ describe('entries store refreshAll', () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-11-30T08:00:00Z'))
-      const store = useEntriesStore()
+      const store = live(useEntriesStore)
+      store.lastUpdated = Date.now()
       const before = store.lastUpdated
 
       vi.setSystemTime(new Date('2026-11-30T08:00:05Z'))
@@ -402,7 +403,7 @@ describe('entries store flow', () => {
     )
     del.mockResolvedValue(undefined)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     await store.fetchCalendarMonth(2026, 10)
     expect(store.calendarEntries).toHaveLength(2)
 

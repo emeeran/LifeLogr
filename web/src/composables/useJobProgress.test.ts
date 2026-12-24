@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
 import { useJobProgress } from './useJobProgress'
 import { jobsApi, type JobState } from '../api/jobs'
 
@@ -27,6 +28,19 @@ function makeJob(overrides: Partial<JobState> = {}): JobState {
   }
 }
 
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+/** The hook's latest return value, with acting `watch`/`run`/`stop`. */
+function setup() {
+  const { result, unmount } = renderHook(() => useJobProgress())
+  return {
+    result,
+    unmount,
+    watch: (id: string) => act(() => result.current.watch(id)),
+    stop: () => act(() => result.current.stop()),
+  }
+}
+
 const mockedGet = vi.mocked(jobsApi.get)
 
 beforeEach(() => {
@@ -37,27 +51,27 @@ beforeEach(() => {
 describe('useJobProgress', () => {
   it('polls every 1s while the job is running', async () => {
     mockedGet.mockResolvedValue(makeJob())
-    const { watch, job } = useJobProgress()
+    const { result, watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
+    await advance(0)
     expect(mockedGet).toHaveBeenCalledTimes(1)
-    expect(job.value?.percent).toBe(30)
+    expect(result.current.job?.percent).toBe(30)
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(mockedGet).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(mockedGet).toHaveBeenCalledTimes(3)
   })
 
   it('stops polling on done and keeps the final state', async () => {
     mockedGet.mockResolvedValue(makeJob({ status: 'done', percent: null }))
-    const { watch, done, running } = useJobProgress()
+    const { result, watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(done.value).toBe(true)
-    expect(running.value).toBe(false)
+    await advance(0)
+    expect(result.current.done).toBe(true)
+    expect(result.current.running).toBe(false)
 
-    await vi.advanceTimersByTimeAsync(5000)
+    await advance(5000)
     expect(mockedGet).toHaveBeenCalledTimes(1) // no further polls
   })
 
@@ -65,13 +79,12 @@ describe('useJobProgress', () => {
     mockedGet.mockResolvedValue(
       makeJob({ status: 'failed', error: 'disk full' }),
     )
-    const { watch, failed } = useJobProgress()
+    const { result, watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(failed.value).toBe(true)
-    expect(useJobProgress).toBeTruthy()
+    await advance(0)
+    expect(result.current.failed).toBe(true)
 
-    await vi.advanceTimersByTimeAsync(5000)
+    await advance(5000)
     expect(mockedGet).toHaveBeenCalledTimes(1)
   })
 
@@ -79,14 +92,14 @@ describe('useJobProgress', () => {
     mockedGet
       .mockRejectedValueOnce(new Error('backend restarting'))
       .mockResolvedValue(makeJob({ status: 'done' }))
-    const { watch, error, done } = useJobProgress()
+    const { result, watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(error.value).toBe('backend restarting')
+    await advance(0)
+    expect(result.current.error).toBe('backend restarting')
 
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(done.value).toBe(true)
-    expect(error.value).toBeNull()
+    await advance(1000)
+    expect(result.current.done).toBe(true)
+    expect(result.current.error).toBeNull()
   })
 
   it('backs off exponentially on consecutive failures and resets on success', async () => {
@@ -95,36 +108,36 @@ describe('useJobProgress', () => {
       .mockRejectedValueOnce(new Error('still down'))
       .mockRejectedValueOnce(new Error('still down'))
       .mockResolvedValue(makeJob({ status: 'done', percent: null }))
-    const { watch, error } = useJobProgress()
+    const { result, watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
+    await advance(0)
     // Failure 1 → retry after 1s (the base cadence).
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(mockedGet).toHaveBeenCalledTimes(2)
-    expect(error.value).toBe('still down')
+    expect(result.current.error).toBe('still down')
     // Failure 2 → retry after 2s; a 1s advance must not poll yet.
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(mockedGet).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(1000)
     expect(mockedGet).toHaveBeenCalledTimes(3)
     // Failure 3 → retry after 4s, then a success resets the cadence.
-    await vi.advanceTimersByTimeAsync(4000)
+    await advance(4000)
     expect(mockedGet).toHaveBeenCalledTimes(4)
-    expect(error.value).toBeNull()
-    await vi.advanceTimersByTimeAsync(10_000)
+    expect(result.current.error).toBeNull()
+    await advance(10_000)
     expect(mockedGet).toHaveBeenCalledTimes(4) // stopped at the terminal state
   })
 
   it('caps the failure backoff at 15s', async () => {
     mockedGet.mockRejectedValue(new Error('backend down'))
-    const { watch } = useJobProgress()
+    const { watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
+    await advance(0)
     let calls = 1
     let delay = 1000
     // Consecutive failures: 1s, 2s, 4s, 8s, 15s, 15s …
     for (const expected of [1000, 2000, 4000, 8000, 15_000, 15_000]) {
-      await vi.advanceTimersByTimeAsync(expected)
+      await advance(expected)
       calls += 1
       expect(mockedGet).toHaveBeenCalledTimes(calls)
       delay = expected
@@ -136,23 +149,23 @@ describe('useJobProgress', () => {
     // Echo the requested id — the fixture default is job-1, which would
     // mask which poll wrote last.
     mockedGet.mockImplementation(async (id: string) => makeJob({ id }))
-    const { watch, job } = useJobProgress()
+    const { result, watch } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
+    await advance(0)
     watch('job-2')
-    await vi.advanceTimersByTimeAsync(0)
-    await vi.advanceTimersByTimeAsync(1000)
+    await advance(0)
+    await advance(1000)
     // Old polls must not write state meant for job-2.
-    expect(job.value?.id).toBe('job-2')
+    expect(result.current.job?.id).toBe('job-2')
   })
 
   it('stop() halts polling', async () => {
     mockedGet.mockResolvedValue(makeJob())
-    const { watch, stop } = useJobProgress()
+    const { watch, stop } = setup()
     watch('job-1')
-    await vi.advanceTimersByTimeAsync(0)
+    await advance(0)
     stop()
-    await vi.advanceTimersByTimeAsync(5000)
+    await advance(5000)
     expect(mockedGet).toHaveBeenCalledTimes(1)
   })
 
@@ -160,15 +173,28 @@ describe('useJobProgress', () => {
     mockedGet
       .mockResolvedValueOnce(makeJob({ done: 5, total: 10, percent: 50 }))
       .mockResolvedValue(makeJob({ status: 'done', percent: null }))
-    const { run, job } = useJobProgress()
-    const promise = run('job-1')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(job.value?.percent).toBe(50) // intermediate states still rendered
+    const { result } = setup()
+    let promise!: ReturnType<typeof result.current.run>
+    act(() => {
+      promise = result.current.run('job-1')
+    })
+    await advance(0)
+    expect(result.current.job?.percent).toBe(50) // intermediate states still rendered
 
-    await vi.advanceTimersByTimeAsync(1000) // second poll reports done → resolves
+    await advance(1000) // second poll reports done → resolves
     const final = await promise
     expect(final?.status).toBe('done')
-    await vi.advanceTimersByTimeAsync(5000)
+    await advance(5000)
     expect(mockedGet).toHaveBeenCalledTimes(2) // stopped at the terminal state
+  })
+
+  it('stops polling when the component unmounts', async () => {
+    mockedGet.mockResolvedValue(makeJob())
+    const { watch, unmount } = setup()
+    watch('job-1')
+    await advance(0)
+    unmount()
+    await advance(5000)
+    expect(mockedGet).toHaveBeenCalledTimes(1)
   })
 })

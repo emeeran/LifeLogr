@@ -44,10 +44,13 @@ backend/media/
 
 # Build artifacts
 .vite/
-# package-lock.json is TRACKED (npm ci in Docker/CI depends on it) — never ignore it.
+# web/pnpm-lock.yaml and mobile/ui/package-lock.json are TRACKED (frozen installs
+# in Docker/CI depend on them) — never ignore them.
 web/test-results/
 backend/test-results/
+mobile/ui/test-results/
 web/playwright-report/
+mobile/ui/playwright-report/
 
 # Packaging / distribution
 releases/

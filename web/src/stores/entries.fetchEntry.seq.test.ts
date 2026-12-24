@@ -1,6 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
-import { vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { live, resetStores } from '../test/stores'
 import { useEntriesStore } from './entries'
 import { useToastStore } from './toast'
 
@@ -35,8 +34,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
-  setActivePinia(createPinia())
-  useToastStore().toasts.splice(0)
+  resetStores(useEntriesStore, useToastStore)
   get.mockReset()
 })
 
@@ -47,7 +45,7 @@ describe('entries store fetchEntry sequencing', () => {
     get.mockImplementationOnce(() => older.promise as never)
     get.mockImplementationOnce(() => newer.promise as never)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const first = store.fetchEntry(1)
     const second = store.fetchEntry(2)
 
@@ -65,7 +63,7 @@ describe('entries store fetchEntry sequencing', () => {
     get.mockImplementationOnce(() => Promise.reject(new Error('slow failure')) as never)
     get.mockImplementationOnce(() => newer.promise as never)
 
-    const store = useEntriesStore()
+    const store = live(useEntriesStore)
     const first = store.fetchEntry(1).catch(() => null)
     const second = store.fetchEntry(2)
 

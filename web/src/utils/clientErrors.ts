@@ -1,8 +1,8 @@
 /**
  * clientErrors — report renderer failures to the backend log.
  *
- * The desktop UI runs in a devtools-less webview, so a component crash or an
- * unhandled rejection is otherwise invisible. Reports are text-only by design:
+ * A component crash or an unhandled rejection in the user's browser is
+ * otherwise invisible. Reports are text-only by design:
  * message, stack, component, URL (query/fragment stripped) and view name. Entry
  * and note content is never included.
  *
@@ -10,9 +10,8 @@
  * identical messages are deduplicated locally before they reach the backend's
  * own rate limiter.
  */
-import { API_ORIGIN } from '../api/client'
+import { API_BASE_PATH } from '../api/client'
 import { APP_VERSION } from '../version'
-import { isMobile } from './runtime'
 
 export interface ClientErrorReport {
   message: string
@@ -32,9 +31,6 @@ function truncate(value: string | undefined, max: number): string | undefined {
 }
 
 export function reportClientError(report: ClientErrorReport): void {
-  // Mobile has no backend to report into (FR-29: zero network calls from the
-  // webview); errors stay in the WebView console / logcat.
-  if (isMobile) return
   try {
     const key = `${report.message}\u0000${report.component ?? ''}`
     const now = Date.now()
@@ -50,7 +46,7 @@ export function reportClientError(report: ClientErrorReport): void {
       view: truncate(report.view, 40),
       app_version: APP_VERSION,
     })
-    void fetch(`${API_ORIGIN}/api/v1/system/client-errors`, {
+    void fetch(`${API_BASE_PATH}/system/client-errors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,

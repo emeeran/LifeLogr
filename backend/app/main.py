@@ -849,8 +849,9 @@ async def brand_logo() -> FileResponse:
 
 
 # Serve built frontend in production — MUST be registered AFTER all API routes
-# so that API GET requests are matched before this catch-all.
-if _FRONTEND_DIST.is_dir():
+# so that API GET requests are matched before this catch-all. Checked by file:
+# web/dist itself always exists (its .gitkeep is there for go:embed).
+if (_FRONTEND_DIST / "index.html").is_file():
     app.mount(
         "/assets", StaticFiles(directory=str(_FRONTEND_DIST / "assets")), name="frontend-assets"
     )

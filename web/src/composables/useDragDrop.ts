@@ -1,4 +1,6 @@
-import { ref } from 'vue'
+import { useState, type DragEvent as ReactDragEvent } from 'react'
+
+type AnyDragEvent = DragEvent | ReactDragEvent
 
 const ACCEPTED_TYPES = [
   'image/',
@@ -26,38 +28,37 @@ function isAcceptedType(file: File): boolean {
   )
 }
 
-export function useDragDrop() {
-  const isDragging = ref(false)
+function createHandlers(setDragging: (dragging: boolean) => void) {
   let dragCounter = 0 // Track child elements to prevent flicker
 
-  function onDragenter(e: DragEvent) {
+  function onDragenter(e: AnyDragEvent) {
     e.preventDefault()
     dragCounter++
     if (e.dataTransfer?.types.includes('Files')) {
-      isDragging.value = true
+      setDragging(true)
     }
   }
 
-  function onDragover(e: DragEvent) {
+  function onDragover(e: AnyDragEvent) {
     e.preventDefault()
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = 'copy'
     }
   }
 
-  function onDragleave(e: DragEvent) {
+  function onDragleave(e: AnyDragEvent) {
     e.preventDefault()
     dragCounter--
     if (dragCounter <= 0) {
       dragCounter = 0
-      isDragging.value = false
+      setDragging(false)
     }
   }
 
-  function onDrop(e: DragEvent) {
+  function onDrop(e: AnyDragEvent) {
     e.preventDefault()
     dragCounter = 0
-    isDragging.value = false
+    setDragging(false)
 
     const files = e.dataTransfer?.files
     if (!files?.length) return
@@ -67,7 +68,11 @@ export function useDragDrop() {
     return accepted
   }
 
-  const handlers = { onDragenter, onDragover, onDragleave, onDrop }
+  return { onDragenter, onDragover, onDragleave, onDrop }
+}
 
+export function useDragDrop() {
+  const [isDragging, setDragging] = useState(false)
+  const [handlers] = useState(() => createHandlers(setDragging))
   return { isDragging, handlers }
 }

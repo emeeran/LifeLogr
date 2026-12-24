@@ -4,7 +4,7 @@
  * GlobalWindow storage in some module orders, leaving `localStorage`
  * undefined — every suite that touches persisted state (autosave interval,
  * theme, view) then fails with "Cannot read properties of undefined (reading
- * 'clear')" even though the same code runs fine in the browser, Tauri, and CI
+ * 'clear')" even though the same code runs fine in the browser and CI
  * (which pins an older Node). This shim restores parity locally without
  * touching production code: it only installs when the global is missing.
  */

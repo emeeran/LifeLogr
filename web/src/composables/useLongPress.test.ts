@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { renderHook } from '@testing-library/react'
 import { useLongPress } from './useLongPress'
 
 const ev = (type: string, x = 0, y = 0, pointerType = 'touch') =>
@@ -11,14 +11,13 @@ describe('useLongPress', () => {
 
   function setup() {
     const fn = vi.fn()
-    const scope = effectScope()
-    const lp = scope.run(() => useLongPress(fn))!
-    return { fn, lp, scope }
+    const { result, unmount } = renderHook(() => useLongPress<PointerEvent>(fn))
+    return { fn, lp: result.current, unmount }
   }
 
   it('fires after the delay and swallows the following click', () => {
-    const { fn, lp, scope } = setup()
-    lp.handlers.pointerdown(ev('pointerdown', 5, 6))
+    const { fn, lp, unmount } = setup()
+    lp.handlers.onPointerDown(ev('pointerdown', 5, 6))
     vi.advanceTimersByTime(499)
     expect(fn).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
@@ -26,26 +25,26 @@ describe('useLongPress', () => {
     const click = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as Event
     expect(lp.consumeClick(click)).toBe(true)
     expect(lp.consumeClick(click)).toBe(false)
-    scope.stop()
+    unmount()
   })
 
   it('cancels when the finger moves (a scroll) or lifts early', () => {
-    const { fn, lp, scope } = setup()
-    lp.handlers.pointerdown(ev('pointerdown', 0, 0))
-    lp.handlers.pointermove(ev('pointermove', 0, 20))
+    const { fn, lp, unmount } = setup()
+    lp.handlers.onPointerDown(ev('pointerdown', 0, 0))
+    lp.handlers.onPointerMove(ev('pointermove', 0, 20))
     vi.advanceTimersByTime(600)
-    lp.handlers.pointerdown(ev('pointerdown', 0, 0))
-    lp.handlers.pointerup()
+    lp.handlers.onPointerDown(ev('pointerdown', 0, 0))
+    lp.handlers.onPointerUp()
     vi.advanceTimersByTime(600)
     expect(fn).not.toHaveBeenCalled()
-    scope.stop()
+    unmount()
   })
 
   it('ignores mouse pointers (they have right-click)', () => {
-    const { fn, lp, scope } = setup()
-    lp.handlers.pointerdown(ev('pointerdown', 0, 0, 'mouse'))
+    const { fn, lp, unmount } = setup()
+    lp.handlers.onPointerDown(ev('pointerdown', 0, 0, 'mouse'))
     vi.advanceTimersByTime(600)
     expect(fn).not.toHaveBeenCalled()
-    scope.stop()
+    unmount()
   })
 })

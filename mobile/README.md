@@ -1,9 +1,9 @@
 # LifeSuvadi mobile (Android)
 
 The Tauri v2 Android app from the [Android build plan](../docs/plans/2026-12-04-android-plan.md) —
-one SPA, two runtimes: the same `web/` Vue app runs in the browser
-(HTTP, against the backend on the computer — "the desktop" below) and here in the Android
-shell against the **on-device Rust store**.
+the Vue app in `ui/` running against the **on-device Rust store**. (It was the
+web UI too until the React app in `web/` replaced it there; "the desktop" below
+is the backend on the computer.)
 
 ## Layout
 
@@ -11,6 +11,7 @@ shell against the **on-device Rust store**.
 mobile/
 ├── Cargo.toml              # workspace; default member = the pure core
 ├── route-manifest.json     # the command inventory (contract-tested both sides)
+├── ui/                    # the Vue 3 SPA (npm; see ui/README.md)
 ├── scripts/build-frontend.sh   # VITE_APP_PLATFORM=mobile stamp + vite build
 ├── Makefile
 └── src-tauri/
@@ -29,9 +30,9 @@ The **core** owns everything: the schema is `include_str!`-ed from
 compares that file against the desktop ORM), the commands return the desktop
 FastAPI JSON shapes verbatim so the SPA's stores render them unchanged, and
 errors serialize as `{ status, detail }` which
-`web/src/api/mobile/errors.ts` maps onto `ApiError`. The **shell** is a
+`ui/src/api/mobile/errors.ts` maps onto `ApiError`. The **shell** is a
 thin layer: one typed wrapper per command in
-`web/src/api/mobile/router.ts`, forwarding to
+`ui/src/api/mobile/router.ts`, forwarding to
 `core::commands::dispatch` with the same argument objects the tests build.
 
 ## Working on the core (no Android toolchain needed)

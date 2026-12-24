@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPinia, setActivePinia } from 'pinia'
+import { live, resetStores } from '../test/stores'
 import { useToastStore } from './toast'
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  resetStores(useToastStore)
   vi.useFakeTimers()
 })
 
 describe('toast store', () => {
   it('pushes a toast and reports it in the list', () => {
-    const toast = useToastStore()
+    const toast = live(useToastStore)
     expect(toast.toasts).toHaveLength(0)
     toast.push('error', 'Save failed')
     expect(toast.toasts).toHaveLength(1)
@@ -20,7 +20,7 @@ describe('toast store', () => {
   })
 
   it('auto-dismisses after the timeout (errors live longer by default)', () => {
-    const toast = useToastStore()
+    const toast = live(useToastStore)
     toast.push('success', 'Saved')
     toast.push('error', 'Nope')
     expect(toast.toasts).toHaveLength(2)
@@ -33,7 +33,7 @@ describe('toast store', () => {
   })
 
   it('a timeoutMs of 0 keeps the toast until dismissed', () => {
-    const toast = useToastStore()
+    const toast = live(useToastStore)
     const id = toast.push('info', 'stays', 0)
     vi.advanceTimersByTime(60_000)
     expect(toast.toasts).toHaveLength(1)
@@ -42,7 +42,7 @@ describe('toast store', () => {
   })
 
   it('dismiss removes only the targeted toast and cancels its timer', () => {
-    const toast = useToastStore()
+    const toast = live(useToastStore)
     const a = toast.push('info', 'a', 1000)
     const b = toast.push('info', 'b', 1000)
     toast.dismiss(a)
@@ -54,7 +54,7 @@ describe('toast store', () => {
   })
 
   it('success / error / info helpers set the matching type', () => {
-    const toast = useToastStore()
+    const toast = live(useToastStore)
     toast.success('ok')
     toast.error('bad')
     toast.info('fyi')
