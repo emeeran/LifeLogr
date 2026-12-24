@@ -10,6 +10,8 @@ import { cx } from '../../utils/cx'
 
 export interface DatePopoverProps {
   modelValue: string
+  /** Extra classes for the root (positioning by the host). */
+  className?: string
   onUpdateModelValue?: (iso: string) => void
   onClose?: () => void
 }
@@ -32,7 +34,12 @@ function monthCells(year: number, month: number): (string | null)[] {
   return out
 }
 
-export default function DatePopover({ modelValue, onUpdateModelValue, onClose }: DatePopoverProps) {
+export default function DatePopover({
+  modelValue,
+  className,
+  onUpdateModelValue,
+  onClose,
+}: DatePopoverProps) {
   useHotkey('escape', () => onClose?.(), { scope: 'modal', allowInInput: true })
 
   const [{ year, month }, setShown] = useState(() =>
@@ -69,7 +76,7 @@ export default function DatePopover({ modelValue, onUpdateModelValue, onClose }:
 
   return (
     <div
-      className="date-pop glass-panel rounded-lg p-2 w-56 shadow-xl"
+      className={cx('date-pop glass-panel rounded-lg p-2 w-56 shadow-xl', className)}
       role="dialog"
       aria-label="Pick a date"
       onClick={(e) => e.stopPropagation()}
