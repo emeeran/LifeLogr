@@ -583,7 +583,11 @@ async function onFilePicked(e: Event) {
 }
 const { embedFile, handleDroppedPaths: embedDroppedPaths } =
   useInlineMediaEmbed<NoteMediaResponse>({
-    applyText,
+    // Caret after the embed, so the next file lands beside it, not on top of it.
+    applyText: (markdown) => {
+      applyText(markdown)
+      core.collapseSelection()
+    },
     upload: (file) => notesApi.uploadMedia(props.note.id, file),
     uploadFromPath: (path) =>
       notesApi.uploadMediaFromPath(props.note.id, path),
@@ -1722,6 +1726,9 @@ defineExpose({ isDirty, saveNow, flush, openActions, saveStatus, viewMode, setVi
       v-if="drafts.pendingDraft.value"
       title="Recover unsaved changes?"
       :message="draftPrompt ?? ''"
+      confirm-label="Restore"
+      cancel-label="Discard"
+      tone="primary"
       @confirm="drafts.restore()"
       @cancel="drafts.discard()"
     />

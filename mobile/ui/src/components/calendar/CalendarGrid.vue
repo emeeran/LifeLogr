@@ -167,10 +167,20 @@ async function onGoToDate(dateStr: string) {
   const [y, m] = dateStr.split('-').map(Number)
   cal.year.value = y
   cal.month.value = m
-  await entries.fetchCalendarMonth(y, m)
-  const dayEntries = entries.calendarEntries.filter(
-    (e) => e.entry_date === dateStr,
-  )
+  // Asked for directly, not read from the shared month list: moving the grid
+  // starts its own fetch of that list, and whichever request loses the race
+  // leaves it stale, which would look like "no entry on that day".
+  let dayEntries
+  try {
+    dayEntries = (await entriesApi.calendarMonth(y, m)).filter(
+      (e) => e.entry_date === dateStr,
+    )
+  } catch (e: unknown) {
+    console.warn('[CalendarGrid] go-to-date lookup failed:', e)
+    // Unknown is not "none": starting a draft could duplicate that day's entry.
+    toast.error("Couldn't check that day's entries — try again.")
+    return
+  }
   if (dayEntries.length === 1) {
     ui.requestEdit(dayEntries[0].id)
   } else if (dayEntries.length > 1) {

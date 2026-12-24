@@ -103,6 +103,18 @@ export function useRichTextEditor(opts: RichTextEditorOptions) {
     })
   }
 
+  /** Put the caret after the current selection. For inserts that may be
+   *  followed by another one (several embeds in a row): `applyToSelection`
+   *  leaves its text selected, so the next insert would replace it. */
+  function collapseSelection() {
+    nextTick(() => {
+      const el = textarea.value
+      if (!el) return
+      el.selectionStart = el.selectionEnd
+      cacheSelection()
+    })
+  }
+
   // ── Formatting primitives ──
   function wrap(before: string, after: string, placeholder = '') {
     const el = textarea.value
@@ -421,6 +433,7 @@ export function useRichTextEditor(opts: RichTextEditorOptions) {
     getSelection,
     getSelectionRaw,
     applyToSelection,
+    collapseSelection,
     // formatting
     wrap,
     prependLine,

@@ -274,6 +274,7 @@ const {
   startSelCache,
   getSelection,
   applyToSelection,
+  collapseSelection,
   insertAtCursor,
   prependLine,
   actions,
@@ -690,8 +691,13 @@ function rescanDraft() {
     return
   }
   const stored = readDrafts()[draftId()]
+  // Against the stored draft, not the buffers: those were just loaded, so
+  // they always equal the baseline.
+  const differs =
+    !!stored &&
+    (stored.title !== draftBaseline.title || stored.body !== draftBaseline.body)
   pendingDraft.value =
-    stored && (stored.title || stored.body) && draftIsUnsaved() ? stored : null
+    stored && (stored.title || stored.body) && differs ? stored : null
 }
 function discardDraft() {
   pendingDraft.value = null
@@ -1306,7 +1312,11 @@ async function cutToClipboard() {
 // see composables/useInlineMediaEmbed.ts.
 const { embedFile: embedMediaFile, handleDroppedPaths: embedDroppedPaths } =
   useInlineMediaEmbed<MediaResponse>({
-    applyText: applyToSelection,
+    // Caret after the embed, so the next file lands beside it, not on top of it.
+    applyText: (markdown) => {
+      applyToSelection(markdown)
+      collapseSelection()
+    },
     upload: (file) => mediaApi.upload(ui.editingEntryId!, file),
     uploadFromPath: (path) => mediaApi.uploadFromPath(ui.editingEntryId!, path),
     fileUrl: (media) => portableMediaUrl(media.uuid) ?? mediaApi.fileUrl(media.id),
@@ -2269,6 +2279,9 @@ async function applySuggestedTag(name: string) {
       v-if="pendingDraft"
       title="Recover unsaved changes?"
       :message="`Unsaved changes from ${new Date(pendingDraft.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — restore them?`"
+      confirm-label="Restore"
+      cancel-label="Discard"
+      tone="primary"
       @confirm="restoreDraft"
       @cancel="discardDraft"
     />
