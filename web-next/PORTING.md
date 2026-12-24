@@ -167,3 +167,52 @@ another area: keep their props exactly.
 
 `EditorToolbar` lost two Vue props: `ui` (it reads the store) and `isDesktop`.
 The last area to land deletes `components/Placeholder.tsx`.
+
+## Editor core API
+
+The shell owns the text and the textarea, and shares them as one buffer
+(`EditorBuffer`, `composables/editorBuffer.ts`):
+
+```tsx
+const [body, setBody, bodyRef] = useStateRef('')
+const textarea = useRef<HTMLTextAreaElement>(null)
+const buffer = { body: bodyRef, setBody, textarea } // the ref, not the string
+const core = useRichTextEditor({ ...buffer, onChange: markChanged, onSave: save })
+
+<textarea
+  ref={textarea}
+  value={body}
+  onChange={(e) => { setBody(e.target.value); core.onInput(); tags.onInput(); wiki.onInput() }}
+  onKeyDown={core.onTextareaKeydown}
+  onKeyDownCapture={(e) => { if (wiki.onKeydown(e) || tags.onKeydown(e)) return; core.onShortcutKeydown(e) }}
+  onKeyUp={core.cacheSelection} onMouseUp={core.cacheSelection} onSelect={core.cacheSelection}
+  onFocus={core.clearSelCache} onBlur={core.startSelCache} onPaste={onPaste}
+/>
+```
+
+Rules for all of them:
+
+- Call the hooks in the component that owns the `useStateRef`: they notice edits because it re-renders. `buffer` itself may be a new object each render, but its three members must never change.
+- `x.value` of the Vue refs is now plain `x`: `core.showFind`, `core.aiResult`. To write: `core.setShowFind(v => !v)`, `setFindQuery`, `setReplaceQuery`. In listeners and after an `await` read `core.showFindRef.current` / `findQueryRef`.
+- Every returned function is stable and never stale, so it may go into effect deps. Destructure it first (`const { resetHistory } = core`): `core` is a new object each render.
+- Callback options (`onChange`, `onSave`, `onPick`, `upload`, `runOcr`, `onResize`, …) may be inline closures; the latest one runs.
+- Caret work after `setBody`: `core.nextTick(() => { el.selectionStart = … })`, not `requestAnimationFrame` or `setTimeout`. It runs after the commit, before paint, in call order. `useNextTick()` gives the same outside the core.
+- `setBody` alone is a programmatic load: no `onChange`, no undo step. Follow a load with `core.resetHistory()` (in the effect or handler, never during render), and an edit with `core.onInput()`. As in Vue, find/replace does not call `onChange`, and neither do Enter on an empty list item and Shift+Tab.
+
+| Hook | Signature and notes |
+| --- | --- |
+| `useRichTextEditor` | `({ ...buffer, onChange?, onSave? })` → selection (`cacheSelection`, `startSelCache`, `clearSelCache`, `getSelection`, `getSelectionRaw`, `applyToSelection`), formatting (`wrap`, `prependLine`, `insertAtCursor`, `insertTable`, `makeDivider`, `actions`, `activeFormats`, `computeFormats`), `nextTick`, `onTextareaKeydown`, `onShortcutKeydown`, `onInput`, plus everything of the next three. **`actions.h4` and `actions.paragraph` are built in**: do not port the shells' copies. `getSelection()` may be called during render. |
+| `useEditorHistory` | `(buffer)` → `{ undoStack, redoStack, pushHistory, doUndo, doRedo, resetHistory }`; the stacks are arrays (`undoCount={core.undoStack.length}`). |
+| `useFindReplace` | `(buffer, pushHistory)` → `{ showFind, findQuery, replaceQuery, findIndex, findCount, set…, jumpToMatch, replaceOne, replaceAll }`. As in Vue, `findCount` updates on a jump or replace, not while typing the query. |
+| `useAiTools` | `({ ...buffer, getSelection, applyToSelection, cachedSelStart, cachedSelEnd, pushHistory, markDirty })` → `aiLoading`, `aiToolActive`, `aiResult`, `aiResultMode`, `aiParamValue`, `aiTruncation`, `runAiTool`, `aiResultReplace/Insert/Retry/Copy`, `applyToolParam`, `clearAiResult`. Only the core calls it. |
+| `useInlineTags` | `({ ...buffer, tags, onChange?, onPick? })`, `tags` is the array → `{ active, query, rows, activeIndex, coords, onInput, onKeydown, pick, close, scheduleClose }`. Memoise a filtered `tags`. `onKeydown` returns true when it consumed the key. |
+| `useInlineWikiLinks` | `({ ...buffer, notes, onChange? })`, the same shape without `query`. |
+| `useMarkdownPreview` | `(body, active = true, debounceMs = 300)`, both **values** → `{ renderedPreview, previewHtml }`. Use `dangerouslySetInnerHTML={previewHtml}` as is: a new object each render would wipe the resize wraps. Memoise a derived body (`useMemo(() => wikiLinksToMarkdown(body), [body])`). |
+| `useResizableMedia` | `({ storageKey, ocrButton?, maxInline?, onOcr?, onMediaDblClick?, onResize? })` → `{ wrapResizableMedia, onPreviewClick, onPreviewDblClick, disconnect }`. `storageKey`, `ocrButton`, `maxInline` are read once. Run `if (showPreview) wrapResizableMedia(previewEl.current)` in a `useLayoutEffect` on `[renderedPreview, showPreview]`; repeating it is safe. |
+| `useInlineMediaEmbed` | `<T extends { id: number }>({ applyText, upload, fileUrl, runOcr, showPreview })` → `{ embedMarkdownFor, embedFile }`, plus `MAX_INLINE_MEDIA`, `kindForMime`. Pass `core.applyToSelection` as `applyText`. The dropped-path options are gone (desktop only). |
+| `usePasteMedia` | `({ uploadMedia, applyText })` → `{ onPaste }`. |
+| `useDragDrop` | `()` → `{ isDragging, handlers }`. Names are unchanged: `onDragEnter={handlers.onDragenter}`; `handlers.onDrop(e)` returns the accepted files. |
+| `useDraftRecovery` | the Vue options, still **getters** (they run from timers and on unmount): `body: () => bodyRef.current`. → `{ pendingDraft, flush, clear, restore, discard }`, plus `clearNoteDrafts(noteId)`. The stored draft is compared on the first render, so initialise the buffers and `saved*` refs from the note in `useStateRef`, not in an effect. |
+
+`getSelectionRaw`, `applyToSelection` and the AI apply paths use the cached
+selection while the textarea has no focus, so wire the five selection events.
