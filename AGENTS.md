@@ -7,16 +7,17 @@
 > full-text + semantic search, per-item AES-256-GCM encryption,
 > optional encrypted cloud backup (Google Drive, OneDrive, Dropbox, Box,
 > WebDAV/Synology), and an AI writing assistant that runs **locally via Ollama by
-> default** (optionally any OpenAI-compatible cloud provider). Two builds ship: a
-> Tauri desktop app and a browser web app — both single-user, backend bound to
-> `127.0.0.1`, all data on disk.
+> default** (optionally any OpenAI-compatible cloud provider). It ships as a
+> browser web app — single-user, backend bound to `127.0.0.1`, all data on disk —
+> plus a Tauri Android phone app (`mobile/`) that syncs with it over the LAN.
+> (The Tauri desktop shell and its PyInstaller sidecar were removed.)
 
 ## Conventions
 - All secrets go in `backend/.env` — never hardcode, never commit it.
 - Python packaging is `uv` only, never pip: `uv add <pkg>` to add dependencies; `uv run pytest` to run tests.
 - Each PR must include updated tests and passing lint.
 - SQLite uses WAL mode + FK enforcement automatically (see `database.py` event listener).
-- **Schema migrations are inline**, not Alembic: `database.py:_migrate_schema` (`_COLUMN_MIGRATIONS` + `_INDEX_MIGRATIONS`) is the canonical, idempotent desktop migration path. Add new columns/indexes there. (Alembic was removed to avoid drift between two competing systems.)
+- **Schema migrations are inline**, not Alembic: `database.py:_migrate_schema` (`_COLUMN_MIGRATIONS` + `_INDEX_MIGRATIONS`) is the canonical, idempotent migration path. Add new columns/indexes there. (Alembic was removed to avoid drift between two competing systems.)
 - **Removed features stay removed (slimming, 2026-12):** Calendar events /
   scheduling + desktop notifications, Tasks, the Stats dashboard, and Read
   Aloud (Edge TTS) were deleted outright. Their `events`/`tasks` (and legacy
@@ -38,7 +39,7 @@
   bootstrap with empty, caught-up pages instead of a 400. The desktop pairing
   UI is Settings → Data → Devices (`GET/PUT /settings/device-sync`,
   `POST /sync/pair/init`, `GET /sync/devices`, `POST /sync/devices/{id}/revoke`).
-- **FTS5 setup runs in all builds** (including PyInstaller): the `pysqlite3` swap in `app/main.py` fixes the qualified-column bug that previously forced skipping FTS in frozen builds.
+- **FTS5 setup runs in all builds** on the stdlib `sqlite3` (the PyInstaller-only `pysqlite3` swap went with the desktop shell).
 - **Tags are split by entity:** **journal entries carry explicit tags** — the
   chip row at the bottom of `EntryEditor` is the tag editor, sent as `tag_ids`
   on save; a `#token` in an entry's body is plain text and never creates tags.

@@ -55,14 +55,6 @@ releases/
 *.deb
 *.rpm
 
-# Tauri / desktop build
-desktop/src-tauri/target/
-desktop/src-tauri/binaries/
-# PyInstaller sidecar binaries built fresh by CI/dev.sh — never commit
-desktop/src-tauri/lifelogr-backend-*
-desktop/build/
-desktop/dist/
-
 # Root-level node_modules (no root package.json)
 node_modules/
 
@@ -75,9 +67,6 @@ node_modules/
 
 # Local model artifacts (never commit)
 backend/models/
-
-# Local linker shim for builds on hosts without libgbm-dev (see desktop/scripts/setup-linux.sh)
-desktop/.build-libs/
 
 # Pipeline process scratch (plans, test logs) — not product
 .pipeline/

@@ -2,7 +2,8 @@
 //
 // Three runtimes share one SPA (PRD §8 "layout profile, not a fork"):
 //   web     — browser app, relative-URL API (Vite proxy / served by backend)
-//   desktop — Tauri v2 Linux shell, FastAPI sidecar on 127.0.0.1
+//   desktop — the former Tauri v2 Linux shell (removed from the repo; no
+//             shipping build resolves to it — its gated branches are legacy)
 //   mobile  — Tauri v2 Android shell, on-device store via invoke() (no HTTP)
 //
 // `VITE_APP_PLATFORM` is stamped by the shell's beforeBuildCommand

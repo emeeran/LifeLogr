@@ -64,8 +64,8 @@ def _set_sqlite_pragma(dbapi_conn: Any, connection_record: Any) -> None:
     # pooled connection contends for the write lock on connect and the app sees
     # "database is locked" under concurrent load. Must run before journal_mode=WAL,
     # which creates the DB file and would lock auto_vacuum to its default (NONE).
-    # pysqlite3's cursor.execute() returns None (unlike stdlib sqlite3, which
-    # returns the cursor), so call fetchone() on the cursor directly — don't chain.
+    # Call fetchone() on the cursor directly — don't chain off execute() (not
+    # every DB-API driver returns the cursor from it).
     cursor.execute("PRAGMA auto_vacuum")
     if cursor.fetchone()[0] != 2:  # 2 = INCREMENTAL
         cursor.execute("PRAGMA auto_vacuum = INCREMENTAL")
@@ -241,11 +241,8 @@ def _pragma_check_sync(db_path: Path, pragma: str, *, immutable: bool = False) -
     """Return a ``PRAGMA <pragma>`` (integrity/quick check) row via a throwaway
     read-only connection.
 
-    Uses ``sqlite3`` — pysqlite3 in frozen builds (swapped in ``app.main`` at
-    import, before this module loads). pysqlite3's ``cursor.execute()`` returns
-    ``None`` (unlike stdlib sqlite3 which returns the cursor), so ``fetchone()``
-    is called on the cursor directly, never chained — same convention as
-    ``_set_sqlite_pragma``.
+    ``fetchone()`` is called on the cursor directly, never chained off
+    ``execute()`` — same convention as ``_set_sqlite_pragma``.
 
     ``immutable=True`` (snapshot files, never written concurrently) also stops
     SQLite from creating ``-wal``/``-shm`` sidecars beside the snapshot — those
@@ -535,10 +532,6 @@ async def init_db() -> None:
         await _ensure_incremental_vacuum()
 
     # Ensure FTS5 virtual table and sync triggers exist.
-    # The bundled stdlib sqlite3 in some PyInstaller builds mishandles
-    # qualified column names (e.g. "entries.title"); we swap in pysqlite3
-    # at import time (see app/main.py) to fix that, so FTS setup is safe in
-    # frozen builds too.
     await _setup_fts()
 
     # Seed built-in templates (idempotent)

@@ -12,7 +12,6 @@ backend/.env
 local/
 releases/
 docs/
-desktop/
 node_modules/
 **/__pycache__/
 *.pyc

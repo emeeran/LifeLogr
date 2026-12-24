@@ -20,8 +20,8 @@ help:
 	@echo "  make fe-build     Frontend production build"
 	@echo "  make check        Everything CI runs (backend + frontend)"
 	@echo "  make run          Start dev server"
-	@echo "  make bump V=x    Bump version in all 7 places"
-	@echo "  make check-version  Verify all 7 version sources match"
+	@echo "  make bump V=x    Bump version in all 5 places"
+	@echo "  make check-version  Verify all 5 version sources match"
 	@echo "  make docs-check     Verify docs don't reference a stale version"
 	@echo "  make clean        Remove __pycache__ and .pytest_cache"
 	@echo ""
@@ -72,20 +72,16 @@ clean:
 
 bump:
 	@if [ -z "$(V)" ]; then echo "Usage: make bump V=0.3.0"; exit 1; fi
-	@echo "Bumping version to $(V) in 7 places..."
+	@echo "Bumping version to $(V) in 5 places..."
 	@# 0. web/package.json
 	sed -i 's/"version": "[0-9.]*"/"version": "$(V)"/' web/package.json
 	@# 1. backend/pyproject.toml
 	sed -i 's/^version = ".*"/version = "$(V)"/' backend/pyproject.toml
 	@# 2. backend/app/core/config.py (APP_VERSION)
 	sed -i 's/APP_VERSION: str = "[^"]*"/APP_VERSION: str = "$(V)"/' backend/app/core/config.py
-	@# 3. desktop/src-tauri/Cargo.toml
-	sed -i 's/^version = "[0-9.]*"/version = "$(V)"/' desktop/src-tauri/Cargo.toml
-	@# 4. desktop/src-tauri/tauri.conf.json
-	sed -i 's/"version": "[0-9.]*"/"version": "$(V)"/' desktop/src-tauri/tauri.conf.json
-	@# 5. mobile/src-tauri/Cargo.toml
+	@# 3. mobile/src-tauri/Cargo.toml
 	sed -i 's/^version = "[0-9.]*"/version = "$(V)"/' mobile/src-tauri/Cargo.toml
-	@# 6. mobile/src-tauri/tauri.conf.json
+	@# 4. mobile/src-tauri/tauri.conf.json
 	sed -i 's/"version": "[0-9.]*"/"version": "$(V)"/' mobile/src-tauri/tauri.conf.json
 	@# Regenerate the mobile lockfile's entry for the workspace crate.
 	cd mobile && cargo update -p lifelogr-mobile --offline

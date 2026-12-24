@@ -20,7 +20,7 @@
 4. [Backend tour](#4-backend-tour)
 5. [Data model & migrations](#5-data-model--migrations)
 6. [Frontend tour](#6-frontend-tour)
-7. [Desktop (Tauri) tour](#7-desktop-tauri-tour)
+7. [Desktop shell (removed)](#7-desktop-shell-removed)
 8. [Coding conventions](#8-coding-conventions)
 9. [Testing](#9-testing)
 10. [Recipes: extending the app](#10-recipes-extending-the-app)
@@ -36,9 +36,9 @@
 
 LifeLogr is a **single-user, local-first journaling and notes app for Linux**. The
 backend is a FastAPI service bound to **loopback only**; all durable state lives in
-one data directory on disk. There are two shipping builds (Tauri desktop and a
-browser-served web app) that share the same backend and SPA, plus in-progress
-mobile-client scaffolding (`docs/plans/PRD-mobile.md`).
+one data directory on disk. It ships as a browser-served web app (the Tauri desktop shell was
+removed); the Android app in `mobile/` reuses the same SPA — see also the
+mobile-client plan (`docs/plans/PRD-mobile.md`).
 
 ### Invariants to preserve
 
@@ -54,7 +54,7 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
   files are unlinked only during permanent purge and only **after** the DB commit.
 - **Inline migrations, no Alembic.** Schema evolution lives in
   `backend/app/core/database.py` and must be idempotent on every boot.
-- **Version parity.** Seven version sources move together via `make bump`; docs
+- **Version parity.** Five version sources move together via `make bump`; docs
   version strings must match `web/package.json` (`make check-version`,
   `make docs-check`).
 - **No silent failures.** Never write `except: pass`; log with context.
@@ -69,11 +69,8 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
 |---|---|
 | Python | 3.11+ (backend). Managed **only** with `uv` — never `pip`. |
 | Node.js | 20+ (frontend). |
-| Rust | stable toolchain + Tauri v2 CLI (desktop builds only). |
-| System libs | `tesseract-ocr` for OCR; GStreamer/`libportaudio2` for media/audio; `libpipewire-0.3-dev` to compile the screen-snip feature. |
-
-`desktop/scripts/setup-linux.sh` (also shipped as a desktop resource) installs the
-Linux runtime dependencies.
+| Rust | stable toolchain + Tauri v2 CLI (Android app in `mobile/` only). |
+| System libs | `tesseract-ocr` for OCR; GStreamer/`libportaudio2` for media/audio. |
 
 ### Install and run
 
@@ -97,13 +94,10 @@ stops both on Ctrl+C.
 | Media | `{DATA_DIR}/media` |
 | Weather cache | `{DATA_DIR}/weather` |
 | Secret key (managed runs) | `{DATA_DIR}/.secret_key` |
-| **Desktop** data directory | `~/.local/share/com.lifelogr.desktop/` |
 | **Web-deb** data directory | `~/.local/share/lifelogr/` |
 | Storage override | `~/.config/lifelogr/data-location.json` |
-| Desktop shell log | `{desktop data dir}/lifelogr-desktop.log` (rotates to `.log.1`) |
 
-The desktop and web builds use **separate databases** by default. To point a dev
-backend elsewhere, set `LIFELOGR_DATA_DIR` (highest precedence) or `DATA_DIR`.
+To point a dev backend elsewhere, set `LIFELOGR_DATA_DIR` (highest precedence) or `DATA_DIR`.
 
 Reset dev state by stopping the server and removing the data directory (or the
 `lifelogr.db*` files). Never delete a data directory that holds a real journal.
@@ -152,9 +146,9 @@ Frequently used variables:
 | `make fe-lint` | ESLint over `src` and `tests` |
 | `make fe-build` | Production SPA build |
 | `make check` | Everything CI runs: backend lint+tests, frontend typecheck+tests+lint |
-| `make check-version` | The seven version sources agree |
+| `make check-version` | The five version sources agree |
 | `make docs-check` | Docs version strings match `web/package.json` |
-| `make bump V=x.y.z` | Bump all seven version sources |
+| `make bump V=x.y.z` | Bump all five version sources |
 | `make clean` | Remove Python caches |
 
 ---
@@ -182,11 +176,7 @@ LifeLogr/
 │       ├── router.ts, main.ts, App.vue
 │       └── test/               # vitest setup/shim
 │   └── tests/                  # Playwright e2e specs
-├── desktop/                    # Tauri v2 shell (Rust) + sidecar packaging
-│   ├── src-tauri/src/main.rs   # process lifecycle, commands, capture
-│   ├── scripts/                # build-frontend.sh, pyinstaller.spec, setup-linux.sh
-│   └── Makefile                # frontend → sidecar → bundle
-├── scripts/                    # check_version.py, build-web-deb.sh, sidecar smoke
+├── scripts/                    # check_version.py, build-web-deb.sh
 ├── docs/                       # architecture, manuals, plans, design, schema
 ├── assets/                     # app logo / shipped static assets
 ├── Makefile                    # dev + check + version gates
@@ -342,8 +332,8 @@ listener is off unless `ALLOW_DEVICE_SYNC=true`.
 
 `src/main.ts` creates the app, installs Pinia and the router, migrates legacy
 localStorage keys, keeps `ui.activeView` in sync with the route, installs global
-error reporting (Vue handler + `error`/`unhandledrejection`), and — in Tauri —
-asks the shell for the real backend port before mounting. `App.vue` renders either
+error reporting (Vue handler + `error`/`unhandledrejection`), and mounts (a legacy desktop-shell branch that asked the Tauri shell for
+the backend port remains, unreachable in shipping builds). `App.vue` renders either
 `AppShell` (desktop/web) or `MobileShell`, plus the toaster, confirm host,
 shutdown overlay and health banner.
 
@@ -395,51 +385,12 @@ Rendering markdown/HTML goes through the shared sanitizing path (DOMPurify);
 
 ---
 
-## 7. Desktop (Tauri) tour
+## 7. Desktop shell (removed)
 
-The desktop app is a Rust **shell** (`desktop/src-tauri/src/main.rs`) plus a
-PyInstaller-built **backend sidecar** (`lifelogr-backend`).
-
-### Process lifecycle
-
-1. Resolve the app data dir and initialise file logging.
-2. Pick the backend port (prefers 18765); reclaim it from a stale LifeLogr sidecar
-   if needed. A *foreign* listener is never killed — the app moves to a free port
-   instead and the webview asks `get_backend_port` before its first request.
-3. Spawn the sidecar with `--host 127.0.0.1 --port <port>`, wait for `/health`.
-4. Register the global screen-snip hotkey (`Ctrl+Shift+S`); failure is non-fatal.
-5. On close, poll shutdown state, signal the sidecar (SIGTERM, then SIGKILL),
-   verify no orphaned process/listener remains, and exit.
-
-`/health` is the shared contract: a compact or spaced JSON body whose `status` is
-`"ok"`. The shell only trusts a listener that identifies as LifeLogr.
-
-### Commands exposed to the webview
-
-| Command | Purpose |
-|---|---|
-| `get_backend_port` | Real backend port (may differ from the default). |
-| `check_deps` | Report missing system dependencies. |
-| `run_setup` | Run the bundled Linux setup script. |
-| `capture_screen` | Screen-region capture → image bytes (snip). |
-| `save_url_as` / `upload_file_as` | Streamed file transfers from/to the user's chosen path. |
-| `exit_now` | Force-exit path used by shutdown. |
-
-### Build features
-
-Cargo features (default `["snip", "snip-wayland"]`):
-
-- `snip` → xcap capture (needs `libpipewire-0.3-dev`).
-- `snip-wayland` → XDG desktop portal capture (GNOME's only route).
-- `devtools` → webview inspector; **excluded from default** so it never ships.
-  Build without capture support with
-  `cargo tauri build --no-default-features`.
-
-### Capabilities
-
-`capabilities/default.json` grants the minimum: open `http(s)`/`mailto`/`tel` in the
-system handler, dialog-picked read/write (runtime-scoped — no static paths),
-clipboard reads. Anything broader needs a security justification.
+The Tauri desktop shell (Rust shell + PyInstaller backend sidecar,
+global screen-snip hotkey, native file dialogs) was removed. The app ships as a
+browser app served by the backend on `127.0.0.1` (`scripts/build-web-deb.sh`,
+Docker). The Tauri **Android** shell lives in `mobile/` — see `mobile/README.md`.
 
 ---
 
@@ -609,13 +560,6 @@ shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 4. Add the API module/store if needed.
 5. Add a Vitest or Playwright test.
 
-### Add a Tauri command
-
-1. Implement `#[tauri::command]` in `desktop/src-tauri/src/main.rs`.
-2. Register it in `tauri::generate_handler![...]`.
-3. Call it with `invoke` from the webview behind an `isTauri` check.
-4. Grant only the capabilities it needs.
-
 ### Change the version / cut a release
 
 Use `make bump V=x.y.z` (never hand-edit one source), update `CHANGELOG.md`, then
@@ -628,7 +572,6 @@ follow [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 | Symptom | Where to look |
 |---|---|
 | Backend errors / request tracing | uvicorn stderr (dev), correlation id in each access line |
-| Desktop lifecycle / sidecar problems | `{desktop data dir}/lifelogr-desktop.log` and `.log.1` |
 | Subsystem status | `GET /health` — DB, FTS, scheduler, Ollama, integrity, backup, disk |
 | Slow or stuck UI actions | Job progress (`GET /api/v1/jobs/{id}`), network panel |
 | Renderer crash / blank panel | Console; client errors are POSTed to `/api/v1/system/client-errors` |
@@ -643,8 +586,8 @@ Practical notes:
 - WAL mode means `lifelogr.db-wal` may hold recent writes; copy the trio together
   if you snapshot the file manually.
 - In production mode the OpenAPI docs (`/docs`) are disabled.
-- If the desktop app seems to ignore an upgrade, the old process is likely still
-  running (`lifelogr --stop` for the web app, or quit from the app menu).
+- If the app seems to ignore an upgrade, the old process is likely still
+  running (`lifelogr --stop`).
 
 ---
 
@@ -653,19 +596,12 @@ Practical notes:
 ### Local build
 
 ```bash
-# Desktop .deb (needs libpipewire-0.3-dev for snip)
-cd desktop && make build
-
 # Web .deb (backend serves the SPA)
 bash scripts/build-web-deb.sh
 
 # Plain production SPA
 cd web && npm run build
 ```
-
-`desktop/Makefile` sequences: frontend build → PyInstaller sidecar at
-`src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu` → `cargo tauri build`.
-The sidecar must be at that exact path or a stale binary gets bundled.
 
 ### Docker
 
@@ -682,10 +618,10 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 - `ci.yml` — merge gate: backend (ruff, mypy, pytest + coverage), frontend
   (lint, typecheck, vitest, build), Playwright e2e, version parity + docs-check,
-  Rust `cargo check`, web-deb script checks/build, `docker build`.
-- `build.yml` — release: reuses `ci.yml`, builds Linux packages, writes
-  `checksums.txt` (detached GPG signature when configured), then install-smoke
-  tests the packaged sidecar via `scripts/sidecar-health-smoke.sh`.
+  mobile-core Rust checks, web-deb script checks/build, `docker build`.
+- `build.yml` — release: reuses `ci.yml`, builds the web `.deb`
+  (`scripts/build-web-deb.sh`) and writes `checksums.txt` (detached GPG
+  signature when configured).
 
 ### Release checklist (summary)
 
@@ -697,11 +633,10 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 Full checklist: [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
-### The seven version sources
+### The five version sources
 
 `web/package.json` (source of truth for gates), `backend/pyproject.toml`,
-`backend/app/core/config.py` (`APP_VERSION`), `desktop/src-tauri/Cargo.toml`,
-`desktop/src-tauri/tauri.conf.json`, `mobile/src-tauri/Cargo.toml`, and
+`backend/app/core/config.py` (`APP_VERSION`), `mobile/src-tauri/Cargo.toml`, and
 `mobile/src-tauri/tauri.conf.json` (the Android APK's `versionName`/`versionCode`).
 
 ---
@@ -766,7 +701,6 @@ same PR.
 | **Purge** | Permanent deletion (explicit or by the retention sweep). |
 | **Enrichment** | Background AI analysis after save (summary, sentiment, prompts, tags). |
 | **Egress** | Data leaving the device; surfaced in the Privacy report. |
-| **Sidecar** | The PyInstaller backend binary launched by the Tauri shell. |
-| **Managed run** | Packaged desktop/web launch that owns its data dir and secret key. |
+| **Managed run** | Packaged web launch (web `.deb` / Docker) that owns its data dir and secret key. |
 | **Keyset cursor** | `"<updated_at>|<key>"` sync paging token. |
 | **Tombstone** | A sync record telling a device an item was deleted. |

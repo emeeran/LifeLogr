@@ -649,9 +649,8 @@ def _build_diarium_database_sync(
         # ("delete") by construction, and sqlite_sequence is maintained by
         # AUTOINCREMENT itself — no manual upkeep needed.
         conn.execute("PRAGMA user_version = 4")
-        # Serialize to a binary SQLite file. conn.serialize()/iterdump() aren't
-        # available under pysqlite3 (the frozen-build FTS5 swap), so backup() to
-        # a file connection (works in both stdlib sqlite3 and pysqlite3).
+        # Serialize to a binary SQLite file. backup() to a file connection rather
+        # than conn.serialize()/iterdump(), which not every sqlite3 build has.
         # The backup target is the staged file itself — written straight to
         # disk, never held in RAM.
         out_path = stage_export_file(".diary")

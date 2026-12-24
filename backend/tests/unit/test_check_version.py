@@ -2,7 +2,7 @@
 
 The mobile app joined the version sync late (it was stuck at 0.21.2 through
 two bumps), so the checker's mobile extraction and drift detection are the
-regression surface these tests pin: every one of the seven sources must be
+regression surface these tests pin: every one of the five sources must be
 read, a drift in any one (or a stale mobile lockfile entry from a half-done
 bump) must fail the gate, and an in-sync tree must pass.
 
@@ -25,12 +25,10 @@ SCRIPT = REPO_ROOT / "scripts" / "check_version.py"
 
 VERSION = "1.2.3"
 
-# (path under the fake repo, content) for the seven version sources.
+# (path under the fake repo, content) for the five version sources.
 FILE_TEMPLATES = {
     "backend/pyproject.toml": '[project]\nversion = "{v}"\n',
     "backend/app/core/config.py": 'APP_VERSION: str = "{v}"\n',
-    "desktop/src-tauri/Cargo.toml": '[package]\nversion = "{v}"\n',
-    "desktop/src-tauri/tauri.conf.json": '{{"version": "{v}"}}\n',
     "web/package.json": '{{"version": "{v}"}}\n',
     "mobile/src-tauri/Cargo.toml": '[package]\nversion = "{v}"\n',
     "mobile/src-tauri/tauri.conf.json": '{{"version": "{v}"}}\n',

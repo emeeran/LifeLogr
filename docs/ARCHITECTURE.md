@@ -16,7 +16,7 @@
 3. [Repository Layout](#3-repository-layout)
 4. [Backend Deep-Dive](#4-backend-deep-dive)
 5. [Frontend Deep-Dive](#5-frontend-deep-dive)
-6. [Desktop (Tauri) Deep-Dive](#6-desktop-tauri-deep-dive)
+6. [Packaging (the web build)](#6-packaging-the-web-build)
 7. [Data-Flow Walkthroughs](#7-data-flow-walkthroughs)
 8. [Configuration, Secrets & Data Locations](#8-configuration-secrets--data-locations)
 9. [Build, Release & CI Pipeline](#9-build-release--ci-pipeline)
@@ -38,7 +38,7 @@ decision flows from a small set of principles:
 | **Single-user, loopback-only** | The backend binds to `127.0.0.1` only. There is **no auth** — the trust boundary is the loopback interface, not a login system. (See ADR-002.) |
 | **Privacy by default, cloud opt-in** | Nothing leaves the device unless the user explicitly enables a cloud AI provider or cloud backup. A live egress report makes this auditable. |
 | **Self-healing on boot** | The packaged app must repair itself (schema, FTS index, scheduler jobs, backup config) without external tooling — so schema migrations are **inline and idempotent**, not Alembic. |
-| **Two ships from one codebase** | A native **Tauri desktop** build and a **browser-served web** build share one backend and one frontend. The only real divergence is the screen-snippet (desktop-only) and how the backend is launched. |
+| **One codebase, browser-served** | The app ships as a **browser-served web** build (backend + SPA on `127.0.0.1`); the Android phone app (`mobile/`) reuses the same SPA against an on-device store. The Tauri desktop shell was removed. |
 
 ---
 
@@ -52,11 +52,11 @@ decision flows from a small set of principles:
 │   │  Frontend (Vue 3)  │ ───────────────────────────────┐            │
 │   │  Vite · Pinia · TS │                                ▼            │
 │   └─────────▲──────────┘                 ┌────────────────────────┐  │
-│             │ webview / browser tab       │  Backend (FastAPI)     │  │
-│   ┌─────────┴──────────┐                 │  async · SQLAlchemy 2  │  │
-│   │  Tauri shell (Rust)│ sidecar spawn   │  SQLite WAL + FTS5     │  │
-│   │  + screen snip     │ ──────────────▶ │  + embeddings          │  │
-│   └────────────────────┘                 └───────────┬────────────┘  │
+│             │ browser tab                 │  Backend (FastAPI)     │  │
+│                                           │  async · SQLAlchemy 2  │  │
+│                                           │  SQLite WAL + FTS5     │  │
+│                                           │  + embeddings          │  │
+│                                           └───────────┬────────────┘  │
 │                                                        │              │
 │                          ┌────────────────────────────┼──────────┐   │
 │                          ▼                            ▼          ▼   │
@@ -72,17 +72,17 @@ decision flows from a small set of principles:
    / Kimi / Gemini / Custom        / Dropbox / Box / WebDAV   fetch)
 ```
 
-### Three runtimes, one codebase
+### Two runtimes, one codebase
 
 | Runtime | Frontend served by | Backend launched by | Default data dir |
 |---|---|---|---|
-| **Desktop (Tauri)** | Tauri webview loads `web/dist` | Tauri spawns the PyInstaller sidecar `lifelogr-backend` (port **18765**) | `~/.local/share/com.lifelogr.desktop/` |
 | **Web (`.deb`)** | Backend serves `web/dist` as static files | On-demand launcher picks a free port (prefers **18765** for OAuth), runs `uvicorn` as the desktop user | `~/.local/share/lifelogr/` |
 | **Dev (from source)** | Vite dev server on `:5173` (proxies `/api` to backend) | `uv run uvicorn app.main:app --reload --port 8000` | `~/.local/share/lifelogr/` |
 
-The frontend auto-detects which runtime it's in via `__TAURI_INTERNALS__`
-(`web/src/api/client.ts`): in Tauri it talks to `http://127.0.0.1:18765`; in
-dev/web it uses relative URLs (served/proxied by the same origin).
+The frontend uses relative URLs (served/proxied by the same origin). The
+`__TAURI_INTERNALS__` detection in `web/src/api/client.ts` and
+`utils/runtime.ts` remains for the Android shell (`mobile/`), which talks to
+its on-device store via `invoke()` instead of HTTP.
 
 ---
 
@@ -111,10 +111,6 @@ lifelogr/                    # repo root (github.com/emeeran/LifeLogr)
 │   │   ├── router.ts · main.ts · App.vue · version.ts
 │   ├── tests/               # Playwright e2e (*.spec.ts)
 │   └── vitest.config.ts · playwright.config.ts
-├── desktop/                 # Tauri v2 shell
-│   ├── src-tauri/           # Cargo.toml · tauri.conf.json · src/main.rs
-│   ├── scripts/pyinstaller.spec   # bundles the Python backend → lifelogr-backend
-│   └── Makefile             # build-frontend / build-backend / build-sidecar / build
 ├── scripts/                 # build-web-deb.sh · check_version.py · …
 ├── docs/                    # this file + design/ + schema/ + manual/ + plans/
 ├── Makefile                 # top-level dev targets
@@ -156,11 +152,6 @@ shared 2 s deadline so teardown can't hang.
 | **Request logging** | Tags each request with a UUID; logs elapsed time; skips noisy `/health` + static paths. | `main.py` |
 | **Rate limiting** | In-memory token bucket, `60/min` default; **skipped unless `APP_ENV=production`** so the desktop app doesn't self-throttle its background enrichment. | `main.py` |
 | **Origin/CSRF guard** | Rejects **mutating** requests whose `Origin` isn't loopback. | `main.py` |
-
-**The `pysqlite3` swap** (top of `main.py`): in **frozen/PyInstaller** builds the stdlib
-`sqlite3` is replaced by `pysqlite3` (a statically-linked modern SQLite). This fixes a
-qualified-column bug in FTS5 (`entries.title`) that previously forced the packaged app
-to **skip FTS entirely**. The swap only triggers when `sys.frozen` is set.
 
 All routers mount under `/api/v1`; a catch-all serves the built SPA from
 `web/dist/` when present (`index.html` no-cache, hashed assets immutable).
@@ -467,18 +458,6 @@ behind the `X-Sync-Session` header.
   Previews render `img` from `/media/{id}/thumb` (unless a body size is encoded)
   with `loading="lazy" decoding="async"`; full-size decodes were the main driver
   of WebKitWebProcess memory growth.
-- **Close is guarded, not blocked.** `RunEvent::ExitRequested` calls
-  `api.prevent_exit()` and hands off to a worker thread: it polls
-  `/api/v1/system/shutdown-state` (in-progress backups + import/restore jobs),
-  emits `shutdown-pending` so the UI can show "Finishing backup…", then hides
-  the window, SIGTERMs the PID that owns the backend port (never a name match),
-  waits 2.5 s, SIGKILLs, and exits. The backend's own teardown steps share a 2 s
-  deadline (`main.py` lifespan).
-- **Wayland capture goes through the portal.** GNOME implements
-  `org.freedesktop.portal.Screenshot` (v2) but not `zwlr_screencopy`, so xcap
-  only runs on X11. Order: non-interactive portal → interactive portal (GNOME's
-  region UI) → `gnome-screenshot` → error naming each failed path. Gated by
-  `--features snip-wayland` (default), separate from `snip`/xcap.
 - **Backups carry an integrity manifest.** `add_backup_members` hashes every
   member while writing it (a `_HashingReader` wrapped around tarfile's single
   read — no second pass) and appends `manifest.json` last: format, app version,
@@ -512,7 +491,6 @@ assembled from components under `components/<feature>/`.
 A single `request()` wrapper in `client.ts` handles fetch, JSON, FormData, and error
 propagation. **Backend origin discovery:**
 
-- **Tauri** (detected via `__TAURI_INTERNALS__`): `http://127.0.0.1:18765`.
 - **Dev/Web:** relative URLs — Vite proxies `/api` to the backend in dev; in the web
   build the backend serves the SPA directly.
 
@@ -569,88 +547,26 @@ Feature-grouped folders: `layout/` (AppShell, Sidebar, PanelSplitter, SplashScre
 ### 5.6 Version injection & external links
 
 - **`version.ts`:** `APP_VERSION` is read from `import.meta.env.VITE_APP_VERSION`
-  (injected at build time from `Cargo.toml`), so the **About** tab always matches the
+  (injected at build time by `scripts/build-web-deb.sh`), so the **About** tab always matches the
   installed bundle without a backend round-trip.
-- **External links** (`utils/externalLink.ts`): `openExternal()` uses the Tauri shell
-  plugin in the desktop app and `window.open()` otherwise; a global **capture-phase**
+- **External links** (`utils/externalLink.ts`): `openExternal()` uses `window.open()` in the browser (a legacy Tauri
+  shell-plugin branch remains behind `isTauri`); a global **capture-phase**
   click handler intercepts `http(s):/mailto:/tel:` links and routes them through it, so
   they open in the system browser rather than navigating the app webview.
 
 ### 5.7 Code-splitting
 
 `AppShell` async-loads heavy panels (`AiDrawerPanel`, `AttachmentsPanel`,
-`WhatsNewDialog`) via `defineAsyncComponent`. In Tauri this is nearly free (local disk)
-and kept the entry chunk small at startup.
+`WhatsNewDialog`) via `defineAsyncComponent`. This keeps the entry chunk small at startup.
 
 ---
 
-## 6. Desktop (Tauri) Deep-Dive
+## 6. Packaging (the web build)
 
-### 6.1 Layout & Cargo features (`desktop/src-tauri/`)
+The Tauri desktop shell (Rust shell, PyInstaller backend sidecar,
+global-shortcut screen snip) was removed; the app ships as a browser app.
 
-Single binary entry point `src/main.rs` (no `lib.rs`). `Cargo.toml` declares:
-
-```toml
-default = ["snip", "snip-wayland"] # screen capture ON by default (xcap + ashpd portals)
-devtools    = ["tauri/devtools"]   # webview inspector — intentionally NOT in default
-snip        = ["dep:xcap"]         # needs libpipewire-0.3-dev to build on Linux
-snip-wayland = ["dep:ashpd", "dep:url"] # Wayland portal capture
-```
-
-> `devtools` is excluded from `default` deliberately, so the webview inspector **never
-> ships in a release build** of the app. The original README's
-> `default = ["devtools","snip"]` was a documentation error — corrected.
-
-`tauri.conf.json` points the webview at `../../web/dist` (dev URL `:5173`), and
-declares the backend as an **external binary** `lifelogr-backend`.
-
-### 6.2 The backend sidecar
-
-`desktop/scripts/pyinstaller.spec` freezes the FastAPI app + all deps (Pillow,
-pytesseract, sounddevice, pysqlite3-binary) into a single `lifelogr-backend`
-binary (~45 MB), excluding heavy unused packages (torch, scipy, matplotlib)
-and the dev tooling the build venv carries (mypy, pytest, pygments,
-setuptools). Pillow is dieted: only the image format plugins LifeLogr accepts
-survive (PNG/JPEG/WebP/BMP/TIFF/GIF/MPO), and `ImageCms`/`ImageFont` are
-dropped so freetype/littlecms leave the bundle. **No numpy/soundfile:** voice
-notes are captured with sounddevice's raw stream, conditioned in pure Python
-(one-pole high-pass + capped RMS normalisation, ~0.5 s per captured minute)
-and encoded to Ogg/Vorbis by the OS `libsndfile1` via ctypes
-(`services/sndfile.py`) — like PortAudio, it is a `.deb` dependency.
-
-Tauri's `main.rs` manages the sidecar lifecycle:
-
-- **Port:** `backend_port()` reads `DIARI_PORT`, else **18765**.
-- **Reclaim:** on startup it frees a port squatted by a stale backend via a
-  graceful-degrade chain — `fuser` → `pkill` → `lsof` PID + signals — with a
-  clear give-up message when none of the tools is available (`reclaim_strategy`,
-  unit-tested; `psmisc` is a deb *Recommends*, not a hard dependency).
-- **Wait for health:** polls `GET /health` until ready before loading the webview.
-- **Graceful shutdown:** `SIGTERM` → fallback `SIGKILL`.
-
-### 6.3 Tauri commands / IPC
-
-| Command | Purpose |
-|---|---|
-| `check_deps` | Detect Ollama, GStreamer, Tesseract. |
-| `run_setup` | First-run system-setup script (Linux, via `pkexec`). |
-| `capture_screen` | Screen snip — **feature-gated on `snip`**. |
-
-**Screen-snippet flow:** the global hotkey **`Ctrl+Shift+S`** (`Cmd+Shift+S` on macOS)
-emits a `snip-requested` event; `capture_screen` waits ~500 ms for the compositor, grabs
-the primary monitor via **`xcap`**, and returns a PNG the frontend crops and uploads.
-Built without `snip`, the command returns a friendly error (web-clip image capture and
-the text fallback still work).
-
-### 6.4 Build outputs
-
-`desktop/Makefile`: `build-frontend` (VITE_APP_VERSION injection) → `build-backend`
-(PyInstaller) → `build-sidecar` (copy to the target-triple path) → `build` (Tauri
-bundle). Output: **deb** (Linux only — the Windows/macOS targets
-were removed in 0.16.0, the AppImage after 0.24.2). Deb `Depends` pull `tesseract-ocr`, gstreamer
-plugins, `libportaudio2`; `psmisc` is a `Recommends`.
-
-> The **web build** (`scripts/build-web-deb.sh`) is the *no-Tauri* path: it ships the
+> The **web build** (`scripts/build-web-deb.sh`) ships the
 > backend source + built SPA + a bundled `uv`, **builds the venv at install time**,
 > generates the `SECRET_KEY`, and installs an on-demand launcher that picks a free port
 > (preferring 18765) and runs `uvicorn` as the desktop user.
@@ -703,23 +619,17 @@ Settings → Data → Backup & Restore ──GET /backup/google-drive/auth-url�
                               encrypted credentials in backup_config  ◀── success page
 ```
 
-### 7.4 Screen snip → OCR (desktop)
+### 7.4 Image upload → OCR
 
 ```
-Ctrl+Shift+S ──▶ Tauri emits "snip-requested" ──▶ frontend hides app, invokes capture_screen
-                                                          │ (xcap PNG)
-                                                          ▼
-                          crop overlay ──▶ upload image ──▶ POST /notes/{id}/media
-                                                          │
-                                                          ▼
-                              POST /notes/{id}/media/{media_id}/ocr  (Tesseract, local)
+upload image ──▶ POST /notes/{id}/media ──▶ POST /notes/{id}/media/{media_id}/ocr  (Tesseract, local)
                                                           ▼
                           recognized text inserted as collapsible 📷 OCR block (FTS-indexed)
 ```
 
-> The same embed→OCR path runs when you **upload an image** to a journal entry or note
-> (paperclip / drag-and-drop, both builds): the image is inserted inline in the body and
-> OCR'd automatically — not only via the desktop screen-snip. Both OCR endpoints take a
+> The embed→OCR path runs when you **upload an image** to a journal entry or note
+> (paperclip / drag-and-drop): the image is inserted inline in the body and
+> OCR'd automatically. Both OCR endpoints take a
 > `?lang=` query param (`eng` | `tam`, see Settings → Appearance); `services/ocr_service.py`
 > whitelists the code and maps a missing language pack to a clear HTTP 500.
 
@@ -740,14 +650,13 @@ Ctrl+Shift+S ──▶ Tauri emits "snip-requested" ──▶ frontend hides app
 | `MAX_MEDIA_SIZE_BYTES` | 25 MiB default. |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_EMBED_MODEL` / `OLLAMA_TIMEOUT_SECONDS` | Local AI. |
 | `AI_ENABLE_*` | Per-feature enrichment toggles. |
-| `GOOGLE_CLIENT_ID/SECRET`, `ONEDRIVE_*`, `DROPBOX_*`, `BOX_*` | OAuth app credentials for cloud backup. In the packaged desktop app (no project checkout beside the backend), set them in `DATA_DIR/.env` — dev uses `backend/.env`. |
-| `DIARI_PORT` | Tauri sidecar backend port (default 18765). |
+| `GOOGLE_CLIENT_ID/SECRET`, `ONEDRIVE_*`, `DROPBOX_*`, `BOX_*` | OAuth app credentials for cloud backup. In the packaged app (no project checkout beside the backend), set them in `DATA_DIR/.env` — dev uses `backend/.env`. |
 | `VITE_BACKEND_PORT` | Dev: Vite proxy target. |
 | `VITE_APP_VERSION` | Build-time version injected into the SPA. |
 
 ### `.secret_key` lifecycle
 
-- **Packaged launches** (desktop sidecar / web `.deb`): if `<data-dir>/.secret_key`
+- **Packaged launches** (web `.deb` / Docker): if `<data-dir>/.secret_key`
   doesn't exist, generate `secrets.token_hex(32)`, persist it mode `0600`, and use it.
 - **Bare `python -m app.main`:** uses the (insecure) default unless `SECRET_KEY` is set
   — production validation rejects the default.
@@ -756,7 +665,6 @@ Ctrl+Shift+S ──▶ Tauri emits "snip-requested" ──▶ frontend hides app
 
 | Build | Default data dir |
 |---|---|
-| Desktop (Tauri) | `~/.local/share/com.lifelogr.desktop/` |
 | Web / dev | `~/.local/share/lifelogr/` |
 
 Contents: `lifelogr.db`, `.secret_key` (never delete), `media/`, `backups/`,
@@ -775,32 +683,23 @@ the override file and moves the directory (carrying `.secret_key`).
 | `run` | `uv run uvicorn app.main:app --reload` (dev server). |
 | `test` | Backend `pytest`. |
 | `lint` | `ruff check` + `mypy` (strict). |
-| `bump V=x.y.z` | Bump version in **all seven** sources (see below). |
-| `check-version` | Fail if the seven versions drift. |
+| `bump V=x.y.z` | Bump version in **all five** sources (see below). |
+| `check-version` | Fail if the five versions drift. |
 | `clean` | Remove caches. |
 
-### Versioning (7 sources, kept in sync)
+### Versioning (5 sources, kept in sync)
 
 `make bump V=x.y.z` updates:
 
 1. `backend/pyproject.toml`
 2. `backend/app/core/config.py` (`APP_VERSION`)
-3. `desktop/src-tauri/Cargo.toml`
-4. `desktop/src-tauri/tauri.conf.json`
-5. `web/package.json`
-6. `mobile/src-tauri/Cargo.toml`
-7. `mobile/src-tauri/tauri.conf.json` (drives the Android APK's `versionName`/`versionCode`)
+3. `web/package.json`
+4. `mobile/src-tauri/Cargo.toml`
+5. `mobile/src-tauri/tauri.conf.json` (drives the Android APK's `versionName`/`versionCode`)
 
 `scripts/check_version.py` enforces parity in CI. `VITE_APP_VERSION` is derived from
-`Cargo.toml` and passed to the frontend build (`desktop/Makefile`,
-`scripts/build-web-deb.sh`), so the in-app About version always matches the bundle.
-
-### Desktop build (`desktop/Makefile`)
-
-`install` (Rust + Node + Python deps) → `build-frontend` → `build-backend`
-(PyInstaller) → `build-sidecar` → `build` (Tauri bundle). `setup` installs Linux system
-deps (WebKit + PipeWire). Build without the snip feature on machines lacking
-`libpipewire-0.3-dev`: `cargo tauri build --no-default-features`.
+`backend/pyproject.toml` and passed to the frontend build
+(`scripts/build-web-deb.sh`), so the in-app About version always matches the bundle.
 
 ### Web build (`scripts/build-web-deb.sh`)
 
@@ -819,128 +718,26 @@ enforcement, and prefers port 18765.
 | `backend` | ruff, **mypy strict**, pytest with **coverage gate `fail_under = 78`**. |
 | `frontend` | `vue-tsc` typecheck, eslint, **vitest** unit tests, production build. |
 | `e2e-settings` | Playwright e2e (settings / entries / recordings). |
-| `version-parity` | `check_version.py` across the 7 sources **and** `make docs-check`. |
-| `rust-shell` | `cargo check` on the Tauri shell (catches Rust breaks early). |
-| `web-deb` | `bash -n` + `shellcheck` on the packaging scripts. |
+| `version-parity` | `check_version.py` across the 5 sources **and** `make docs-check`. |
+| `web-deb` | `bash -n` + `shellcheck` on the packaging script. |
 | `web-deb-build` | Manual dispatch only: builds the web `.deb` and validates its metadata. |
 | `docker-build` | `docker build` (no push) so the optional image can't silently rot. |
 
-Rust builds are cached via `Swatinem/rust-cache@v2` (keyed on `desktop/src-tauri`).
+Rust builds (the `mobile-core` job) are cached via `Swatinem/rust-cache@v2`.
 
 **`build.yml`** — release artifacts (gated by `ci.yml` via a reusable `tests` job):
-the Linux deb, plus `checksums.txt` of sha256 sums. If a GPG signing key is
+the web `.deb` (built by `scripts/build-web-deb.sh`, package contents validated),
+plus `checksums.txt` of sha256 sums. If a GPG signing key is
 configured, a detached signature is uploaded too (otherwise the job notices and
 publishes checksums unsigned). A tag can't produce installers unless the full CI gate
-is green. An **`install-smoke`** job then installs the built `.deb`, smoke-testing the *packaged* sidecar via `scripts/sidecar-health-smoke.sh`
-(`/health` contract, SIGTERM→SIGKILL shutdown, no orphaned process or listener).
+is green.
 
-> `origin/main` is protected; direct push is rejected. Work on a `feature/`/`fix/` branch
-> and open a PR — the backend + frontend CI gates must pass to merge.
-
-The step-by-step release checklist (bump, lockfiles, changelog dating, tagging)
-and the list of known-open audit items live in
-[RELEASE_PROCESS.md](RELEASE_PROCESS.md).
-
-### Docker (optional server deployment)
-
-`Dockerfile` is a two-stage build — `node:22-slim` compiles the SPA, then a
-**`python:3.11-slim`** (Debian, **not** Alpine) runtime runs `uvicorn` with one worker.
-Debian is deliberate: `pysqlite3-binary` and the pillow wheels are
-manylinux-only, so a musl base has nothing to install. Dependencies come from a pinned
-`uv` + `uv export --frozen` (the same lockfile the `.deb` path uses), and
-the repo-root `CHANGELOG.md` is copied into the frontend stage because the About/What's
-New components import it with `?raw`. `docker-compose.yml` binds
-`127.0.0.1:8000:8000` (loopback-only), bind-mounts `./data` to the image's single volume
-`/app/backend/data` (DB and media both live under it), optionally reads
-`backend/.env` (`required: false`), sets `APP_ENV=production`, and uses
-`restart: unless-stopped` with a `python`-based `/health` check (the slim image ships
-neither wget nor curl). *Inside the container the server binds `0.0.0.0` so the port
-forward works — keep the compose loopback binding.*
-
----
-
-## 10. Testing Strategy
-
-| Layer | Tooling | Location |
-|---|---|---|
-| Backend unit | `pytest`, `pytest-asyncio` (`asyncio_mode=auto`) | `backend/tests/unit/` |
-| Backend integration | `pytest` + `httpx` | `backend/tests/integration/` |
-| Coverage gate | `coverage`, `fail_under = 78` | `backend/pyproject.toml` |
-| Backend types/lint | **mypy strict**, **ruff** (`line-length=100`, `py311`) | `backend/pyproject.toml` |
-| Frontend unit | **vitest** (`happy-dom`, `src/**/*.test.ts`) | `web/src/**/*.test.ts` |
-| Frontend types | `vue-tsc -b` | `web/package.json` |
-| E2E | **Playwright** (baseURL `127.0.0.1:5173`) | `web/tests/*.spec.ts` |
-
-The backend suite covers the high-risk surfaces called out in the changelog: backup
-restore path-traversal, FTS restore/encrypt triggers, OAuth token-refresh contracts,
-the import parsers/export builders, cloud-restore orchestration, and the cron-occurrence
-math. A security review is recommended before merging any new networked endpoint.
-
----
-
-## 11. Extending LifeLogr (How-To)
-
-### Add a database column or index
-
-1. Add the column to the SQLAlchemy model in `app/models/<thing>.py`.
-2. Append `(table, column, "ALTER TABLE … ADD COLUMN …")` to `_COLUMN_MIGRATIONS`
-   (or an entry to `_INDEX_MIGRATIONS`) in `app/core/database.py`.
-3. If the change needs a full re-index of FTS, bump `_FTS_REBUILD_VERSION`.
-4. **Do not** add an Alembic migration.
-
-### Add an AI tool
-
-- **Registry tool** (plain-text result): add a prompt builder to
-  `app/services/ai_tool_registry.py`, then a one-line entry `{ id, label, icon,
-  endpoint: "/ai/tool/<id>", resultField }` to `web/src/composables/aiToolRegistry.ts`.
-- **Bespoke tool** (custom response shape): add a route in `routers/ai.py`, a method in
-  `services/ollama_service.py` / `ai_provider_service.py`, and a schema in `schemas/ai.py`.
-
-### Add a cloud backup provider (OAuth)
-
-1. Subclass / mirror the flow in `routers/_oauth_helpers.py` (auth-url + callback).
-2. Add the provider's token URL, scopes, and refresh logic.
-3. Register it in the frontend backup panel
-   (`components/settings/panels/BackupRestorePanel.vue`, `providerFields`).
-4. Tokens persist encrypted via `security.encrypt()` in `backup_config`.
-
-### Add or change a scheduled job
-
-Register new recurring jobs in `SchedulerService`. For new cron-style
-jobs (backup schedules, maintenance sweeps) reuse `core/cron.py`'s occurrence
-math (and unit-test it in `tests/unit/test_cron.py`).
-
-### Add a new REST resource
-
-`models/<thing>.py` (ORM) → `schemas/<thing>.py` (Pydantic v2) →
-`services/<thing>_service.py` (logic) → `routers/<thing>.py` (mount under `/api/v1` in
-`main.py`). Follow the soft-delete + media-cleanup + selectin-loading patterns used by
-`entry_service.py`.
-
----
-
-## 12. Conventions & Gotchas
-
-- **No Alembic** — inline `_migrate_schema` is the only migration path. (`AGENTS.md`)
-- **Async ORM:** `refresh()` won't reload `selectin` relationships; M2M assignment raises
-  `MissingGreenlet` — reload + explicit join-table writes instead.
-- **Dormant legacy tables:** Calendar events, Tasks (and the older reminders) were
-  removed. Their `events`/`tasks`/`reminders` tables are left **dormant** in existing
-  databases — never dropped, still carried in backups, but nothing reads or writes them.
-  Don't build on them. (The old `DATA_DIR/tts` read-aloud cache is deleted at boot.)
-- **No silent `except: pass`** — always `logger.warning(...)` with context.
-- **Soft delete must clean up media files.**
-- **SSRF:** every outbound URL fetch must reuse the `web_clip_service` guards
-  (internal-IP block + DNS-rebinding + per-redirect-hop re-check).
-- **Body limits:** `EntryCreate.body` ≤ 1,000,000 chars; media ≤ 25 MiB.
 - **PATCH absent-vs-`null`:** an omitted field is left untouched; an explicit `null`
   *clears* a nullable field (e.g. entry title/mood/coordinates). Non-nullable fields
   apply only when sent non-null.
-- **Version parity:** bump all seven sources together with `make bump`, never by hand.
+- **Version parity:** bump all five sources together with `make bump`, never by hand.
 - **Commits:** conventional-commit prefixes (`feat:`, `fix:`, `test:`, `docs:`, …);
   **no** AI co-author trailers; never commit on `main`.
-- **Packaging:** the desktop build excludes `devtools` from release; `snip` needs
-  `libpipewire-0.3-dev` to compile.
 
 ---
 
@@ -961,7 +758,6 @@ cd web && npm run test       # vitest
 cd web && npx playwright test   # e2e (needs backend + vite running)
 
 # ── Build packages ──
-cd desktop && make build          # → deb
 ./scripts/build-web-deb.sh        # → dist/lifelogr-web_<ver>_amd64.deb
 
 # ── Release a new version ──
@@ -969,7 +765,7 @@ make bump V=0.7.2 && make check-version   # bump + verify parity
 git checkout -b release/0.7.2             # main is protected — branch first
 
 # ── Inspect runtime ──
-sqlite3 ~/.local/share/com.lifelogr.desktop/lifelogr.db ".tables"   # desktop data
+sqlite3 ~/.local/share/lifelogr/lifelogr.db ".tables"   # app data
 curl http://127.0.0.1:18765/api/v1/system/egress-report              # privacy audit
 ```
 

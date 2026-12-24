@@ -125,7 +125,7 @@ def build_diary(
         conn.commit()
 
         # Serialize to bytes via a temp file (same mechanism as the exporter —
-        # conn.serialize() isn't available under the frozen pysqlite3 swap).
+        # conn.serialize() isn't available in every sqlite3 build).
         import tempfile
         from pathlib import Path
 

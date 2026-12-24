@@ -3,7 +3,7 @@
  *
  * This is the single source of truth for the bundled frontend: it always
  * matches the .deb version because the build pipeline passes the
- * version from `desktop/src-tauri/Cargo.toml` in. We avoid a stale hardcoded
+ * version from `backend/pyproject.toml` in (scripts/build-web-deb.sh). We avoid a stale hardcoded
  * fallback (which previously showed "0.2.0" forever) and we don't depend on
  * the backend `/settings` round-trip having completed before rendering.
  *

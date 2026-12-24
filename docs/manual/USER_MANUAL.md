@@ -12,10 +12,10 @@
 
 1. [Getting Started](#1-getting-started)
 2. [Interface Overview](#2-interface-overview)
-3. [Desktop vs Web — Which Build Are You In?](#3-desktop-vs-web--which-build-are-you-in)
+3. [How LifeLogr Runs](#3-how-lifelogr-runs)
 4. [Journal Entries](#4-journal-entries)
 5. [Notes Mode](#5-notes-mode)
-6. [Clipping & OCR (Screen-Snip / Web-Clip / Image Upload)](#6-clipping--ocr-screen-snip--web-clip--image-upload)
+6. [Clipping & OCR (Web-Clip / Image Upload)](#6-clipping--ocr-web-clip--image-upload)
 7. [Voice & Video Clips](#7-voice--video-clips)
 8. [Templates](#8-templates)
 9. [Tags](#9-tags)
@@ -41,20 +41,12 @@
 ## 1. Getting Started
 
 ### System requirements
-- **Linux:** Ubuntu 24.04 LTS (or equivalent modern distro), Python 3.11+ (web build only), glibc.
+- **Linux:** Ubuntu 24.04 LTS (or equivalent modern distro), Python 3.11+, glibc.
 - **Optional, for AI/OCR:** [Ollama](https://ollama.com) (text AI), Tesseract (OCR — auto-installed by the `.deb`).
 - A working microphone (for voice clips).
 
-### Install the desktop app (Tauri)
-A native window with everything bundled. **Required if you want screen-snipping.**
-```bash
-sudo dpkg -i LifeLogr_0.30.0_amd64.deb
-sudo apt-get install -f
-```
-Launch **LifeLogr** from your app menu.
-
 ### Install the web app (browser)
-Lighter; the backend serves the app and you use it in a browser tab. The Python
+The backend serves the app and you use it in a browser tab. The Python
 virtualenv is built on your machine during install (needs network).
 ```bash
 sudo dpkg -i lifelogr-web_0.30.0_amd64.deb
@@ -63,8 +55,8 @@ sudo apt-get install -f
 Launch **LifeLogr** from your app menu (or run `lifelogr`). It opens a browser tab on
 a free local port. Stop it with `lifelogr --stop`.
 
-> **Upgrading:** fully **quit** the running app before relaunching (closing the window
-> may leave the old process alive). Web app: `lifelogr --stop`.
+> **Upgrading:** fully **quit** the running app before relaunching (closing the browser
+> tab leaves the old process alive): `lifelogr --stop`.
 
 ### First launch
 1. The sidebar lists the main areas: **Journal, Timeline, Notes, Media, Trash**,
@@ -101,20 +93,12 @@ a free local port. Stop it with `lifelogr --stop`.
 
 ---
 
-## 3. Desktop vs Web — Which Build Are You In?
+## 3. How LifeLogr Runs
 
-| Capability | Desktop (Tauri) | Web (browser) |
-|---|:---:|:---:|
-| Screen-snippet (`Ctrl+Shift+S` / ✂️) | ✅ | ❌ |
-| Web-clip text (🌐) | ✅ | ✅ |
-| OCR | ✅ (auto after a snip) | endpoint exists; no in-app button¹ |
-| Voice & video clips | ✅ | ✅ |
-| All other features (AI, encryption, sync, etc.) | ✅ | ✅ |
-| **Data directory** | `~/.local/share/com.lifelogr.desktop/` | `~/.local/share/lifelogr/` |
-
-¹ The two builds use **separate databases** by default. To share one journal between
-them, point one build at the other's data directory via **Settings → Data → Storage
-location** (and copy the `.secret_key` so encrypted items still decrypt).
+LifeLogr runs as a **web app in your browser**: a local backend on `127.0.0.1`
+serves the app, and your data lives in `~/.local/share/lifelogr/`. (The earlier
+native desktop build — and its screen-snip feature — has been retired.) In this
+manual, "desktop" means the app on your computer, as opposed to the phone app.
 
 ---
 
@@ -217,8 +201,7 @@ Notes are standalone, non-date-bound documents organized into **folders**.
   **New note** and **New notebook** buttons (a note doesn't need a notebook).
 
 ### Embedding media
-- Drag-and-drop, paste, or use the embed (🖼️/🎵/🎬) buttons. In the desktop app you
-  can also drop a file from your file manager (native path import).
+- Drag-and-drop, paste, or use the embed (🖼️/🎵/🎬) buttons.
 - Embedded images and videos are resizable: hover the media and drag the **grip in
   the bottom-right corner** (the current size shows in a small chip). Keyboard:
   focus the grip and use the arrow keys (`Shift` for larger steps). The size is
@@ -266,30 +249,11 @@ search.
 
 ---
 
-## 6. Clipping & OCR (Screen-Snip / Web-Clip / Image Upload)
+## 6. Clipping & OCR (Web-Clip / Image Upload)
 
 Capture content into an entry or note, embed it as a picture, and read its text with OCR.
 
-### Screen snip (Notes, desktop app only)
-1. Open a **non-encrypted note** in Notes mode.
-2. Trigger a snip:
-   - **`Ctrl+Shift+S`** (works from anywhere), or
-   - the **✂️ scissors** button in the formatting toolbar.
-3. The app hides itself and captures the screen. On **Wayland** capture goes
-   through the desktop portal: approve the prompt the first time (GNOME may also
-   ask you to select the region in its own overlay — that image is already cropped).
-   On X11 the whole screen is captured.
-4. If the whole screen was captured, **drag a rectangle** over the region you want
-   and release. (If GNOME's own region UI was used in step 3, just confirm.)
-5. The cropped image is **embedded into the note**, then **OCR runs automatically** and
-   the recognized text is inserted beneath the image in a collapsible `📷 OCR` block —
-   and becomes **searchable**.
-
-> Browsers can't capture your screen, so the snip is **desktop-only**. If
-> `Ctrl+Shift+S` does nothing, another app may have grabbed that key — use the ✂️
-> toolbar button.
-
-### Image uploads (Journal & Notes, both builds)
+### Image uploads (Journal & Notes)
 - Attach an image with the **📎 paperclip** button or **drag-and-drop** it onto the
   editor. The image is **embedded inline in the body** (not parked in a side panel),
   then **OCR runs automatically** and the recognized text is inserted beneath it in a
@@ -299,9 +263,7 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 ### Take a photo (Journal & Notes)
 - Click the **📷 camera** button: in the Journal it sits in the bottom bar next to the
   paperclip; in Notes it's in the Formatting toolbar (and in the phone's format strip).
-- **Desktop & web:** a camera window opens with a live webcam preview (on the desktop
-  app the webcam is read by the local backend through `ffmpeg`, which the `.deb`
-  installs). Press the shutter
+- **Desktop & web:** a camera window opens with a live webcam preview. Press the shutter
   (or **Space**), check the shot, then **Insert photo** or **Retake**. The **3s** toggle
   adds a self-timer; **Switch camera** appears when more than one webcam is connected.
   If the webcam can't be opened, choose **From file** to pick an existing photo.
@@ -313,18 +275,18 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 - Nothing leaves your devices: frames stay in memory, and the webcam turns off as soon
   as the window closes (or after 20 seconds with no preview open).
 
-### Web-clip (both builds)
+### Web-clip
 - Click the **🌐 globe** button and enter a URL.
 - LifeLogr fetches the page **server-side** and inserts its main text as markdown.
 - The fetch is **SSRF-hardened** (internal/loopback addresses are blocked on every
   hop, including redirects).
-- OCR applies to images you snip or upload, not to web-clipped text (it's already text).
+- OCR applies to images you upload, not to web-clipped text (it's already text).
 
 ### OCR requirements & language
 - **Tesseract** must be installed (the `.deb` declares it as a dependency; if missing,
   OCR returns a helpful error with install instructions).
 - The **OCR language** is configurable in **Settings → Appearance** — **English** or
-  **Tamil**. Tamil needs the `tesseract-ocr-tam` data pack (the desktop `.deb` ships
+  **Tamil**. Tamil needs the `tesseract-ocr-tam` data pack (the `.deb` ships
   English; install Tamil separately if you use it). If the selected language's data
   isn't installed, OCR returns a clear error naming the missing pack.
 
@@ -340,7 +302,6 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 > **Note:** LifeLogr records audio and stores it as an attachment. **Speech-to-text
 > transcription is not included** in this release.
 
-On Linux, recording needs GStreamer plugins (the desktop `.deb` depends on them).
 
 ---
 
@@ -464,8 +425,7 @@ Press **`Ctrl+K`** to open the global search palette.
 
 - **Supported:** images (JPG/PNG/GIF/WebP/BMP/TIFF), audio (MP3/WAV/OGG/M4A…), video
   (MP4/WebM/MOV), PDF, CSV, text. Max **25 MB** per file.
-- **Attach** — drag-and-drop, paste, the embed buttons, or (desktop) drop a file from
-  your file manager.
+- **Attach** — drag-and-drop, paste, or the embed buttons.
 - **Gallery (Media mode)** — browse all media across entries; timeline view and
   global-search integration.
 - Images are auto-compressed to WebP for storage; original quality is preserved where
@@ -718,7 +678,7 @@ Open from the sidebar (gear icon). Tabs:
 | **Data** | Storage location & stats; pills for **Import / Export / Backup & Restore / Security / Maintenance / Storage**. Maintenance holds the deduplicate, vacuum, fill-missing-titles and rebuild-index tools plus the startup integrity report (findings appear here ~60 s after boot). Backup & Restore covers local backup download/restore, scheduled backup, and cloud providers (Google Drive, OneDrive, Dropbox, Box, WebDAV, Synology NAS). |
 | **Privacy** | Live data-egress report across all surfaces. |
 | **Dedication** | Memorial/dedication tribute (a full-bleed tribute). |
-| **About** | Version + credits, feature badges, GitHub/license links, update check, release notes (the embedded changelog), and (desktop) **System Setup** to install Ollama/GStreamer. The **Danger Zone** resets the database (requires typing `RESET`). |
+| **About** | Version + credits, feature badges, GitHub/license links, update check, release notes (the embedded changelog). The **Danger Zone** resets the database (requires typing `RESET`). |
 
 ---
 
@@ -735,11 +695,8 @@ Open from the sidebar (gear icon). Tabs:
 
 | Action | Shortcut |
 |---|---|
-| New journal entry (today) | `Ctrl+N` (desktop app; browsers keep it for a new window) |
-| New note | `Ctrl+Shift+N` (desktop app) |
 | Global search palette | `Ctrl+K` (outside a text field) |
 | Inline code (while typing in the editor) | `Ctrl+K` |
-| Screen snip (desktop, in Notes) | `Ctrl+Shift+S` |
 | Save | `Ctrl+S` |
 | Find & replace | `Ctrl+F` |
 | Zen mode (distraction-free) | `Ctrl+.` |
@@ -758,26 +715,14 @@ The full list is also shown in the `Ctrl+/` dialog and **Settings → Appearance
 ## 24. Troubleshooting
 
 **The app didn't change after I upgraded.**
-The old process is still running. Fully quit it (web: `lifelogr --stop`; desktop: quit
-from the app menu) and relaunch.
+The old process is still running. Fully quit it (`lifelogr --stop`) and relaunch.
 
 **OCR says "install tesseract".**
-Run `sudo apt install tesseract-ocr`, or on desktop use **Settings → About → System
-Setup**.
-
-**Screen snip does nothing (desktop).**
-Another app may have grabbed `Ctrl+Shift+S` — use the ✂️ toolbar button. On
-**Wayland**, approve the screen-capture portal prompt. (If you built the app yourself,
-ensure the `snip` Cargo feature was enabled and `libpipewire-0.3-dev` was present at
-build time.)
+Run `sudo apt install tesseract-ocr`.
 
 **AI tools hang or never return.**
 You're likely using a "thinking" model on CPU. In **Settings → AI**, switch to a
 non-thinking model such as `gemma3:4b`. (Or activate a cloud provider.)
-
-**I can't see my journal in the other build (desktop vs web).**
-The two builds use separate data directories by default. Relink via **Settings → Data →
-Storage location** (carry `.secret_key`).
 
 **Voice/video recording doesn't work.**
 Grant microphone permission; on Linux ensure GStreamer plugins are installed
@@ -798,10 +743,7 @@ to restore from a backup, vacuum, run an integrity check, or — as a last resor
 
 Everything is stored locally under one data directory:
 
-| Build | Default data directory |
-|---|---|
-| Desktop (Tauri) | `~/.local/share/com.lifelogr.desktop/` |
-| Web | `~/.local/share/lifelogr/` |
+Default: `~/.local/share/lifelogr/` (change it in **Settings → Data → Storage location**).
 
 Contents:
 ```
@@ -811,8 +753,7 @@ lifelogr.db.boot-bak-* # rotating boot snapshots — auto-restored if the DB cor
 media/            # uploaded images/audio/video
 weather/          # cached weather enrichment data
 backups/          # scheduled local backups
-lifelogr-desktop.log # desktop shell log (desktop build only)
-server.log        # web-app log (web build only)
+server.log        # app log
 ```
 
 **Privacy:** the backend binds to `127.0.0.1` only (no remote access, single-user; an

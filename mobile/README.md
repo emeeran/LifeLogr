@@ -1,8 +1,8 @@
 # LifeLogr mobile (Android)
 
 The Tauri v2 Android app from the [Android build plan](../docs/plans/2026-12-04-android-plan.md) —
-one SPA, three runtimes: the same `web/` Vue app runs in the browser
-(HTTP), the desktop shell (Tauri + FastAPI sidecar), and here in the Android
+one SPA, two runtimes: the same `web/` Vue app runs in the browser
+(HTTP, against the backend on the computer — "the desktop" below) and here in the Android
 shell against the **on-device Rust store**.
 
 ## Layout
