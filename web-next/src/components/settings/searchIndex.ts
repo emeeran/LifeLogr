@@ -318,17 +318,6 @@ export const SEARCH_INDEX: SearchEntry[] = [
   },
   {
     tab: 'about',
-    label: 'System setup',
-    keywords: [
-      'system setup',
-      'dependencies',
-      'ollama install',
-      'gstreamer',
-      'audio recording',
-    ],
-  },
-  {
-    tab: 'about',
     label: 'Reset database',
     keywords: [
       'reset',

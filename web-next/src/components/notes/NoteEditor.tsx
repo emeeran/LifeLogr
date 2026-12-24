@@ -16,6 +16,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type Ref,
+  useEffect,
 } from 'react'
 import {
   AlertCircle,
@@ -251,6 +252,16 @@ export default function NoteEditor({
   const textarea = useRef<HTMLTextAreaElement>(null)
   const buffer = { body: bodyRef, setBody, textarea }
   const core = useRichTextEditor({ ...buffer, onSave: () => void saveNow() })
+
+  // The native event, not React's onSelect: that one stays silent while the
+  // textarea is unfocused, but text inserted under the preview selects itself
+  // and the cached range must follow it. No dependency list: the textarea
+  // remounts when the note locks, unlocks or switches to preview.
+  useEffect(() => {
+    const el = textarea.current
+    el?.addEventListener('select', core.cacheSelection)
+    return () => el?.removeEventListener('select', core.cacheSelection)
+  })
   // Notes' embed / emoji / paste insert at the selection via the core.
   const { applyToSelection: applyText, resetHistory } = core
 
@@ -1163,7 +1174,6 @@ export default function NoteEditor({
               onKeyDownCapture={onEditorKeyDownCapture}
               onKeyUp={core.cacheSelection}
               onMouseUp={core.cacheSelection}
-              onSelect={core.cacheSelection}
               onFocus={core.clearSelCache}
               onBlur={onEditorBlur}
               onPaste={onPaste}
