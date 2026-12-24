@@ -1,0 +1,34 @@
+.whats-new-dialog .changelog h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0 0 0.4rem;
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.whats-new-dialog .changelog h3 {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0.7rem 0 0.3rem;
+}
+.whats-new-dialog .changelog ul {
+  margin: 0.25rem 0 0.5rem 1.1rem;
+  list-style: disc;
+}
+.whats-new-dialog .changelog li {
+  margin: 0.15rem 0;
+  line-height: 1.45;
+}
+.whats-new-dialog .changelog a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+.whats-new-fade-enter-active,
+.whats-new-fade-leave-active {
+  transition: opacity 0.2s;
+}
+.whats-new-fade-enter-from,
+.whats-new-fade-leave-to {
+  opacity: 0;
+}
