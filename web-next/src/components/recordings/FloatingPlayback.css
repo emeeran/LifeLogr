@@ -1,0 +1,9 @@
+.player-pop-enter-active,
+.player-pop-leave-active {
+  transition: all 0.2s ease;
+}
+.player-pop-enter-from,
+.player-pop-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+}
