@@ -145,10 +145,18 @@ export default function CalendarGrid() {
     const [y, m] = dateStr.split('-').map(Number)
     cal.setYear(y)
     cal.setMonth(m)
-    await useEntriesStore.getState().fetchCalendarMonth(y, m)
-    const dayEntries = useEntriesStore
-      .getState()
-      .calendarEntries.filter((e) => e.entry_date === dateStr)
+    // Asked for directly, not read from the shared month list: moving the grid
+    // starts its own fetch of that list, and whichever request loses the race
+    // leaves it stale, which would look like "no entry on that day".
+    let dayEntries: CalendarEntryResponse[]
+    try {
+      dayEntries = (await entriesApi.calendarMonth(y, m)).filter((e) => e.entry_date === dateStr)
+    } catch (e: unknown) {
+      console.warn('[CalendarGrid] go-to-date lookup failed:', e)
+      // Unknown is not "none": starting a draft could duplicate that day's entry.
+      useToastStore.getState().error("Couldn't check that day's entries — try again.")
+      return
+    }
     if (dayEntries.length === 1) {
       useUiStore.getState().requestEdit(dayEntries[0].id)
     } else if (dayEntries.length > 1) {

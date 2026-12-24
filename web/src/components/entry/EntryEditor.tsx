@@ -852,7 +852,11 @@ export default function EntryEditor({ ref, onLiveChange }: EntryEditorProps) {
   // audio as HTML tags — the preview allowlist renders both), instead of becoming
   // side-panel attachments. Encrypted entries fall back to attachments.
   const { embedFile } = useInlineMediaEmbed<MediaResponse>({
-    applyText: applyToSelection,
+    // Caret after the embed, so the next file lands beside it, not on top of it.
+    applyText: (markdown) => {
+      applyToSelection(markdown)
+      core.collapseSelection()
+    },
     upload: (file) => mediaApi.upload(editingId()!, file),
     fileUrl: mediaFileUrl,
     runOcr: runEntryOcr,
@@ -1348,6 +1352,9 @@ export default function EntryEditor({ ref, onLiveChange }: EntryEditorProps) {
           <ConfirmDialog
             title="Recover unsaved changes?"
             message={`Unsaved changes from ${new Date(pendingDraft.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — restore them?`}
+            confirmLabel="Restore"
+            cancelLabel="Discard"
+            tone="primary"
             onConfirm={restoreDraft}
             onCancel={discardDraft}
           />

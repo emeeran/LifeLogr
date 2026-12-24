@@ -639,7 +639,11 @@ export default function NoteEditor({
     }
   }
   const { embedFile } = useInlineMediaEmbed<NoteMediaResponse>({
-    applyText,
+    // Caret after the embed, so the next file lands beside it, not on top of it.
+    applyText: (markdown) => {
+      applyText(markdown)
+      core.collapseSelection()
+    },
     upload: (file) => notesApi.uploadMedia(note.id, file),
     fileUrl: (media) => portableMediaUrl(media.uuid) ?? notesApi.mediaFileUrl(note.id, media.id),
     runOcr,
@@ -1364,6 +1368,9 @@ export default function NoteEditor({
         <ConfirmDialog
           title="Recover unsaved changes?"
           message={draftPrompt}
+          confirmLabel="Restore"
+          cancelLabel="Discard"
+          tone="primary"
           onConfirm={drafts.restore}
           onCancel={drafts.discard}
         />

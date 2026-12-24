@@ -94,7 +94,12 @@ export function useEntryDraft(buffers: {
       return
     }
     const stored = readDrafts()[draftId()]
-    setPendingDraft(stored && (stored.title || stored.body) && isUnsaved() ? stored : null)
+    // Against the stored draft, not the buffers: those were just loaded, so
+    // they always equal the baseline.
+    const differs =
+      !!stored &&
+      (stored.title !== baseline.current.title || stored.body !== baseline.current.body)
+    setPendingDraft(stored && (stored.title || stored.body) && differs ? stored : null)
   })
 
   const discardDraft = useStableCallback(() => {
