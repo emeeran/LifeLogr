@@ -5,7 +5,13 @@ PYTHON  := $(BACKEND)/.venv/bin/python
 UV      := uv
 FE      := web
 
-.PHONY: help setup test lint fe-test fe-typecheck fe-lint fe-build check run clean bump check-version docs-check
+# The Go server (groot-go). groot.mk brings go-build, go-test, go-vet and the
+# groot-* sync targets. Its `web` target expects pnpm; this UI uses npm, so
+# build the UI with `make fe-build` (or `make build` for UI + binary).
+APP := lifelogr
+include groot.mk
+
+.PHONY: build go-check help setup test lint fe-test fe-typecheck fe-lint fe-build check run clean bump check-version docs-check
 
 help:
 	@echo ""
@@ -18,7 +24,9 @@ help:
 	@echo "  make fe-typecheck Frontend vue-tsc build check"
 	@echo "  make fe-lint      Frontend ESLint (if installed)"
 	@echo "  make fe-build     Frontend production build"
-	@echo "  make check        Everything CI runs (backend + frontend)"
+	@echo "  make go-check     Vet and test the Go server"
+	@echo "  make build        Build the UI, then the Go binary into bin/"
+	@echo "  make check        Everything CI runs (backend + frontend + Go)"
 	@echo "  make run          Start dev server"
 	@echo "  make bump V=x    Bump version in all 5 places"
 	@echo "  make check-version  Verify all 5 version sources match"
@@ -60,7 +68,11 @@ fe-build:
 	cd $(FE) && npm run build
 
 # Mirrors .github/workflows/ci.yml so `make check` is the pre-push gate.
-check: lint test fe-typecheck fe-test fe-lint
+check: lint test fe-typecheck fe-test fe-lint go-check
+
+go-check: go-vet go-test
+
+build: fe-build go-build
 
 run:
 	cd $(BACKEND) && $(UV) run uvicorn app.main:app --reload --port 8000

@@ -12,6 +12,21 @@
 > plus a Tauri Android phone app (`mobile/`) that syncs with it over the LAN.
 > (The Tauri desktop shell and its PyInstaller sidecar were removed.)
 
+## Go server (groot-go) — port in progress
+- The backend is moving from Python to Go on groot-go, route by route:
+  read `docs/MIGRATION.md` before touching `app/`, `cmd/` or a Python route.
+  `app/` + `cmd/lifelogr/` are ours; `groot/`, `.groot/`, `groot.mk`,
+  `docs/groot/` and `web/embed.go` are synced from groot-go — fix bugs there,
+  then `make groot-upstream`; never import `app/` from `groot/`.
+- The Go binary embeds `web/dist`, answers ported `/api/v1` routes from the
+  same `lifelogr.db`, and forwards the rest to the Python backend. Ported
+  routes keep the Python wire format (bare JSON, `{"detail": …}`), and Python
+  still owns the schema.
+- Go tests call the real handler against a real SQLite file with the real
+  schema (`app/testdata/schema.sql`); expected values are literals. Standard
+  library first: a new Go dependency needs a reason in the PR.
+- `make go-check` vets and tests Go; `make build` builds the UI and `bin/lifelogr`.
+
 ## Conventions
 - All secrets go in `backend/.env` — never hardcode, never commit it.
 - Python packaging is `uv` only, never pip: `uv add <pkg>` to add dependencies; `uv run pytest` to run tests.

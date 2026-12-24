@@ -169,6 +169,14 @@ you use it.
 
 ---
 
+## 🚚 Go server (in progress)
+
+The backend is being ported from Python to Go on
+[groot-go](https://github.com/AshikNesin/groot-go). `make build` produces
+`bin/lifelogr`, one binary with the UI embedded; it answers the routes already
+ported and forwards the rest to the Python backend, so both run side by side
+until the port is done. Status and rules: [docs/MIGRATION.md](docs/MIGRATION.md).
+
 ## 🔧 Development
 
 ```bash

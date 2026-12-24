@@ -65,6 +65,22 @@ jobs:
           path: backend/coverage.xml
           retention-days: 7
 
+  # The Go server (groot-go): the front door that is taking over from the
+  # Python backend route by route (docs/MIGRATION.md).
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./... && go vet ./.groot
+      - name: Test
+        run: go test ./... && go test ./.groot
+      - name: Build
+        run: CGO_ENABLED=0 go build ./cmd/lifelogr
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

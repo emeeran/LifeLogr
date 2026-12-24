@@ -98,3 +98,12 @@ mobile/target/
 
 # Command Code local taste/memory (agent tooling, not product)
 .commandcode/
+
+# Go server (groot-go layout)
+/bin/
+.groot/sync-report.json
+# The built UI is embedded by go:embed; .gitkeep keeps the directory present
+# so `go build` works before the UI is built.
+!web/dist/
+web/dist/*
+!web/dist/.gitkeep

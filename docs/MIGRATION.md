@@ -1,0 +1,97 @@
+# Moving LifeLogr onto groot-go
+
+LifeLogr's server is being ported from Python (FastAPI, `backend/`) to Go on
+[groot-go](https://github.com/AshikNesin/groot-go), one area at a time. The
+Vue UI in `web/` stays as it is and is embedded in the Go binary. The Android
+app moves to its own repository on
+[groot-mobile-app](https://github.com/AshikNesin/groot-mobile-app).
+
+The app keeps working throughout: nothing in `backend/` is deleted until its
+Go replacement answers the same requests the same way.
+
+## How the two servers run together
+
+```
+browser ──► lifelogr (Go, BIND_PORT)
+              ├─ UI               web/dist, embedded in the binary
+              ├─ ported routes    answered in Go from DATA_DIR/lifelogr.db
+              └─ everything else  forwarded to the Python backend
+                                  (LIFELOGR_LEGACY_URL, default 127.0.0.1:18765)
+```
+
+- Both processes open the same SQLite file (WAL). **Python owns the schema**
+  until the port is done: add columns and indexes in
+  `backend/app/core/database.py:_migrate_schema`, not in Go.
+- Ported routes keep the Python API's wire format (bare JSON, `{"detail": …}`
+  errors), not groot's `{success, data}` envelope. The UI and the phone sync
+  depend on it.
+- The loopback `Host` check and the optional `API_TOKEN` are enforced in Go
+  for every request (`app/guard.go`).
+
+## Layout
+
+| Path | What | Owner |
+| --- | --- | --- |
+| `app/`, `cmd/lifelogr/` | LifeLogr's Go server | this repo |
+| `groot/`, `.groot/`, `groot.mk`, `docs/groot/`, `web/embed.go` | groot-go's kit and sync tool | groot-go (`make groot-sync`) |
+| `web/` | the Vue UI | this repo |
+| `backend/` | the Python backend, shrinking as routes are ported | this repo |
+| `mobile/` | the Tauri phone app, until the native Android app replaces it | this repo |
+
+groot's React UI (`web/vendor/groot`) is not used and is excluded from sync
+in `.groot/boilerplate-sync.json`.
+
+## Porting a route
+
+1. Write the handler in `app/` and register it through `routes` (see
+   `app/tags.go`). Registering it is what stops it being forwarded.
+2. Test it in `app/app_test.go` against `app/testdata/schema.sql`, the real
+   schema dumped from the Python models
+   (`cd backend && PYTHONPATH=. uv run python ../scripts/dump_schema.py ../app/testdata/schema.sql`).
+3. Compare with Python on one database: run both servers on the same
+   `LIFELOGR_DATA_DIR` and diff the responses byte for byte, including the
+   error bodies.
+4. Only then delete the Python route, its service code and its tests.
+
+## Progress
+
+177 routes under `/api/v1` at the start. Ported so far: 2.
+
+| Area | Routes | Status |
+| --- | --- | --- |
+| tags | 8 | `GET /tags`, `GET /tags/tree` ported; writes still Python |
+| templates, context, search, jobs, system | 15 | not started (small, read-mostly: next) |
+| entries | 30 | not started |
+| notes | 36 | not started |
+| media, recordings, camera | 22 | not started |
+| settings, encryption | 13 | not started |
+| export | 2 | not started |
+| ai | 16 | not started (use `groot/ai`) |
+| backup | 20 | not started |
+| sync | 14 | not started (last: the phone depends on it) |
+
+Not routes, but also to port: boot safety (snapshot, integrity check,
+quarantine), the inline migrations, the FTS5 index, the daily jobs (use
+`groot/jobs`) and the phone sync listener.
+
+## Things that need care
+
+- **Encryption** (`encryption_service.py`, `media_crypto.py`, sync crypto):
+  Go must read and write the exact bytes Python does. The vectors in
+  `mobile/src-tauri/core/tests/sync_roundtrip.rs` pin them; reuse them as Go
+  tests before porting any route that touches ciphertext.
+- **Native libraries Python uses** have no standard-library twin: Tesseract
+  OCR (call the `tesseract` binary), PDF export (`fpdf2`), image thumbnails
+  (`Pillow`), microphone capture (`sounddevice`). Each needs a decision
+  (shell out, add a Go dependency, or drop) when its area is reached.
+- **Timestamps**: Python stores SQLAlchemy `DATETIME` text; groot stores Unix
+  milliseconds. Ported routes read and write the existing text format.
+- **groot's auth, passkeys, MCP and storage** are not wired: LifeLogr is
+  single-user on the loopback and its UI has no sign-in page.
+
+## When the port is complete
+
+Delete `backend/`, move the schema into numbered migrations under
+`app/migrations` (starting with a baseline that adopts an existing
+database), drop the forwarding in `app/legacy.go`, and replace the Python
+`.deb` and Docker image with ones built from the single Go binary.
