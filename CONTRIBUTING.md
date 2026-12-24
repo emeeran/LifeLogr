@@ -18,7 +18,7 @@ Prerequisites: **Python 3.11+**, **Node 20+**, and
 
 ```bash
 make run                        # backend (uvicorn, :8000)
-cd frontend && npm run dev      # Vite dev server (:5173, proxies /api)
+cd web && npm run dev      # Vite dev server (:5173, proxies /api)
 ```
 
 ## Before you push — the check gate
@@ -32,7 +32,7 @@ Two further gates CI enforces separately:
 
 ```bash
 make check-version   # the seven version sources agree
-make docs-check      # doc version strings match frontend/package.json
+make docs-check      # doc version strings match web/package.json
 ```
 
 ## Branch & PR conventions
@@ -49,7 +49,7 @@ make docs-check      # doc version strings match frontend/package.json
 - Backend: pytest (`backend/tests/{unit,integration}`), mypy strict, ruff;
   coverage is gated at 78 %.
 - Frontend: Vitest unit tests next to the code (`src/**/*.test.ts`), the
-  `vue-tsc -b` typecheck, and Playwright e2e (`frontend/tests/`).
+  `vue-tsc -b` typecheck, and Playwright e2e (`web/tests/`).
 - Docs count too: keep `CHANGELOG.md` and the manuals in step with behaviour
   changes, and keep version strings matching (`make docs-check`).
 

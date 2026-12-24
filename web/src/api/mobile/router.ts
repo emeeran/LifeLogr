@@ -8,7 +8,7 @@
 //
 // Contract: handlers receive (params, query, body) and return the same JSON
 // shape the desktop FastAPI endpoint would — no mobile-specific response
-// types, so `frontend/src/types` stays single-sourced.
+// types, so `web/src/types` stays single-sourced.
 
 import { invoke } from '@tauri-apps/api/core'
 import { ApiError, type RequestOptions } from '../client'

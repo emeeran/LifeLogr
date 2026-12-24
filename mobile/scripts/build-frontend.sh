@@ -2,7 +2,7 @@
 # Mobile frontend build — Tauri's beforeBuildCommand/beforeDevCommand.
 #
 # Stamps VITE_APP_PLATFORM=mobile (the SPA's third runtime switch in
-# frontend/src/utils/runtime.ts: the invoke() store adapter instead of HTTP)
+# web/src/utils/runtime.ts: the invoke() store adapter instead of HTTP)
 # and VITE_APP_VERSION from tauri.conf.json, then runs the same vite build
 # with the mobile bundle target (es2020/chrome90 — Android 11 devices often
 # still run a Chromium 83-90 System WebView, and es2022 is a parse error
@@ -18,7 +18,7 @@ VER="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$MOBILE_DIR/src-tauri/tauri.
 MODE="${1:-build}"
 
 echo "Building mobile frontend (VITE_APP_PLATFORM=mobile, VITE_APP_VERSION=$VER, mode=$MODE)"
-cd "$MOBILE_DIR/../frontend"
+cd "$MOBILE_DIR/../web"
 
 if [ "$MODE" = "--dev" ]; then
   # Dev server for `tauri android dev`. Loopback-only: a USB device reaches

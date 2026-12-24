@@ -7,7 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
  *
  * The tab bodies are mocked (not just stubbed): AboutTab statically imports
  * `CHANGELOG.md?raw` (via utils/changelogRaw), which lives outside the vitest project
- * root (frontend/) so the vitest module runner refuses to transform it
+ * root (web/) so the vitest module runner refuses to transform it
  * ("Denied ID …/CHANGELOG.md?raw"). The dev server and `vite build` both serve
  * it fine — this is a test-infrastructure limit, not an app bug — so the tabs
  * are replaced at the module graph level. What's under test is SettingsView's

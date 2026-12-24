@@ -3,7 +3,7 @@ SHELL := /bin/bash
 BACKEND := backend
 PYTHON  := $(BACKEND)/.venv/bin/python
 UV      := uv
-FE      := frontend
+FE      := web
 
 .PHONY: help setup test lint fe-test fe-typecheck fe-lint fe-build check run clean bump check-version docs-check
 
@@ -30,16 +30,16 @@ setup:
 	cd $(BACKEND) && $(UV) sync --frozen
 	cd $(FE) && npm ci
 
-# The SPA catch-all tests need frontend/dist to exist — CI stubs a minimal
+# The SPA catch-all tests need web/dist to exist — CI stubs a minimal
 # dist in the backend job (see "Stub frontend dist for SPA tests" in
 # .github/workflows/ci.yml), so mirror the exact same stub here before pytest.
 # Guarded on index.html: idempotent, and a real `make fe-build` dist is never
 # clobbered.
 test:
 	cd $(BACKEND) && \
-	  if [ ! -f ../frontend/dist/index.html ]; then \
-	    mkdir -p ../frontend/dist/assets; \
-	    printf '<!doctype html><html></html>' > ../frontend/dist/index.html; \
+	  if [ ! -f ../web/dist/index.html ]; then \
+	    mkdir -p ../web/dist/assets; \
+	    printf '<!doctype html><html></html>' > ../web/dist/index.html; \
 	  fi && \
 	  $(UV) run pytest tests/ -v --tb=short
 
@@ -52,9 +52,9 @@ fe-test:
 fe-typecheck:
 	cd $(FE) && ./node_modules/.bin/vue-tsc -b
 
-# Mirrors frontend/package.json's `lint` script (and CI): lint src AND tests.
+# Mirrors web/package.json's `lint` script (and CI): lint src AND tests.
 fe-lint:
-	cd $(FE) && if [ -x ./node_modules/.bin/eslint ]; then ./node_modules/.bin/eslint src tests; else echo "eslint not installed — run: cd frontend && npm install -D eslint eslint-plugin-vue"; fi
+	cd $(FE) && if [ -x ./node_modules/.bin/eslint ]; then ./node_modules/.bin/eslint src tests; else echo "eslint not installed — run: cd web && npm install -D eslint eslint-plugin-vue"; fi
 
 fe-build:
 	cd $(FE) && npm run build
@@ -73,8 +73,8 @@ clean:
 bump:
 	@if [ -z "$(V)" ]; then echo "Usage: make bump V=0.3.0"; exit 1; fi
 	@echo "Bumping version to $(V) in 7 places..."
-	@# 0. frontend/package.json
-	sed -i 's/"version": "[0-9.]*"/"version": "$(V)"/' frontend/package.json
+	@# 0. web/package.json
+	sed -i 's/"version": "[0-9.]*"/"version": "$(V)"/' web/package.json
 	@# 1. backend/pyproject.toml
 	sed -i 's/^version = ".*"/version = "$(V)"/' backend/pyproject.toml
 	@# 2. backend/app/core/config.py (APP_VERSION)
@@ -95,7 +95,7 @@ check-version:
 	@python3 scripts/check_version.py
 
 # Version strings in user-facing docs must match the release version
-# (frontend/package.json is the source of truth). Checks the three places docs
+# (web/package.json is the source of truth). Checks the three places docs
 # name a version: artifact filenames (LifeLogr_<v>_…, lifelogr-web_<v>_…),
 # doc headers (*Version <v>* / README's `v<v>` badge), and the APP_VERSION row
 # in ARCHITECTURE.md's config table. Example commands in docs (e.g.
@@ -105,10 +105,10 @@ DOC_FILES := README.md docs/ARCHITECTURE.md \
 DOC_VERSION_RE := (LifeLogr|lifelogr-web)_[0-9]+\.[0-9]+\.[0-9]+_|\*Version [0-9]+\.[0-9]+\.[0-9]+|^`v[0-9]+\.[0-9]+\.[0-9]+`|APP_VERSION` \| `[0-9]+\.[0-9]+\.[0-9]+
 
 docs-check:
-	@CURRENT="$$(node -p "require('./frontend/package.json').version" 2>/dev/null)"; \
-	[ -n "$$CURRENT" ] || CURRENT="$$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' frontend/package.json | head -n1)"; \
+	@CURRENT="$$(node -p "require('./web/package.json').version" 2>/dev/null)"; \
+	[ -n "$$CURRENT" ] || CURRENT="$$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' web/package.json | head -n1)"; \
 	if [ -z "$$CURRENT" ]; then \
-	  echo "docs-check: cannot read version from frontend/package.json" >&2; exit 1; fi; \
+	  echo "docs-check: cannot read version from web/package.json" >&2; exit 1; fi; \
 	STALE="$$(grep -hoE '$(DOC_VERSION_RE)' $(DOC_FILES) \
 	  | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u | grep -vx "$$CURRENT" || true)"; \
 	if [ -n "$$STALE" ]; then \

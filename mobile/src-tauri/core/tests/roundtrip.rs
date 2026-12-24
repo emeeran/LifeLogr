@@ -5,7 +5,7 @@
 //!   the index in step with soft delete/restore — the plan's biggest
 //!   pre-Phase-C risk, retired here.
 //! * B3 — a command round-trip through `dispatch` with the exact argument
-//!   objects `frontend/src/api/mobile/router.ts` sends, returning the
+//!   objects `web/src/api/mobile/router.ts` sends, returning the
 //!   desktop FastAPI response shapes.
 
 use lifelogr_mobile_core::commands::dispatch;

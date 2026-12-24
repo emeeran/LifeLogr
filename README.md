@@ -76,7 +76,7 @@ the AI tab. The default stays local.
 
 ```
 backend/    FastAPI (async) + SQLAlchemy 2.x + SQLite (WAL) + FTS5/embeddings
-frontend/   Vue 3 SPA · Vite · TypeScript · Pinia · TailwindCSS v4
+web/   Vue 3 SPA · Vite · TypeScript · Pinia · TailwindCSS v4
 desktop/    Tauri v2 (Rust) shell + PyInstaller-bundled backend sidecar
 scripts/    build-web-deb.sh  → browser-served package
 ```
@@ -135,7 +135,7 @@ cd backend && uv sync
 uv run uvicorn app.main:app --reload --port 8000
 
 # frontend (another terminal)
-cd frontend && npm install
+cd web && npm install
 npm run dev          # → http://localhost:5173
 ```
 

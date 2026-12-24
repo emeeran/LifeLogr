@@ -76,12 +76,12 @@ decision flows from a small set of principles:
 
 | Runtime | Frontend served by | Backend launched by | Default data dir |
 |---|---|---|---|
-| **Desktop (Tauri)** | Tauri webview loads `frontend/dist` | Tauri spawns the PyInstaller sidecar `lifelogr-backend` (port **18765**) | `~/.local/share/com.lifelogr.desktop/` |
-| **Web (`.deb`)** | Backend serves `frontend/dist` as static files | On-demand launcher picks a free port (prefers **18765** for OAuth), runs `uvicorn` as the desktop user | `~/.local/share/lifelogr/` |
+| **Desktop (Tauri)** | Tauri webview loads `web/dist` | Tauri spawns the PyInstaller sidecar `lifelogr-backend` (port **18765**) | `~/.local/share/com.lifelogr.desktop/` |
+| **Web (`.deb`)** | Backend serves `web/dist` as static files | On-demand launcher picks a free port (prefers **18765** for OAuth), runs `uvicorn` as the desktop user | `~/.local/share/lifelogr/` |
 | **Dev (from source)** | Vite dev server on `:5173` (proxies `/api` to backend) | `uv run uvicorn app.main:app --reload --port 8000` | `~/.local/share/lifelogr/` |
 
 The frontend auto-detects which runtime it's in via `__TAURI_INTERNALS__`
-(`frontend/src/api/client.ts`): in Tauri it talks to `http://127.0.0.1:18765`; in
+(`web/src/api/client.ts`): in Tauri it talks to `http://127.0.0.1:18765`; in
 dev/web it uses relative URLs (served/proxied by the same origin).
 
 ---
@@ -101,7 +101,7 @@ lifelogr/                    # repo root (github.com/emeeran/LifeLogr)
 │   ├── tests/{unit,integration}/
 │   ├── .env.example         # documented env defaults
 │   └── pyproject.toml       # deps, ruff, mypy(strict), pytest, coverage gate
-├── frontend/                # Vue 3 SPA
+├── web/                # Vue 3 SPA
 │   ├── src/
 │   │   ├── api/             # shared fetch client + one module per domain
 │   │   ├── stores/          # Pinia stores
@@ -163,7 +163,7 @@ qualified-column bug in FTS5 (`entries.title`) that previously forced the packag
 to **skip FTS entirely**. The swap only triggers when `sys.frozen` is set.
 
 All routers mount under `/api/v1`; a catch-all serves the built SPA from
-`frontend/dist/` when present (`index.html` no-cache, hashed assets immutable).
+`web/dist/` when present (`index.html` no-cache, hashed assets immutable).
 
 ### 4.2 Configuration (`app/core/config.py`)
 
@@ -601,7 +601,7 @@ snip-wayland = ["dep:ashpd", "dep:url"] # Wayland portal capture
 > ships in a release build** of the app. The original README's
 > `default = ["devtools","snip"]` was a documentation error — corrected.
 
-`tauri.conf.json` points the webview at `../../frontend/dist` (dev URL `:5173`), and
+`tauri.conf.json` points the webview at `../../web/dist` (dev URL `:5173`), and
 declares the backend as an **external binary** `lifelogr-backend`.
 
 ### 6.2 The backend sidecar
@@ -787,7 +787,7 @@ the override file and moves the directory (carrying `.secret_key`).
 2. `backend/app/core/config.py` (`APP_VERSION`)
 3. `desktop/src-tauri/Cargo.toml`
 4. `desktop/src-tauri/tauri.conf.json`
-5. `frontend/package.json`
+5. `web/package.json`
 6. `mobile/src-tauri/Cargo.toml`
 7. `mobile/src-tauri/tauri.conf.json` (drives the Android APK's `versionName`/`versionCode`)
 
@@ -867,9 +867,9 @@ forward works — keep the compose loopback binding.*
 | Backend integration | `pytest` + `httpx` | `backend/tests/integration/` |
 | Coverage gate | `coverage`, `fail_under = 78` | `backend/pyproject.toml` |
 | Backend types/lint | **mypy strict**, **ruff** (`line-length=100`, `py311`) | `backend/pyproject.toml` |
-| Frontend unit | **vitest** (`happy-dom`, `src/**/*.test.ts`) | `frontend/src/**/*.test.ts` |
-| Frontend types | `vue-tsc -b` | `frontend/package.json` |
-| E2E | **Playwright** (baseURL `127.0.0.1:5173`) | `frontend/tests/*.spec.ts` |
+| Frontend unit | **vitest** (`happy-dom`, `src/**/*.test.ts`) | `web/src/**/*.test.ts` |
+| Frontend types | `vue-tsc -b` | `web/package.json` |
+| E2E | **Playwright** (baseURL `127.0.0.1:5173`) | `web/tests/*.spec.ts` |
 
 The backend suite covers the high-risk surfaces called out in the changelog: backup
 restore path-traversal, FTS restore/encrypt triggers, OAuth token-refresh contracts,
@@ -892,7 +892,7 @@ math. A security review is recommended before merging any new networked endpoint
 
 - **Registry tool** (plain-text result): add a prompt builder to
   `app/services/ai_tool_registry.py`, then a one-line entry `{ id, label, icon,
-  endpoint: "/ai/tool/<id>", resultField }` to `frontend/src/composables/aiToolRegistry.ts`.
+  endpoint: "/ai/tool/<id>", resultField }` to `web/src/composables/aiToolRegistry.ts`.
 - **Bespoke tool** (custom response shape): add a route in `routers/ai.py`, a method in
   `services/ollama_service.py` / `ai_provider_service.py`, and a schema in `schemas/ai.py`.
 
@@ -952,13 +952,13 @@ make setup                       # backend uv sync + frontend npm install
 
 # ── Run locally (two terminals) ──
 cd backend && uv run uvicorn app.main:app --reload --port 8000
-cd frontend && npm run dev        # → http://localhost:5173 (proxies /api → :8000)
+cd web && npm run dev        # → http://localhost:5173 (proxies /api → :8000)
 
 # ── Quality gates ──
 make test                         # backend pytest
 make lint                         # ruff + mypy (strict)
-cd frontend && npm run test       # vitest
-cd frontend && npx playwright test   # e2e (needs backend + vite running)
+cd web && npm run test       # vitest
+cd web && npx playwright test   # e2e (needs backend + vite running)
 
 # ── Build packages ──
 cd desktop && make build          # → deb

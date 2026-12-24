@@ -1,6 +1,6 @@
 # Frontend conventions
 
-Loaded when working under `frontend/`. Project-wide rules stay in the root `AGENTS.md`.
+Loaded when working under `web/`. Project-wide rules stay in the root `AGENTS.md`.
 
 - **Notes autosave** (debounced, `lifelogr-autosave-interval`; toggle
   `lifelogr-notes-autosave`, default on). Hosts call the editor's `flush()` before

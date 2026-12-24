@@ -20,7 +20,7 @@
 #   /opt/lifelogr/bin/lifelogr-setup     venv-build helper (re-runnable)
 #   /opt/lifelogr/bin/lifelogr           desktop launcher (free port + browser)
 #   /opt/lifelogr/backend/{app,requirements.txt,uv.lock,pyproject.toml}
-#   /opt/lifelogr/frontend/dist          built SPA (served as static files)
+#   /opt/lifelogr/web/dist          built SPA (served as static files)
 #   /opt/lifelogr/assets                 logos
 #   /usr/share/applications/LifeLogr.desktop      app-menu entry
 #   /usr/share/applications/LifeLogr-stop.desktop stop entry
@@ -56,18 +56,18 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" \
          "$STAGE$INSTALL_DIR/bin" \
          "$STAGE$INSTALL_DIR/backend" \
-         "$STAGE$INSTALL_DIR/frontend" \
+         "$STAGE$INSTALL_DIR/web" \
          "$STAGE$INSTALL_DIR/assets" \
          "$STAGE/usr/share/applications"
 
 # ── 1. Build frontend ─────────────────────────────────────────────────────
 echo "[1/4] Building frontend..."
-cd "$ROOT/frontend"
+cd "$ROOT/web"
 npm ci --quiet
 # Inject the version at build time so the About tab matches the bundle without
-# waiting on a backend /settings round-trip (see frontend/src/version.ts).
+# waiting on a backend /settings round-trip (see web/src/version.ts).
 VITE_APP_VERSION="$VERSION" npm run build
-echo "  → frontend/dist/ ($(du -sh dist/ | cut -f1))"
+echo "  → web/dist/ ($(du -sh dist/ | cut -f1))"
 
 # ── 2. Export locked requirements + stage the bundled uv binary ───────────
 echo "[2/4] Exporting locked requirements + staging uv..."
@@ -87,8 +87,8 @@ cp -r "$ROOT/backend/app"            "$STAGE$INSTALL_DIR/backend/"
 cp    "$ROOT/backend/pyproject.toml" "$STAGE$INSTALL_DIR/backend/"
 cp    "$ROOT/backend/uv.lock"        "$STAGE$INSTALL_DIR/backend/"
 
-# Built frontend (copy the dist/ dir itself — main.py serves frontend/dist) + assets
-cp -r "$ROOT/frontend/dist"          "$STAGE$INSTALL_DIR/frontend/"
+# Built frontend (copy the dist/ dir itself — main.py serves web/dist) + assets
+cp -r "$ROOT/web/dist"          "$STAGE$INSTALL_DIR/web/"
 cp -r "$ROOT/assets/."               "$STAGE$INSTALL_DIR/assets/"
 
 # ── venv-build helper (re-runnable; called by postinst) ───────────────────

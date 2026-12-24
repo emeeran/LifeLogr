@@ -1,7 +1,7 @@
 # LifeLogr mobile (Android)
 
 The Tauri v2 Android app from the [Android build plan](../docs/plans/2026-12-04-android-plan.md) —
-one SPA, three runtimes: the same `frontend/` Vue app runs in the browser
+one SPA, three runtimes: the same `web/` Vue app runs in the browser
 (HTTP), the desktop shell (Tauri + FastAPI sidecar), and here in the Android
 shell against the **on-device Rust store**.
 
@@ -29,9 +29,9 @@ The **core** owns everything: the schema is `include_str!`-ed from
 compares that file against the desktop ORM), the commands return the desktop
 FastAPI JSON shapes verbatim so the SPA's stores render them unchanged, and
 errors serialize as `{ status, detail }` which
-`frontend/src/api/mobile/errors.ts` maps onto `ApiError`. The **shell** is a
+`web/src/api/mobile/errors.ts` maps onto `ApiError`. The **shell** is a
 thin layer: one typed wrapper per command in
-`frontend/src/api/mobile/router.ts`, forwarding to
+`web/src/api/mobile/router.ts`, forwarding to
 `core::commands::dispatch` with the same argument objects the tests build.
 
 ## Working on the core (no Android toolchain needed)

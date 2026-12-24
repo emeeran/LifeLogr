@@ -1,7 +1,7 @@
 //! The command surface: the single dispatch entry the Tauri shell wraps.
 //!
 //! Command names, argument names and response JSON mirror
-//! `frontend/src/api/mobile/router.ts` (the route table IS the contract) and
+//! `web/src/api/mobile/router.ts` (the route table IS the contract) and
 //! the desktop's FastAPI response shapes. `mobile/route-manifest.json` pins
 //! the set; `tests/contract.rs` fails CI if the manifest and this module
 //! drift apart. Args arrive exactly as Tauri delivers them: one JSON object

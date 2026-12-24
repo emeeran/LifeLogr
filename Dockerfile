@@ -3,8 +3,8 @@
 # official Docker Hub library images (same images, same tags). Docker Hub
 # rate-limits / rejects the shared GitHub runner IPs, which kept failing CI.
 FROM mirror.gcr.io/library/node:22-slim AS frontend-build
-WORKDIR /app/frontend
-COPY frontend/package.json frontend/package-lock.json ./
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
 RUN npm ci
 # AboutTab and WhatsNewDialog import the repo-root CHANGELOG.md with a ?raw
 # import (inlined into the bundle at build time) — five levels up from
@@ -13,7 +13,7 @@ RUN npm ci
 # UNRESOLVED_IMPORT (the full-repo CI checkout has it; the Docker context
 # never did).
 COPY CHANGELOG.md /app/CHANGELOG.md
-COPY frontend/ ./
+COPY web/ ./
 RUN npm run build
 
 # ── Stage 2: Production image ──
@@ -40,7 +40,7 @@ RUN uv export --frozen --no-dev --no-emit-project --no-hashes \
 COPY backend/ ./backend/
 
 # Copy built frontend
-COPY --from=frontend-build /app/frontend/dist ./frontend/dist
+COPY --from=frontend-build /app/web/dist ./web/dist
 
 # Copy assets
 COPY assets/ ./assets/

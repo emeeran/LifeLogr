@@ -31,7 +31,7 @@ FILE_TEMPLATES = {
     "backend/app/core/config.py": 'APP_VERSION: str = "{v}"\n',
     "desktop/src-tauri/Cargo.toml": '[package]\nversion = "{v}"\n',
     "desktop/src-tauri/tauri.conf.json": '{{"version": "{v}"}}\n',
-    "frontend/package.json": '{{"version": "{v}"}}\n',
+    "web/package.json": '{{"version": "{v}"}}\n',
     "mobile/src-tauri/Cargo.toml": '[package]\nversion = "{v}"\n',
     "mobile/src-tauri/tauri.conf.json": '{{"version": "{v}"}}\n',
 }

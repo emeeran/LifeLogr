@@ -55,7 +55,7 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
 - **Inline migrations, no Alembic.** Schema evolution lives in
   `backend/app/core/database.py` and must be idempotent on every boot.
 - **Version parity.** Seven version sources move together via `make bump`; docs
-  version strings must match `frontend/package.json` (`make check-version`,
+  version strings must match `web/package.json` (`make check-version`,
   `make docs-check`).
 - **No silent failures.** Never write `except: pass`; log with context.
 
@@ -80,7 +80,7 @@ Linux runtime dependencies.
 ```bash
 make setup        # backend: uv sync --frozen · frontend: npm ci
 make run          # backend on http://127.0.0.1:8000 (uvicorn --reload)
-cd frontend && npm run dev   # Vite on http://localhost:5173, proxies /api
+cd web && npm run dev   # Vite on http://localhost:5173, proxies /api
 
 ./dev.sh          # optional: both servers on auto-picked free ports
 ```
@@ -145,7 +145,7 @@ Frequently used variables:
 |---|---|
 | `make setup` | `uv sync --frozen` + `npm ci` |
 | `make run` | Backend dev server (`:8000`) |
-| `make test` | Backend pytest (stubs `frontend/dist` if missing) |
+| `make test` | Backend pytest (stubs `web/dist` if missing) |
 | `make lint` | `ruff check` + `mypy app/` (strict) |
 | `make fe-test` | Vitest |
 | `make fe-typecheck` | `vue-tsc -b` |
@@ -153,7 +153,7 @@ Frequently used variables:
 | `make fe-build` | Production SPA build |
 | `make check` | Everything CI runs: backend lint+tests, frontend typecheck+tests+lint |
 | `make check-version` | The seven version sources agree |
-| `make docs-check` | Docs version strings match `frontend/package.json` |
+| `make docs-check` | Docs version strings match `web/package.json` |
 | `make bump V=x.y.z` | Bump all seven version sources |
 | `make clean` | Remove Python caches |
 
@@ -172,7 +172,7 @@ LifeLogr/
 │   │   ├── schemas/            # Pydantic v2 request/response models
 │   │   └── services/           # business logic (no HTTP concerns)
 │   └── tests/                  # unit/, integration/, golden/, helpers/, conftest.py
-├── frontend/                   # Vue 3 + Vite + TypeScript SPA
+├── web/                   # Vue 3 + Vite + TypeScript SPA
 │   └── src/
 │       ├── api/                # typed backend clients (one module per domain)
 │       ├── components/<area>/  # UI, grouped by feature
@@ -528,23 +528,23 @@ The suite enforces `fail_under = 78` coverage. Tests must exercise the real path
 
 ### Frontend (Vitest)
 
-`frontend/vitest.config.ts` runs `src/**/*.test.ts` under `happy-dom`, with a
+`web/vitest.config.ts` runs `src/**/*.test.ts` under `happy-dom`, with a
 storage shim and the Vue plugin. Tests cover pure helpers and setup-order
 regressions (store races, autosave/close ordering, date masking, AI guards).
 
 ```bash
-cd frontend && npm test                 # or make fe-test
-cd frontend && npx vitest run src/stores/entries.store.test.ts
+cd web && npm test                 # or make fe-test
+cd web && npx vitest run src/stores/entries.store.test.ts
 ```
 
 ### End-to-end (Playwright)
 
-`frontend/tests/*.spec.ts` covers critical flows (entries, settings, media,
+`web/tests/*.spec.ts` covers critical flows (entries, settings, media,
 recordings, trash/shell, blank-screen boot). Config starts the Vite dev server on
 `:5173`; retries and traces are enabled.
 
 ```bash
-cd frontend && npm run test:e2e
+cd web && npm run test:e2e
 ```
 
 ### The pre-push gate
@@ -582,7 +582,7 @@ shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 ### Add an AI tool
 
 1. Add the tool id/label/icon/endpoint/result field to
-   `frontend/src/composables/aiToolRegistry.ts`.
+   `web/src/composables/aiToolRegistry.ts`.
 2. If it uses the generic `POST /api/v1/ai/tool/{tool_id}` endpoint, add a prompt
    builder to `backend/app/services/ai_tool_registry.py`.
 3. The AI drawer, context menu and `useAiTools` pick it up from the registry.
@@ -660,7 +660,7 @@ cd desktop && make build
 bash scripts/build-web-deb.sh
 
 # Plain production SPA
-cd frontend && npm run build
+cd web && npm run build
 ```
 
 `desktop/Makefile` sequences: frontend build → PyInstaller sidecar at
@@ -699,7 +699,7 @@ Full checklist: [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
 ### The seven version sources
 
-`frontend/package.json` (source of truth for gates), `backend/pyproject.toml`,
+`web/package.json` (source of truth for gates), `backend/pyproject.toml`,
 `backend/app/core/config.py` (`APP_VERSION`), `desktop/src-tauri/Cargo.toml`,
 `desktop/src-tauri/tauri.conf.json`, `mobile/src-tauri/Cargo.toml`, and
 `mobile/src-tauri/tauri.conf.json` (the Android APK's `versionName`/`versionCode`).

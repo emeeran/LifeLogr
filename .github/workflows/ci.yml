@@ -47,13 +47,13 @@ jobs:
       - name: Mypy
         run: uv run mypy app/
 
-      # The SPA catch-all route only registers when frontend/dist exists (the
+      # The SPA catch-all route only registers when web/dist exists (the
       # job doesn't build the frontend), so stub a minimal dist for the
       # test_main_misc SPA tests — same shape the real build produces.
       - name: Stub frontend dist for SPA tests
         run: |
-          mkdir -p ../frontend/dist/assets
-          printf '<!doctype html><html></html>' > ../frontend/dist/index.html
+          mkdir -p ../web/dist/assets
+          printf '<!doctype html><html></html>' > ../web/dist/index.html
 
       - name: Pytest (with coverage gate)
         run: uv run pytest tests/ -q --cov=app --cov-report=term --cov-report=xml
@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: web
     steps:
       - uses: actions/checkout@v4
 
@@ -77,7 +77,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: web/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -93,7 +93,7 @@ jobs:
         run: npm run build
 
   e2e:
-    # All 6 Playwright specs (frontend/tests/*.spec.ts): settings, entries,
+    # All 6 Playwright specs (web/tests/*.spec.ts): settings, entries,
     # recordings, media-resize, trash-and-shell, blank-screen.
     # Playwright has no chromium build for ubuntu 26.04 (current ubuntu-latest);
     # pin to 24.04 until it ships one.
@@ -101,7 +101,7 @@ jobs:
     needs: frontend
     defaults:
       run:
-        working-directory: frontend
+        working-directory: web
     steps:
       - uses: actions/checkout@v4
 
@@ -109,7 +109,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: web/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
@@ -157,7 +157,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # `make docs-check` reads the version with node (frontend/package.json is
+      # `make docs-check` reads the version with node (web/package.json is
       # the source of truth) — same Node version the frontend jobs pin.
       - uses: actions/setup-node@v4
         with:
@@ -252,7 +252,7 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: web/package-lock.json
 
       - uses: astral-sh/setup-uv@v4
 
@@ -275,7 +275,7 @@ jobs:
             opt/lifelogr/bin/uv \
             opt/lifelogr/backend/requirements.txt \
             opt/lifelogr/backend/app/main.py \
-            opt/lifelogr/frontend/dist/index.html; do
+            opt/lifelogr/web/dist/index.html; do
             if ! echo "$LISTING" | grep -q "\./${path}\$"; then
               echo "web .deb is missing: $path" >&2
               exit 1

@@ -39,7 +39,7 @@ cd backend
 uv sync
 
 # Install frontend dependencies
-cd ../frontend
+cd ../web
 npm install
 
 # Launch both servers (auto-picks available ports)
@@ -56,7 +56,7 @@ cd backend
 uv run uvicorn app.main:app --port 8000 --reload
 
 # Terminal 2: Frontend
-cd frontend
+cd web
 npm run dev
 ```
 
@@ -69,11 +69,11 @@ The frontend dev server proxies API requests to the backend via Vite's proxy con
 ### Frontend Build
 
 ```bash
-cd frontend
+cd web
 npm run build
 ```
 
-Output: `frontend/dist/` — static HTML/CSS/JS files ready to serve.
+Output: `web/dist/` — static HTML/CSS/JS files ready to serve.
 
 ### Backend Build
 
@@ -93,7 +93,7 @@ For packaged desktop apps, the backend is bundled with PyInstaller into a one-di
 
 ### Production Static File Serving
 
-When `APP_ENV=production`, the FastAPI backend serves the built frontend from `frontend/dist/` automatically. Only the backend needs to be deployed.
+When `APP_ENV=production`, the FastAPI backend serves the built frontend from `web/dist/` automatically. Only the backend needs to be deployed.
 
 ---
 
@@ -302,7 +302,7 @@ Output: `desktop/src-tauri/target/release/bundle/deb/` — the Debian package
 
 ### Build Steps Explained
 
-1. **Frontend build**: `npm run build` → `frontend/dist/`
+1. **Frontend build**: `npm run build` → `web/dist/`
 2. **Backend tree**: PyInstaller bundles `backend/` into `desktop/dist/lifelogr-backend/`
    (a small launcher plus `_internal/`)
 3. **Sidecar placement**: The launcher `desktop/scripts/lifelogr-backend.sh` is copied to

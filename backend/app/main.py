@@ -58,7 +58,7 @@ logger = logging.getLogger("lifelogr")
 # Resolve project root (3 levels up from this file)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _ASSETS_DIR = _PROJECT_ROOT / "assets"
-_FRONTEND_DIST = _PROJECT_ROOT / "frontend" / "dist"
+_FRONTEND_DIST = _PROJECT_ROOT / "web" / "dist"
 
 
 @asynccontextmanager

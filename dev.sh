@@ -32,7 +32,7 @@ trap cleanup INT TERM
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BACKEND_DIR="$SCRIPT_DIR/backend"
-FRONTEND_DIR="$SCRIPT_DIR/frontend"
+FRONTEND_DIR="$SCRIPT_DIR/web"
 
 # ── Find available ports ────────────────────────────────────────────────────
 

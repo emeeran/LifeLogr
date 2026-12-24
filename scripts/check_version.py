@@ -77,9 +77,9 @@ def _mobile_lock_version() -> str:
 
 
 def _frontend_version() -> str:
-    data = json.loads((ROOT / "frontend" / "package.json").read_text())
+    data = json.loads((ROOT / "web" / "package.json").read_text())
     if "version" not in data:
-        raise RuntimeError("Could not find version in frontend/package.json")
+        raise RuntimeError("Could not find version in web/package.json")
     return str(data["version"])
 
 
@@ -89,7 +89,7 @@ def main() -> int:
         "backend/app/core/config.py": _config_version(),
         "desktop/src-tauri/Cargo.toml": _cargo_version(),
         "desktop/src-tauri/tauri.conf.json": _tauri_conf_version(),
-        "frontend/package.json": _frontend_version(),
+        "web/package.json": _frontend_version(),
         "mobile/src-tauri/Cargo.toml": _mobile_cargo_version(),
         "mobile/src-tauri/tauri.conf.json": _mobile_tauri_conf_version(),
     }

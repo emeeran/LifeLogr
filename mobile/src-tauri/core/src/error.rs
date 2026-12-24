@@ -1,4 +1,4 @@
-//! Wire errors — the shape `frontend/src/api/mobile/errors.ts` expects.
+//! Wire errors — the shape `web/src/api/mobile/errors.ts` expects.
 //!
 //! Tauri v2 rejects the `invoke()` promise with the serialized error value,
 //! and `toApiError` reads `{ status, detail }` off it, so every command

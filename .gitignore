@@ -45,9 +45,9 @@ backend/media/
 # Build artifacts
 .vite/
 # package-lock.json is TRACKED (npm ci in Docker/CI depends on it) — never ignore it.
-frontend/test-results/
+web/test-results/
 backend/test-results/
-frontend/playwright-report/
+web/playwright-report/
 
 # Packaging / distribution
 releases/

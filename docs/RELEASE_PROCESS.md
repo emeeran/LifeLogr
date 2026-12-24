@@ -12,7 +12,7 @@ Run everything CI runs, plus the two checks CI only partially covers:
 ```bash
 make check          # ruff + mypy (strict) + pytest + vue-tsc + vitest + eslint
 make check-version  # the seven version sources agree
-make docs-check     # doc version strings match frontend/package.json
+make docs-check     # doc version strings match web/package.json
 ```
 
 `docs-check` exists because a past version bump updated the version

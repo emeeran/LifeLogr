@@ -1,6 +1,6 @@
 //! LifeLogr mobile shell — the Tauri v2 Android app.
 //!
-//! One typed wrapper per command in `frontend/src/api/mobile/router.ts`
+//! One typed wrapper per command in `web/src/api/mobile/router.ts`
 //! (camelCase JS args map to snake_case parameters automatically), each
 //! forwarding to `lifelogr_mobile_core::commands::dispatch` with the same
 //! argument object the core's tests build — one code path, exercised on the
@@ -25,7 +25,7 @@ fn dispatch_via(store: &State<'_, Store>, command: &str, args: Value) -> R {
     dispatch(store, command, &args)
 }
 
-// ── Entries (frontend/src/api/mobile/router.ts: entries handlers) ───────────
+// ── Entries (web/src/api/mobile/router.ts: entries handlers) ───────────
 
 #[tauri::command]
 fn entries_list(

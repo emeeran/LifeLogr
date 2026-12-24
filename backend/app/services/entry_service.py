@@ -33,7 +33,7 @@ def _is_leap(year: int) -> bool:
 def _word_count(text: str | None) -> int:
     """Whitespace-run word count — the one definition of "word" for the app.
 
-    Matches the frontend helper in ``frontend/src/utils/text.ts`` (trim, split
+    Matches the frontend helper in ``web/src/utils/text.ts`` (trim, split
     on whitespace runs). Used by the calendar projection so the daily
     word-count goal can total a day's entries without shipping bodies to the
     client, and by the stats aggregates.
