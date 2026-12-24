@@ -1,0 +1,93 @@
+.note-card-list .note-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 6px 8px 6px 11px;
+  border-radius: 6px;
+  text-align: left;
+  position: relative;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background-color 0.15s;
+}
+.note-card-list .note-card::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--card-tint, transparent);
+}
+.note-card-list .note-card:hover,
+.note-card-list .note-card:focus-visible {
+  background-color: var(--color-surface-hover);
+  outline: none;
+}
+.note-card-list .note-card.active {
+  background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+/* Band mode: a tinted card behind the name; the ::before edge stays solid.
+   A background-image, so hover/active background-colours still show. */
+.note-card-list .note-card.banded {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--card-tint) 14%, transparent),
+    color-mix(in srgb, var(--card-tint) 14%, transparent)
+  );
+}
+.note-card-list .row1 {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.note-card-list .title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.note-card-list .date {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.note-card-list .snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.note-card-list .tags {
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+}
+.note-card-list .tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--color-accent);
+  opacity: 0.85;
+}
+.note-card-list mark {
+  background: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}

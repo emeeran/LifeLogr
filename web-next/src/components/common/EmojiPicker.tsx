@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Search, X } from 'lucide-react'
+import { cx } from '../../utils/cx'
 
 const CATEGORIES = [
   { name: 'Journal', emojis: ['📝', '💭', '✨', '🙏', '🩺', '💡'] },
@@ -44,16 +45,23 @@ const CATEGORIES = [
 ]
 
 export interface EmojiPickerProps {
+  /** Extra classes for the root element. */
+  className?: string
   onSelect?: (emoji: string) => void
   onClose?: () => void
 }
 
-export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
+export default function EmojiPicker({ className, onSelect, onClose }: EmojiPickerProps) {
   // The search box does not filter yet (it never did): emoji names are needed.
   const [searchQuery, setSearchQuery] = useState('')
 
   return (
-    <div className="flex flex-col w-64 h-80 bg-surface border border-border rounded-lg shadow-xl overflow-hidden">
+    <div
+      className={cx(
+        'flex flex-col w-64 h-80 bg-surface border border-border rounded-lg shadow-xl overflow-hidden',
+        className,
+      )}
+    >
       <div className="flex items-center gap-2 p-2 border-b border-border bg-surface-hover/50">
         <div className="relative flex-1">
           <Search
