@@ -69,6 +69,9 @@ export interface CalendarEntryResponse {
  *  server-side snippet so list queries don't load every entry's full body. */
 export interface EntryListItem extends Omit<EntryResponse, 'body'> {
   body_snippet: string
+  /** Id of the entry's first image attachment, or null when it has none.
+   *  Absent from sources that predate the field (the phone's local store). */
+  thumb_media_id?: number | null
 }
 
 export interface EntryListResponse {

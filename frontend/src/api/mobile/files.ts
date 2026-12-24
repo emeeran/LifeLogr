@@ -42,8 +42,3 @@ export function bytesToBase64(bytes: Uint8Array): string {
   }
   return btoa(bin)
 }
-
-/** Rehydrate a binary command response as a Blob (P2: media/file reads). */
-export function bytesToBlob(bytes: Uint8Array, mime: string): Blob {
-  return new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime })
-}

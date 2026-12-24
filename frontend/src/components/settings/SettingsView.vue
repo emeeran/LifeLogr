@@ -20,18 +20,30 @@ import {
   Tags,
 } from 'lucide-vue-next'
 import AppearanceTab from './tabs/AppearanceTab.vue'
-import AITab from './tabs/AITab.vue'
-import DataTab from './tabs/DataTab.vue'
-import TagsTab from './tabs/TagsTab.vue'
-import SyncTab from './tabs/SyncTab.vue'
-import PrivacyTab from './tabs/PrivacyTab.vue'
-import AboutTab from './tabs/AboutTab.vue'
 
 // Dedication is lazy: it hosts the memorial tribute (a ~700-line component +
 // its photo asset) that no one opens on a normal settings visit. `v-if` below
 // means the chunk is only fetched when the tab is actually opened, keeping the
 // tribute out of the main settings chunk.
 const DedicationTab = defineAsyncComponent(() => import('./tabs/DedicationTab.vue'))
+
+// Every tab but the default (Appearance) is lazy too: only the open tab's
+// chunk is fetched. One loader function per tab (see the CSS-chunk note at
+// the top of router.ts — never merge these into a conditional import).
+const TAB_LOADERS = {
+  ai: () => import('./tabs/AITab.vue'),
+  data: () => import('./tabs/DataTab.vue'),
+  tags: () => import('./tabs/TagsTab.vue'),
+  sync: () => import('./tabs/SyncTab.vue'),
+  privacy: () => import('./tabs/PrivacyTab.vue'),
+  about: () => import('./tabs/AboutTab.vue'),
+}
+const AITab = defineAsyncComponent(TAB_LOADERS.ai)
+const DataTab = defineAsyncComponent(TAB_LOADERS.data)
+const TagsTab = defineAsyncComponent(TAB_LOADERS.tags)
+const SyncTab = defineAsyncComponent(TAB_LOADERS.sync)
+const PrivacyTab = defineAsyncComponent(TAB_LOADERS.privacy)
+const AboutTab = defineAsyncComponent(TAB_LOADERS.about)
 
 // ── Tab navigation ──
 const TAB_IDS = [
@@ -510,6 +522,8 @@ async function jumpToMatch() {
   activeTab.value = m.tab
   searchQuery.value = ''
   highlightKey.value = m.label
+  // Lazy tabs: wait for the target tab's chunk so its rows exist to scroll to.
+  await (TAB_LOADERS as Record<string, (() => Promise<unknown>) | undefined>)[m.tab]?.()
   await nextTick()
   setTimeout(() => {
     highlightKey.value = null

@@ -697,8 +697,8 @@ class MediaService:
             from PIL import Image
         except ImportError:
             logger.warning(
-                "Image compression requires the 'image' extra. "
-                'Install it with: uv pip install -e ".[image]". Storing original.'
+                "Image compression requires Pillow (a core dependency). "
+                "Reinstall with: uv sync. Storing original."
             )
             return file_data, False
 

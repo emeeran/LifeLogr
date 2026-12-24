@@ -90,19 +90,6 @@ class TestExportHtmlHeaders:
 
 
 class TestUniqueExportFilenames:
-    async def test_obsidian_vault_same_day_entries_do_not_collide(self, client: AsyncClient):
-        await _create_entry(client, "2026-05-11", "first entry of the day")
-        await _create_entry(client, "2026-05-11", "second entry of the day")
-
-        r = await client.get("/api/v1/export/obsidian-vault")
-        assert r.status_code == 200
-        zf = zipfile.ZipFile(io.BytesIO(r.content))
-        day_files = [n for n in zf.namelist() if n.startswith("journal/") and n.endswith(".md")]
-        assert len(day_files) == len(set(day_files))  # nothing overwrote anything
-        text = "".join(zf.read(n).decode() for n in day_files)
-        assert "first entry of the day" in text
-        assert "second entry of the day" in text
-
     async def test_diarium_markdown_zip_same_day_entries_do_not_collide(self, client: AsyncClient):
         await _create_entry(client, "2026-05-12", "diarium first")
         await _create_entry(client, "2026-05-12", "diarium second")

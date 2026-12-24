@@ -142,6 +142,21 @@ def _to_response(entry: Entry) -> EntryResponse:
     )
 
 
+def _thumb_media_id(entry: Entry) -> int | None:
+    """Id of the entry's first image attachment, or ``None``.
+
+    Same pick the timeline used to make client-side from
+    ``GET /media/entry/{id}`` (ordered by ``created_at``): the first row whose
+    type is ``image`` / ``image/*``.
+    """
+    images = [
+        m for m in entry.media if m.media_type == "image" or m.media_type.startswith("image/")
+    ]
+    if not images:
+        return None
+    return min(images, key=lambda m: (m.created_at, m.id)).id
+
+
 def _to_list_item(entry: Entry, snippet: str) -> EntryListItem:
     """Convert an Entry (loaded WITHOUT its body) to a lightweight list item.
 
@@ -158,6 +173,7 @@ def _to_list_item(entry: Entry, snippet: str) -> EntryListItem:
         is_encrypted=entry.is_encrypted,
         tags=[TagBrief(id=a.tag.id, name=a.tag.name) for a in entry.tag_associations if a.tag],
         media_count=len(entry.media),
+        thumb_media_id=_thumb_media_id(entry),
         has_recording=len(entry.recordings) > 0,
         latitude=entry.latitude,
         longitude=entry.longitude,

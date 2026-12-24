@@ -30,11 +30,11 @@ export const LOCAL_CHANGE_EVENT = 'lifelogr-local-change'
 export const SYNC_DONE_EVENT = 'lifelogr-sync-done'
 
 export const INTERVAL_CHOICES = [30, 60, 120, 300, 900] as const
-export const DEFAULT_INTERVAL_S = 60
+const DEFAULT_INTERVAL_S = 60
 /** Push this long after the last local write. */
 export const CHANGE_DEBOUNCE_MS = 5_000
 /** A resume within this long of the last attempt doesn't sync again. */
-export const RESUME_MIN_GAP_MS = 15_000
+const RESUME_MIN_GAP_MS = 15_000
 export const MAX_BACKOFF_MS = 15 * 60_000
 
 export const autoSyncEnabled = useLocalStorage<boolean>('lifelogr-sync-auto', true)

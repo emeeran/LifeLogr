@@ -664,7 +664,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 from app.routers.ai import router as ai_router  # noqa: E402
 from app.routers.backup import router as backup_router  # noqa: E402
 from app.routers.box import router as box_router  # noqa: E402
-from app.routers.dropbox import router as dropbox_router  # noqa: E402
 from app.routers.encryption import (  # noqa: E402
     global_router as encryption_global_router,
     note_encryption_router as encryption_notes_router,
@@ -676,8 +675,6 @@ from app.routers.google_drive import router as google_drive_router  # noqa: E402
 from app.routers.jobs import router as jobs_router  # noqa: E402
 from app.routers.media import router as media_router  # noqa: E402
 from app.routers.notes import router as notes_router  # noqa: E402
-from app.routers.onedrive import router as onedrive_router  # noqa: E402
-from app.routers.prompts import router as prompts_router  # noqa: E402
 from app.routers.recordings import router as recordings_router  # noqa: E402
 from app.routers.camera import router as camera_router  # noqa: E402
 from app.routers.search import router as search_router  # noqa: E402
@@ -686,7 +683,6 @@ from app.routers.context import router as context_router  # noqa: E402
 from app.routers.system import router as system_router  # noqa: E402
 from app.routers.tags import router as tags_router  # noqa: E402
 from app.routers.templates import router as templates_router  # noqa: E402
-from app.routers.video_notes import router as video_router  # noqa: E402
 
 app.include_router(ai_router)
 app.include_router(entries_router)
@@ -699,16 +695,12 @@ app.include_router(backup_router)
 app.include_router(google_drive_router)
 app.include_router(jobs_router)
 app.include_router(box_router)
-app.include_router(onedrive_router)
-app.include_router(dropbox_router)
-app.include_router(prompts_router)
 app.include_router(encryption_router)
 app.include_router(encryption_global_router)
 app.include_router(encryption_notes_router)
 app.include_router(export_router)
 app.include_router(search_router)
 app.include_router(templates_router)
-app.include_router(video_router)
 app.include_router(settings_router)
 from app.routers.sync import router as sync_router  # noqa: E402
 
@@ -757,29 +749,26 @@ async def health_check() -> Any:
 
     from sqlalchemy import text
 
-    # 1. Database (hard dependency)
+    # 1. Database (hard dependency) and 2. FTS5 (soft — search feature), on
+    # one pooled connection. The FTS probe uses LIMIT 1: it proves the virtual
+    # table answers without the full index walk that count(*) does on a big
+    # journal — this runs on every /health poll.
     try:
         from app.core.database import engine
 
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-        checks["database"] = "ok"
+            checks["database"] = "ok"
+            try:
+                await conn.execute(text("SELECT rowid FROM entries_fts LIMIT 1"))
+                checks["fts"] = "ok"
+            except Exception:
+                logger.warning("Health check FTS failed", exc_info=True)
+                checks["fts"] = "unavailable"
     except Exception:
         logger.error("Health check DB failed", exc_info=True)
         checks["database"] = "error"
         healthy = False
-
-    # 2. FTS5 (soft — search feature). LIMIT 1 proves the virtual table
-    # answers without the full index walk that count(*) does on a big journal
-    # — this probe runs on every /health poll.
-    try:
-        from app.core.database import engine
-
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT rowid FROM entries_fts LIMIT 1"))
-        checks["fts"] = "ok"
-    except Exception:
-        logger.warning("Health check FTS failed", exc_info=True)
         checks["fts"] = "unavailable"
 
     # 3. Scheduler (soft)

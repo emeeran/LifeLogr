@@ -433,30 +433,6 @@ fn calendar_projection_and_filters() {
 }
 
 #[test]
-fn stats_aggregates_and_streaks() {
-    let store = store();
-    // Two consecutive days yesterday/today (streak), one a month ago.
-    let (today, yday) = {
-        let t = lifelogr_mobile_core::util::today_days();
-        (t, t - 1)
-    };
-    let fmt = lifelogr_mobile_core::util::format_date;
-    create(&store, &fmt(today), None, "today words");
-    create(&store, &fmt(yday), None, "yesterday words here");
-    create(&store, &fmt(today - 30), None, "a month ago");
-
-    let stats = cmd(&store, "entries_stats", json!({ "weeks": 4 })).expect("stats");
-    assert_eq!(stats["total_entries"], 3);
-    assert_eq!(stats["current_streak"], 2);
-    assert_eq!(stats["longest_streak"], 2);
-    // weekly is the trailing 4 Mondays, oldest first, zero-filled.
-    let weekly = stats["weekly"].as_array().expect("weekly");
-    assert_eq!(weekly.len(), 4);
-    let this_week_count = weekly.last().unwrap()["count"].as_i64().unwrap();
-    assert!(this_week_count >= 1, "this week has entries");
-}
-
-#[test]
 fn merge_same_day_entries() {
     let store = store();
     let a = create(&store, "2026-12-04", Some("morning"), "morning pages");

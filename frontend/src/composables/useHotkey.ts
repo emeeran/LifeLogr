@@ -22,7 +22,7 @@
  */
 import { onScopeDispose } from 'vue'
 
-export type HotkeyScope = 'modal' | 'editor' | 'global'
+type HotkeyScope = 'modal' | 'editor' | 'global'
 
 export interface HotkeyOptions {
   scope?: HotkeyScope

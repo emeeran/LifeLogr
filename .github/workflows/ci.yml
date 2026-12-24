@@ -85,13 +85,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Typecheck
-        run: npx vue-tsc --noEmit
-
       - name: Unit tests
         run: npm test
 
-      - name: Build
+      # `npm run build` runs vue-tsc first, so it is the typecheck too.
+      - name: Typecheck and build
         run: npm run build
 
   e2e:

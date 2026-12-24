@@ -23,11 +23,8 @@ export default defineConfig(() => ({
         ]
       : []),
   ],
-  define: {
-    'import.meta.env.VITE_PLATFORM': JSON.stringify(process.env.VITE_PLATFORM || 'web'),
-  },
   server: {
-    proxy: process.env.VITE_PLATFORM === 'capacitor' ? undefined : {
+    proxy: {
       '/api': {
         target: `http://localhost:${process.env.VITE_BACKEND_PORT || 8000}`,
         timeout: 300000,

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::{arg_i64, arg_opt_i64, arg_payload, arg_str};
 use crate::error::{CmdResult, WireError};
 use crate::sync::push::enqueue_outbox;
-use crate::util::{self, format_date, parse_date, week_start};
+use crate::util::{self, parse_date};
 use crate::Store;
 
 const BODY_MAX_CHARS: usize = 1_000_000;
@@ -1224,124 +1224,6 @@ pub fn on_this_day(store: &Store) -> CmdResult {
     })
 }
 
-pub fn stats(store: &Store, args: &Value) -> CmdResult {
-    let weeks = arg_i64(args, "weeks")?;
-    if !(1..=520).contains(&weeks) {
-        return Err(WireError::validation("weeks must be between 1 and 520"));
-    }
-    let today = util::today_days();
-    store.with(|conn| {
-        let total_entries: i64 = conn
-            .query_row("SELECT COUNT(*) FROM entries WHERE is_deleted = 0", [], |r| r.get(0))
-            .map_err(WireError::from)?;
-        // SUM of the maintained word_count; NULL-count rows (out-of-band
-        // writes) fall back to a body scan, exactly like the desktop.
-        let uncounted: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM entries WHERE is_deleted = 0 AND is_encrypted = 0 \
-                 AND word_count IS NULL",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(WireError::from)?;
-        let total_words = if uncounted > 0 {
-            let mut stmt = conn
-                .prepare("SELECT body FROM entries WHERE is_deleted = 0 AND is_encrypted = 0")
-                .map_err(WireError::from)?;
-            let rows = stmt
-                .query_map([], |row| row.get::<_, Option<String>>(0))
-                .map_err(WireError::from)?;
-            let mut words = 0;
-            for row in rows {
-                words += util::word_count(row.map_err(WireError::from)?.as_deref());
-            }
-            words
-        } else {
-            conn.query_row(
-                "SELECT COALESCE(SUM(word_count), 0) FROM entries WHERE is_deleted = 0 \
-                 AND is_encrypted = 0",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(WireError::from)?
-        };
-
-        // Distinct journaled days (year-1 tick artifacts excluded) drive the
-        // streaks and the weekly histogram.
-        let mut stmt = conn
-            .prepare(
-                "SELECT DISTINCT entry_date FROM entries WHERE is_deleted = 0 \
-                 AND entry_date >= '0002-01-01' ORDER BY entry_date",
-            )
-            .map_err(WireError::from)?;
-        let dates: Vec<i64> = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(WireError::from)?
-            .filter_map(|r| r.ok())
-            .filter_map(|s| parse_date(&s))
-            .collect();
-        let current_streak = current_streak(&dates, today);
-        let longest_streak = longest_streak(&dates);
-
-        // Weekly counts are per DISTINCT journaled day (the desktop counts
-        // dates, not rows) over the trailing Monday-start window, zero-filled.
-        let this_week = week_start(today);
-        let mut per_week: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
-        for d in &dates {
-            *per_week.entry(week_start(*d)).or_insert(0) += 1;
-        }
-        let weekly: Vec<Value> = (0..weeks)
-            .rev()
-            .map(|i| {
-                let start = this_week - i * 7;
-                json!({ "week_start": format_date(start), "count": per_week.get(&start).copied().unwrap_or(0) })
-            })
-            .collect();
-
-        let mut moods: Vec<Value> = Vec::new();
-        {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT mood, COUNT(*) FROM entries WHERE is_deleted = 0 AND mood IS NOT NULL \
-                     GROUP BY mood ORDER BY COUNT(*) DESC, mood",
-                )
-                .map_err(WireError::from)?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok(json!({ "mood": row.get::<_, String>(0)?, "count": row.get::<_, i64>(1)? }))
-                })
-                .map_err(WireError::from)?;
-            for row in rows {
-                moods.push(row.map_err(WireError::from)?);
-            }
-        }
-        let mut media: Vec<Value> = Vec::new();
-        {
-            let mut stmt = conn
-                .prepare("SELECT media_type, COUNT(*) FROM media GROUP BY media_type")
-                .map_err(WireError::from)?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok(json!({ "media_type": row.get::<_, String>(0)?, "count": row.get::<_, i64>(1)? }))
-                })
-                .map_err(WireError::from)?;
-            for row in rows {
-                media.push(row.map_err(WireError::from)?);
-            }
-        }
-
-        Ok(json!({
-            "total_entries": total_entries,
-            "total_words": total_words,
-            "current_streak": current_streak,
-            "longest_streak": longest_streak,
-            "weekly": weekly,
-            "moods": moods,
-            "media": media,
-        }))
-    })
-}
-
 // ── Validation helpers ──────────────────────────────────────────────────────
 
 fn validate_year_month(year: i64, month: i64) -> Result<(), WireError> {
@@ -1465,34 +1347,4 @@ fn patch_opt_coord(
             Ok(Some(Some(f)))
         }
     }
-}
-
-fn current_streak(dates: &[i64], today: i64) -> i64 {
-    let set: std::collections::HashSet<i64> = dates.iter().copied().collect();
-    let mut start = today;
-    if !set.contains(&start) {
-        start -= 1; // a streak alive until yesterday still counts
-    }
-    let mut streak = 0;
-    let mut d = start;
-    while set.contains(&d) {
-        streak += 1;
-        d -= 1;
-    }
-    streak
-}
-
-fn longest_streak(dates: &[i64]) -> i64 {
-    let mut longest = 0;
-    let mut run = 0;
-    let mut prev: Option<i64> = None;
-    for d in dates {
-        run = match prev {
-            Some(p) if *d == p + 1 => run + 1,
-            _ => 1,
-        };
-        longest = longest.max(run);
-        prev = Some(*d);
-    }
-    longest
 }

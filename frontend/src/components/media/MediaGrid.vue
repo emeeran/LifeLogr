@@ -8,10 +8,10 @@
  *  • Hover overlay reveals filename + size + type.
  *  • Delete button always reachable (was hover-only, hard on touch).
  */
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
 import { mediaApi } from '../../api/media'
 import { FileText, Music, Trash2, Play } from 'lucide-vue-next'
-import MediaViewer from './MediaViewer.vue'
+const MediaViewer = defineAsyncComponent(() => import('./MediaViewer.vue'))
 import VideoThumb from './VideoThumb.vue'
 import { formatFileSize, isImageType } from '../../composables/useFormat'
 import { useConfirm } from '../../composables/useConfirm'

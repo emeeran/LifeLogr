@@ -44,13 +44,6 @@ export interface PairingInfo {
 
 export type PairingInit = PairingInfo
 
-export interface PendingPairing {
-  pairing_id: string
-  salt: string
-  device_name: string
-  seconds_remaining: number
-}
-
 /** Toggle the LAN sync listener. Persisted across restarts. */
 export const setDeviceSync = (enabled: boolean) =>
   request<DeviceSyncStatus & { persisted: boolean }>('/settings/device-sync', {
@@ -64,9 +57,6 @@ export const initPairing = (deviceName = 'phone') =>
     method: 'POST',
     body: JSON.stringify({ device_name: deviceName }),
   })
-
-export const getPendingPairing = () =>
-  request<PendingPairing>('/sync/pair/pending')
 
 export const listSyncDevices = () => request<SyncDevice[]>('/sync/devices')
 

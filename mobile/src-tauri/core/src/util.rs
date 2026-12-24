@@ -1,10 +1,10 @@
 //! Small shared utilities: the desktop's word-count definition, SQLite
 //! timestamp → ISO conversion, FTS5 query sanitization, and civil-date math
-//! for the stats aggregates (streaks, Monday-aligned weeks).
+//! (date validation, on-this-day).
 
 /// The one definition of "word" in the app — a whitespace-run count, exactly
 /// Python's `str.split()` / the frontend's `text.ts` helper. Used by the
-/// calendar projection and stats, and maintained on every body write.
+/// calendar projection, and maintained on every body write.
 pub fn word_count(body: Option<&str>) -> i64 {
     body.map(|b| b.split_whitespace().count() as i64)
         .unwrap_or(0)
@@ -97,19 +97,9 @@ pub fn days_in_month(y: i64, m: u32) -> u32 {
     }
 }
 
-/// Weekday with Monday = 0 (1970-01-01 was a Thursday = 3).
-pub fn weekday(day: i64) -> i64 {
-    (day + 3).rem_euclid(7)
-}
-
-/// The Monday that starts `day`'s ISO week.
-pub fn week_start(day: i64) -> i64 {
-    day - weekday(day)
-}
-
 /// Today as a day number, from the DEVICE-LOCAL calendar day (the desktop
 /// uses `date.today()`, i.e. local time — a UTC day boundary would shift
-/// streaks, weekly buckets and on-this-day by hours near midnight).
+/// on-this-day by hours near midnight).
 pub fn today_days() -> i64 {
     // Format→parse avoids the accessor-method availability differences
     // between chrono feature sets; the format is fixed-width YYYY-MM-DD.
@@ -133,12 +123,6 @@ mod tests {
     fn known_dates() {
         assert_eq!(days_from_civil(1970, 1, 1), 0);
         assert_eq!(format_date(days_from_civil(2026, 12, 4)), "2026-12-04");
-        // 2026-12-04 is a Friday → weekday 4, week starts Mon 2026-11-30.
-        assert_eq!(weekday(days_from_civil(2026, 12, 4)), 4);
-        assert_eq!(
-            format_date(week_start(days_from_civil(2026, 12, 4))),
-            "2026-11-30"
-        );
     }
 
     #[test]

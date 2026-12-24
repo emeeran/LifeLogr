@@ -120,11 +120,6 @@ fn entries_on_this_day(store: State<'_, Store>) -> R {
     dispatch_via(&store, "entries_on_this_day", json!({}))
 }
 
-#[tauri::command]
-fn entries_stats(store: State<'_, Store>, weeks: i64) -> R {
-    dispatch_via(&store, "entries_stats", json!({ "weeks": weeks }))
-}
-
 // ── Tags (editor chip row + inline # autocomplete) ──────────────────────────
 
 #[tauri::command]
@@ -369,7 +364,6 @@ pub fn run() {
             entries_search,
             entries_calendar,
             entries_on_this_day,
-            entries_stats,
             drafts_get,
             drafts_save,
             tags_list,

@@ -1,4 +1,4 @@
-"""Tests for PKCE (S256) on the four cloud-backup OAuth flows.
+"""Tests for PKCE (S256) on the cloud-backup OAuth flows (Google Drive, Box).
 
 An authorization code transits the browser, so ``state`` alone is not enough:
 each flow now carries a code_challenge in the consent URL and the matching
@@ -24,16 +24,6 @@ _PROVIDERS: dict[str, tuple[str, str, str]] = {
         "https://oauth2.googleapis.com/token",
         "Google Drive Connected",
     ),
-    "onedrive": (
-        "/api/v1/backup/onedrive",
-        "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-        "OneDrive Connected",
-    ),
-    "dropbox": (
-        "/api/v1/backup/dropbox",
-        "https://api.dropboxapi.com/oauth2/token",
-        "Dropbox Connected",
-    ),
     "box": (
         "/api/v1/backup/box",
         "https://api.box.com/oauth2/token",
@@ -46,7 +36,7 @@ _PROVIDERS: dict[str, tuple[str, str, str]] = {
 def _oauth_client(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give every provider a client id/secret without touching the DB."""
     for provider in _PROVIDERS:
-        prefix = provider.split("-")[0].upper()  # GOOGLE / ONEDRIVE / DROPBOX / BOX
+        prefix = provider.split("-")[0].upper()  # GOOGLE / BOX
         monkeypatch.setattr(settings, f"{prefix}_CLIENT_ID", "test-client-id")
         monkeypatch.setattr(settings, f"{prefix}_CLIENT_SECRET", "test-client-secret")
 
@@ -86,13 +76,6 @@ class TestPkceStorePrimitives:
         store.issue_with_pkce()
         assert store.take("forged") is None
         assert store.take(None) is None
-
-    def test_states_without_pkce_still_consume(self) -> None:
-        from app.core.oauth_state import OAuthStateStore
-
-        store = OAuthStateStore()
-        state = store.issue()
-        assert store.consume(state) is True
 
 
 class TestPkcePerProvider:

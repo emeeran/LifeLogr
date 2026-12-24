@@ -10,7 +10,7 @@ import { errorMessage } from '../utils/errorMessage'
 import { useToastStore } from '../stores/toast'
 
 // Re-exported so existing imports from this module keep resolving.
-export type { AiToolMode, AiTruncation } from './aiToolRegistry'
+export type { AiTruncation } from './aiToolRegistry'
 
 export function useAiTools(
   body: Ref<string>,

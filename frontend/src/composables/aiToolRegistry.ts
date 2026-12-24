@@ -25,9 +25,9 @@ import {
 import { useEntriesStore } from '../stores/entries'
 import { useUiStore } from '../stores/ui'
 
-export type ToolKind = 'grammar'
+type ToolKind = 'grammar'
 
-export interface AiToolParam {
+interface AiToolParam {
   /** UI key for the parameter (mode | language). */
   name: string
   /** Request-body field the parameter value is sent under. */
@@ -52,9 +52,6 @@ export interface AiToolDef {
   /** 'grammar' surfaces the suggestions list alongside corrected_text. */
   kind?: ToolKind
 }
-
-/** Tool mode is a tool id (kept loose so the registry can grow). */
-export type AiToolMode = string
 
 const LANGUAGE_OPTIONS = [
   'Spanish',

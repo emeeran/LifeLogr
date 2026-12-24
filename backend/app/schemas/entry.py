@@ -172,6 +172,10 @@ class EntryListItem(BaseModel):
     is_encrypted: bool = False
     tags: list[TagBrief]
     media_count: int
+    # Id of the entry's first image attachment (oldest first), or null. Lets
+    # the timeline render a row thumbnail without one /media/entry/{id}
+    # request per row.
+    thumb_media_id: int | None = None
     has_recording: bool
     latitude: float | None = None
     longitude: float | None = None

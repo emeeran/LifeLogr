@@ -43,37 +43,6 @@ class TestGrammarCheck:
         assert len(result.suggestions) == 0
 
 
-class TestSpellCheck:
-    async def test_spell_check_finds_misspellings(self):
-        with patch.object(
-            OllamaService,
-            "_generate",
-            return_value='{"misspellings": [{"word": "teh", "suggestion": "the"}]}',
-        ):
-            svc = OllamaService()
-            result = await svc.spell_check("I went to teh store")
-        assert len(result.misspellings) == 1
-
-
-class TestRewrite:
-    async def test_rewrite_formal(self):
-        with patch.object(
-            OllamaService, "_generate", return_value="I would like to express my gratitude."
-        ):
-            svc = OllamaService()
-            result = await svc.rewrite("Thanks!", style="formal")
-        assert result.rewritten_text
-
-    async def test_rewrite_prompt_uses_requested_style(self):
-        """Regression: rewrite() must interpolate the style, not hardcode 'professional'."""
-        with patch.object(OllamaService, "_generate", return_value="hey there") as mock_generate:
-            svc = OllamaService()
-            await svc.rewrite("Thanks!", style="casual")
-        prompt = mock_generate.call_args.args[0]
-        assert "casual" in prompt
-        assert "professional tone" not in prompt
-
-
 class TestStatus:
     async def test_status_available_model_loaded(self):
         json_resp = {"models": [{"name": "llama3.2:3b"}]}

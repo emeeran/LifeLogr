@@ -219,16 +219,6 @@ class NotesExportService:
                 items.append(self._parse_md(zf.read(name).decode("utf-8", "ignore")))
         return items
 
-    async def import_json(
-        self, raw: bytes, report: ProgressReporter = noop_reporter
-    ) -> dict[str, Any]:
-        return await self.import_items(self.parse_json(raw), report=report)
-
-    async def import_markdown_zip(
-        self, raw: bytes, report: ProgressReporter = noop_reporter
-    ) -> dict[str, Any]:
-        return await self.import_items(self.parse_markdown_zip(raw), report=report)
-
     async def import_single_markdown(self, raw: bytes) -> dict[str, Any]:
         """Import one Markdown file as one new note; returns its id on success."""
         item = self._parse_md(raw.decode("utf-8", "ignore"))

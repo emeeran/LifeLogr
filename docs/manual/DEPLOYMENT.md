@@ -122,7 +122,7 @@ the database and media both live under it.
 `python:3.11-slim`** runtime — **not Alpine**. `pysqlite3-binary` and the
 pillow wheels ship manylinux wheels only, so a musl base has nothing
 to install. Dependencies come from the committed `uv.lock` via a pinned `uv`
-(`uv export --frozen --extra all`), the repo-root `CHANGELOG.md` is copied in because
+(`uv export --frozen`), the repo-root `CHANGELOG.md` is copied in because
 the About/What's New components import it with `?raw`, the server runs as a single
 `uvicorn` worker, and the health check uses a built-in `python` probe (the slim image
 ships neither wget nor curl). The container binds `0.0.0.0` **internally**; keep the

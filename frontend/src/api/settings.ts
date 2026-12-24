@@ -13,7 +13,7 @@ export interface AISettings {
   enable_writer_block_helper: boolean
 }
 
-export interface StorageInfo {
+interface StorageInfo {
   db_size_bytes: number
   media_count: number
   media_size_bytes: number
@@ -29,7 +29,7 @@ export interface MapSettings {
   online_tiles: boolean
 }
 
-export interface SecuritySettings {
+interface SecuritySettings {
   /** Attachments of encrypted items are encrypted at rest (ENCRYPT_MEDIA). */
   media_encryption_enabled: boolean
   /** ISO timestamp of the last recovery-kit export ('' = never). */

@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import load_only, selectinload
+from sqlalchemy.orm import lazyload, load_only, selectinload
 from sqlalchemy.sql.expression import Select as Select
 
 from app.core.config import settings
@@ -43,29 +43,6 @@ def _word_count(text: str | None) -> int:
     return len(text.split())
 
 
-def _current_streak(dates: list[date], today: date) -> int:
-    """Consecutive days with an entry ending today (or yesterday — a streak
-    isn't broken just because today's entry hasn't been written yet)."""
-    dayset = set(dates)
-    streak = 0
-    d = today if today in dayset else today - timedelta(days=1)
-    while d in dayset:
-        streak += 1
-        d -= timedelta(days=1)
-    return streak
-
-
-def _longest_streak(dates: list[date]) -> int:
-    """Longest run of consecutive entry days across all history."""
-    longest = current = 0
-    prev: date | None = None
-    for d in dates:  # sorted ascending
-        current = current + 1 if prev is not None and (d - prev).days == 1 else 1
-        longest = max(longest, current)
-        prev = d
-    return longest
-
-
 def _entry_list_options() -> tuple[Any, ...]:
     """Eager-load relationships + every scalar column EXCEPT the heavy ``body``.
 
@@ -92,6 +69,9 @@ def _entry_list_options() -> tuple[Any, ...]:
         selectinload(Entry.tag_associations).selectinload(EntryTag.tag),
         selectinload(Entry.media),
         selectinload(Entry.recordings),
+        # List items never read events; without this the relationship's
+        # default selectin strategy runs an unused query per page.
+        lazyload(Entry.events),
     )
 
 

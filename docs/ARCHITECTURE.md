@@ -847,7 +847,7 @@ and the list of known-open audit items live in
 **`python:3.11-slim`** (Debian, **not** Alpine) runtime runs `uvicorn` with one worker.
 Debian is deliberate: `pysqlite3-binary` and the pillow wheels are
 manylinux-only, so a musl base has nothing to install. Dependencies come from a pinned
-`uv` + `uv export --frozen --extra all` (the same lockfile the `.deb` path uses), and
+`uv` + `uv export --frozen` (the same lockfile the `.deb` path uses), and
 the repo-root `CHANGELOG.md` is copied into the frontend stage because the About/What's
 New components import it with `?raw`. `docker-compose.yml` binds
 `127.0.0.1:8000:8000` (loopback-only), bind-mounts `./data` to the image's single volume

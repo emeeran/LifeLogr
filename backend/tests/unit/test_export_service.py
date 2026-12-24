@@ -13,38 +13,6 @@ class TestExportHTML:
         assert "Bold" in r.text
 
 
-class TestExportMarkdown:
-    async def test_export_markdown(self, client: AsyncClient):
-        await client.post(
-            "/api/v1/entries",
-            json={
-                "entry_date": "2026-05-02",
-                "body": "Markdown test entry",
-                "title": "Obsidian Export",
-            },
-        )
-        r = await client.get("/api/v1/export/obsidian-vault")
-        assert r.status_code == 200
-        assert r.headers["content-type"] == "application/zip"
-
-        # Verify it is a valid zip file and check contents
-        import io
-        import zipfile
-
-        zip_file = zipfile.ZipFile(io.BytesIO(r.content))
-        file_list = zip_file.namelist()
-
-        # Check that the entry markdown file is in the zip under journal/2026/05/2026-05-02.md
-        md_file_path = "journal/2026/05/2026-05-02.md"
-        assert md_file_path in file_list
-
-        # Read the file and verify content & manually serialized yaml
-        content = zip_file.read(md_file_path).decode("utf-8")
-        assert 'date: "2026-05-02"' in content
-        assert "title: Obsidian Export" in content
-        assert "Markdown test entry" in content
-
-
 NOTE_TEXT = "Attachments of this encrypted entry are omitted from exports."
 
 
@@ -82,29 +50,6 @@ def _pdf_text_content(raw: bytes) -> str:
 class TestExportEncryptedEntryNote:
     """SEC-MEDIA-7 follow-up: HTML/PDF exports surface the omission note inline,
     mirroring the Markdown frontmatter ``attachments_note``."""
-
-    async def test_markdown_frontmatter_note(self, client: AsyncClient):
-        import io
-        import zipfile
-
-        await _encrypted_entry(client)
-        r = await client.get("/api/v1/export/obsidian-vault")
-        assert r.status_code == 200
-        zip_file = zipfile.ZipFile(io.BytesIO(r.content))
-        content = zip_file.read("journal/2026/06/2026-06-01.md").decode("utf-8")
-        assert NOTE_TEXT in content
-
-    async def test_markdown_plain_entry_has_no_note(self, client: AsyncClient):
-        import io
-        import zipfile
-
-        await client.post(
-            "/api/v1/entries", json={"entry_date": "2026-06-02", "body": "Open diary"}
-        )
-        r = await client.get("/api/v1/export/obsidian-vault")
-        zip_file = zipfile.ZipFile(io.BytesIO(r.content))
-        content = zip_file.read("journal/2026/06/2026-06-02.md").decode("utf-8")
-        assert NOTE_TEXT not in content
 
     async def test_html_export_note(self, client: AsyncClient):
         await _encrypted_entry(client)

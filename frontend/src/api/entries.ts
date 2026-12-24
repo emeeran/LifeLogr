@@ -10,7 +10,7 @@ import type {
   TrashListResponse,
 } from '../types'
 
-export interface GeotagItem {
+interface GeotagItem {
   id: number
   entry_date: string
   title: string | null

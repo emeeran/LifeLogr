@@ -88,10 +88,14 @@ async function load() {
     entries.value = res.items
     pagination.total.value = res.total
     loadError.value = null
-    // Lazy-load thumbnails for entries with media
+    // Row thumbnails: the list names each entry's first image, so no
+    // per-row request. A source without the field (the phone's local store)
+    // still resolves it from the entry's media list.
     for (const e of res.items) {
-      if (e.media_count > 0 && !thumbnailMap[e.id]) {
-        loadThumbnail(e.id)
+      if (e.media_count <= 0 || thumbnailMap[e.id]) continue
+      if (e.thumb_media_id === undefined) loadThumbnail(e.id)
+      else if (e.thumb_media_id !== null) {
+        thumbnailMap[e.id] = thumbUrl(e.thumb_media_id)
       }
     }
   } catch (e: unknown) {
@@ -110,14 +114,16 @@ async function loadThumbnail(entryId: number) {
     const img = media.find(
       (m) => m.media_type === 'image' || m.media_type.startsWith('image/'),
     )
-    // ≤320px cached thumbnail — not the original (full files here decoded
-    // gigabytes in WebKit and OOM-killed the machine, 2026-10-27) and not the
-    // 640px variant (a 56px row image has no use for a 640px bitmap).
-    if (img) thumbnailMap[entryId] = mediaApi.thumbUrl(img.id, 320)
+    if (img) thumbnailMap[entryId] = thumbUrl(img.id)
   } catch {
     /* ignore */
   }
 }
+
+// ≤320px cached thumbnail — not the original (full files here decoded
+// gigabytes in WebKit and OOM-killed the machine, 2026-10-27) and not the
+// 640px variant (a 56px row image has no use for a 640px bitmap).
+const thumbUrl = (mediaId: number) => mediaApi.thumbUrl(mediaId, 320)
 
 onMounted(() => {
   load()

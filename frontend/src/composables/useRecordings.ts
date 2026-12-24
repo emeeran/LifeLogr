@@ -378,7 +378,7 @@ export function useRecordings(
 }
 
 /** Provide/inject key so the editor's three recording UI pieces share one instance. */
-export const RecordingsKey: InjectionKey<RecordingsApi> = Symbol('recordings')
+const RecordingsKey: InjectionKey<RecordingsApi> = Symbol('recordings')
 
 export function useRecordingsInjected(): RecordingsApi {
   const api = inject(RecordingsKey)

@@ -2,22 +2,10 @@ import { request } from './client'
 import type { AiEntryContext, AiToolDef } from '../composables/aiToolRegistry'
 import type {
   AIStatusResponse,
-  ExpandResponse,
   GrammarSuggestion,
-  RewriteResponse,
   TagSuggestionResponse,
   ThemesResponse,
 } from '../types'
-
-export const rewrite = (
-  text: string,
-  style: string = 'formal',
-  instructions?: string,
-) =>
-  request<RewriteResponse>('/ai/rewrite', {
-    method: 'POST',
-    body: JSON.stringify({ text, style, instructions }),
-  })
 
 export const aiStatus = () => request<AIStatusResponse>('/ai/status')
 
@@ -35,14 +23,6 @@ export const pullModel = (model: string) =>
     `/ai/pull-model?model=${encodeURIComponent(model)}`,
     { method: 'POST' },
   )
-
-// ── Smart Tools ──
-
-export const expand = (text: string) =>
-  request<ExpandResponse>('/ai/expand', {
-    method: 'POST',
-    body: JSON.stringify({ text }),
-  })
 
 // ── Generic tool runner (drives every entry in the AI tool registry) ──
 

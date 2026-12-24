@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -687,22 +687,8 @@ dependencies = [
     { name = "uvicorn" },
 ]
 
-[package.optional-dependencies]
-all = [
-    { name = "pillow" },
-    { name = "pytesseract" },
-]
-image = [
-    { name = "pillow" },
-]
-ocr = [
-    { name = "pillow" },
-    { name = "pytesseract" },
-]
-
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mypy" },
     { name = "pyinstaller" },
     { name = "pytest" },
@@ -721,26 +707,20 @@ requires-dist = [
     { name = "fpdf2", specifier = ">=2.8.3" },
     { name = "html2text", specifier = ">=2024.2.26" },
     { name = "httpx", specifier = ">=0.28.1" },
-    { name = "lifelogr", extras = ["ocr", "image"], marker = "extra == 'all'" },
     { name = "markdown-it-py", specifier = ">=4.2.0" },
     { name = "pillow", specifier = ">=12.2.0" },
-    { name = "pillow", marker = "extra == 'image'", specifier = ">=12.2.0" },
-    { name = "pillow", marker = "extra == 'ocr'", specifier = ">=12.2.0" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "pydantic-settings", specifier = ">=2.14.0" },
     { name = "pysqlite3-binary", marker = "sys_platform == 'linux'", specifier = ">=0.5.4.post2" },
     { name = "pytesseract", specifier = ">=0.3.13" },
-    { name = "pytesseract", marker = "extra == 'ocr'", specifier = ">=0.3.13" },
     { name = "python-multipart", specifier = ">=0.0.18" },
     { name = "sounddevice", specifier = ">=0.5.5" },
     { name = "sqlalchemy", specifier = ">=2.0.49" },
     { name = "uvicorn", specifier = ">=0.46.0" },
 ]
-provides-extras = ["ocr", "image", "all"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.28.1" },
     { name = "mypy", specifier = ">=2.0.0" },
     { name = "pyinstaller", specifier = ">=6.20.0" },
     { name = "pytest", specifier = ">=9.0.3" },

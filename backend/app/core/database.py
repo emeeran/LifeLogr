@@ -39,7 +39,9 @@ def _build_engine() -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
         # any long DB session freeze the whole app (the "entries missing" bug).
         pool_size=settings.DB_POOL_SIZE,
         max_overflow=settings.DB_MAX_OVERFLOW,
-        pool_pre_ping=True,
+        # A local SQLite file has no server to drop the connection, so the
+        # per-checkout ping is a wasted round trip there.
+        pool_pre_ping=not is_sqlite,
         connect_args={"check_same_thread": False} if is_sqlite else {},
     )
     if is_sqlite:

@@ -73,18 +73,10 @@ class OAuthStateStore:
         self._verifiers[state] = verifier
         return state, verifier, code_challenge_s256(verifier)
 
-    def consume(self, state: str | None) -> bool:
-        """Single-use consume: True only if ``state`` exists and is not expired."""
-        if not state:
-            return False
-        created = self._pending.pop(state, None)
-        self._verifiers.pop(state, None)
-        return created is not None and (time.time() - created) <= self._ttl
-
     def take(self, state: str | None) -> str | None:
         """Consume a PKCE-bound state and return its verifier, or ``None``.
 
-        The single-use + TTL rules are the same as :meth:`consume`; the returned
+        Single-use, and only within the TTL; the returned
         verifier is the one to put in the token-exchange request. ``None`` means
         the state was unknown, expired, or never carried a verifier — in every
         case the callback must refuse to exchange the code.

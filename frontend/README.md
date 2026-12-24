@@ -1,7 +1,7 @@
 # LifeLogr — frontend
 
 The Vue 3 + TypeScript + Vite SPA for **LifeLogr**, a versatile, local-first
-journaling, notes, and task app for Linux.
+journaling and notes app for Linux.
 
 ## Development
 

@@ -37,12 +37,12 @@ export function isDateKey(value: unknown): value is string {
 }
 
 /** Local-midnight Date for a `YYYY-MM-DD` key. */
-export function parseDateKey(key: string): Date {
+function parseDateKey(key: string): Date {
   const [y, m, d] = key.split('-').map(Number)
   return new Date(y, m - 1, d)
 }
 
-export function dateToKey(date: Date): string {
+function dateToKey(date: Date): string {
   return toDateKey(date.getFullYear(), date.getMonth() + 1, date.getDate())
 }
 
@@ -81,7 +81,7 @@ export function dayLabel(key: string): DayLabel {
   }
 }
 
-export function monthLabel(year: number, month: number): string {
+function monthLabel(year: number, month: number): string {
   return `${MONTHS[month - 1]} ${year}`
 }
 

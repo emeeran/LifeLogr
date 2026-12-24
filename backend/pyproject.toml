@@ -25,14 +25,8 @@ dependencies = [
     "uvicorn>=0.46.0",
 ]
 
-[project.optional-dependencies]
-ocr = ["pytesseract>=0.3.13", "pillow>=12.2.0"]
-image = ["pillow>=12.2.0"]
-all = ["lifelogr[ocr,image]"]
-
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "mypy>=2.0.0",
     "pyinstaller>=6.20.0",
     "pytest>=9.0.3",

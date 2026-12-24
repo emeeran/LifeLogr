@@ -22,7 +22,6 @@ from app.models.entry import Entry
 from app.models.media import Media
 from app.models.note import Note
 from app.models.note_media import NoteMedia
-from app.models.video_note import VideoNote
 from app.services import media_crypto
 
 
@@ -241,30 +240,6 @@ async def test_note_media_of_encrypted_note_is_encrypted_and_served_plaintext(
     _assert_same_image(served.content, _png_bytes())
 
     assert stored.file_size == len(blob)
-
-
-async def test_video_note_of_encrypted_entry_is_encrypted_and_served_plaintext(
-    client: AsyncClient, db_session, encrypt_on
-) -> None:
-    """Third attachment store: clips of encrypted entries obey the same rule."""
-    entry = await _encrypted_entry(db_session, encrypted=True)
-    r = await client.post(
-        "/api/v1/videos",
-        data={"entry_id": str(entry.id)},
-        files={"file": ("clip.mp4", b"fakemp4data" * 50, "video/mp4")},
-    )
-    assert r.status_code in (200, 201), r.text
-    video_id = r.json()["id"]
-    video = (
-        await db_session.execute(select(VideoNote).where(VideoNote.id == video_id))
-    ).scalar_one()
-    blob = (settings.MEDIA_DIR / video.storage_path).read_bytes()
-    assert media_crypto.is_encrypted(blob)
-    assert media_crypto.decrypt_media(blob, video.storage_path) == b"fakemp4data" * 50
-
-    served = await client.get(f"/api/v1/videos/{video_id}/file")
-    assert served.status_code == 200
-    assert served.content == b"fakemp4data" * 50
 
 
 async def test_delete_removes_the_encrypted_thumb_cache_too(

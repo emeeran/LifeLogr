@@ -31,9 +31,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
 
 # Install Python deps from the committed uv.lock (frozen export — same command
 # the .deb path uses), NOT a fresh resolution of pyproject.toml floors.
-# `all` pulls the ocr/tts/image extras; `pdf` was never a valid extra name.
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
-RUN uv export --frozen --no-dev --no-emit-project --no-hashes --extra all \
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes \
       --format requirements-txt -o requirements.txt \
  && uv pip install --system -r requirements.txt
 

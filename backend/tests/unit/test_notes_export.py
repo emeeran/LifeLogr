@@ -18,7 +18,7 @@ async def test_notes_json_round_trip(db_session):
     raw = await exp.export_json()
     assert b"Shopping" in raw and b"milk & eggs" in raw
 
-    res = await exp.import_json(raw)
+    res = await exp.import_items(exp.parse_json(raw))
     assert res["imported"] == 1
     notes = (await db_session.execute(select(Note))).scalars().all()
     assert len(notes) == 2  # original + imported copy
@@ -29,7 +29,7 @@ async def test_notes_markdown_zip_round_trip(db_session):
     exp = NotesExportService(db_session)
     raw = await exp.export_markdown()
     assert raw[:2] == b"PK"  # zip magic
-    res = await exp.import_markdown_zip(raw)
+    res = await exp.import_items(exp.parse_markdown_zip(raw))
     assert res["imported"] == 1
 
 

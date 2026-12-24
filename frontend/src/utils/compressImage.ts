@@ -16,8 +16,8 @@
  * smaller, is returned unchanged.
  */
 
-export const PHOTO_MAX_EDGE = 1600
-export const PHOTO_WEBP_QUALITY = 0.7
+const PHOTO_MAX_EDGE = 1600
+const PHOTO_WEBP_QUALITY = 0.7
 
 /** Left alone: animation (GIF, possibly WebP) or vectors would be lost, and
  *  a WebP is already in the target format. */

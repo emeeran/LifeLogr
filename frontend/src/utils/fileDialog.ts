@@ -1,6 +1,6 @@
 import { isTauri } from '../api/client'
 
-export interface SaveFilter {
+interface SaveFilter {
   name: string
   extensions: string[]
 }

@@ -9,11 +9,11 @@
 // (mobile/scripts/build-frontend.sh sets it to "mobile"); the UA fallback
 // covers `npm run dev` served into a device/emulator shell.
 
-export type Runtime = 'web' | 'desktop' | 'mobile'
+type Runtime = 'web' | 'desktop' | 'mobile'
 
 const isTauri = '__TAURI_INTERNALS__' in window
 
-export const runtime: Runtime =
+const runtime: Runtime =
   (import.meta.env.VITE_APP_PLATFORM as Runtime | undefined) ??
   (isTauri && /Android/i.test(navigator.userAgent)
     ? 'mobile'

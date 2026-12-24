@@ -25,7 +25,7 @@ export function maskedDateCaret(masked: string, digitsBefore: number): number {
 </script>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, defineAsyncComponent } from 'vue'
 import { useEntriesStore } from '../../stores/entries'
 import { useTagsStore } from '../../stores/tags'
 import { useUiStore } from '../../stores/ui'
@@ -70,11 +70,8 @@ import { entriesApi } from '../../api/entries'
 import EditorToolbar from '../editor/EditorToolbar.vue'
 import EditorStatusBar from './EditorStatusBar.vue'
 import EditorContextMenu from '../editor/EditorContextMenu.vue'
-import MediaViewer from '../media/MediaViewer.vue'
 import MediaGrid from '../media/MediaGrid.vue'
-import TemplatePicker from '../templates/TemplatePicker.vue'
 import DatePopover from '../common/DatePopover.vue'
-import EmojiPicker from '../common/EmojiPicker.vue'
 import { useTemplatesStore } from '../../stores/templates'
 import { aiStatus, suggestTags } from '../../api/ai'
 import { mediaApi } from '../../api/media'
@@ -120,8 +117,6 @@ import {
   provideRecordings,
 } from '../../composables/useRecordings'
 import FloatingRecorder from '../recordings/FloatingRecorder.vue'
-import CameraCapture from '../media/CameraCapture.vue'
-import SnipOverlay from '../notes/SnipOverlay.vue'
 import { useScreenSnip } from '../../composables/useScreenSnip'
 import { useCameraCapture } from '../../composables/useCameraCapture'
 import EntryRecordings from '../recordings/EntryRecordings.vue'
@@ -129,6 +124,14 @@ import FloatingPlayback from '../recordings/FloatingPlayback.vue'
 import { errorMessage } from '../../utils/errorMessage'
 import { useToastStore } from '../../stores/toast'
 import { portableMediaUrl } from '../../utils/markdown'
+
+// On-demand dialogs/overlays (each behind a v-if): lazy so their code is only
+// fetched when first opened, not with the editor.
+const MediaViewer = defineAsyncComponent(() => import('../media/MediaViewer.vue'))
+const TemplatePicker = defineAsyncComponent(() => import('../templates/TemplatePicker.vue'))
+const EmojiPicker = defineAsyncComponent(() => import('../common/EmojiPicker.vue'))
+const CameraCapture = defineAsyncComponent(() => import('../media/CameraCapture.vue'))
+const SnipOverlay = defineAsyncComponent(() => import('../notes/SnipOverlay.vue'))
 
 const toast = useToastStore()
 

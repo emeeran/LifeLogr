@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, computed, nextTick, onMounted, onUnmounted, onBeforeUnmount } from 'vue'
+import { ref, watch, computed, nextTick, onMounted, onUnmounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import {
   Eye,
@@ -56,16 +56,12 @@ import { useInlineWikiLinks } from '../../composables/useInlineWikiLinks'
 import { deriveTitle } from '../../utils/autoTitle'
 import ConfirmDialog from '../common/ConfirmDialog.vue'
 import ActionMenu, { type ActionMenuItem } from '../common/ActionMenu.vue'
-import EmojiPicker from '../common/EmojiPicker.vue'
 import { useLocalStorage } from '@vueuse/core'
 import AiDrawerPanel from '../entry/AiDrawerPanel.vue'
 import EditorToolbar from '../editor/EditorToolbar.vue'
 import EditorContextMenu from '../editor/EditorContextMenu.vue'
 import EncryptionBadge from '../common/EncryptionBadge.vue'
-import SnipOverlay from './SnipOverlay.vue'
 import { useScreenSnip } from '../../composables/useScreenSnip'
-import WebClipModal from './WebClipModal.vue'
-import CameraCapture from '../media/CameraCapture.vue'
 import { useCameraCapture } from '../../composables/useCameraCapture'
 import NotePageTabs from './NotePageTabs.vue'
 import NoteTagPicker from './NoteTagPicker.vue'
@@ -78,7 +74,6 @@ import { blobRequest } from '../../api/client'
 import { caps, isDesktop, isMobile } from '../../utils/runtime'
 import { flattenFolderTree } from '../../utils/folderTree'
 import TagAutocomplete from '../editor/TagAutocomplete.vue'
-import MediaViewer from '../media/MediaViewer.vue'
 import { useInlineTags } from '../../composables/useInlineTags'
 import { useTagsStore } from '../../stores/tags'
 import { extractHashtags } from '../../utils/tags'
@@ -106,6 +101,14 @@ import type {
   TagResponse,
   NoteMediaResponse,
 } from '../../types'
+
+// On-demand dialogs/overlays (each behind a v-if): lazy so their code is only
+// fetched when first opened, not with the editor.
+const EmojiPicker = defineAsyncComponent(() => import('../common/EmojiPicker.vue'))
+const SnipOverlay = defineAsyncComponent(() => import('./SnipOverlay.vue'))
+const WebClipModal = defineAsyncComponent(() => import('./WebClipModal.vue'))
+const CameraCapture = defineAsyncComponent(() => import('../media/CameraCapture.vue'))
+const MediaViewer = defineAsyncComponent(() => import('../media/MediaViewer.vue'))
 
 const props = defineProps<{
   note: NoteResponse

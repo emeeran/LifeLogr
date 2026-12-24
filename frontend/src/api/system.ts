@@ -1,8 +1,8 @@
 import { request } from './client'
 
-export type IntegrityStatus = 'ok' | 'warn' | 'error'
+type IntegrityStatus = 'ok' | 'warn' | 'error'
 
-export interface IntegrityCheck {
+interface IntegrityCheck {
   id: string
   label: string
   status: IntegrityStatus
@@ -10,7 +10,7 @@ export interface IntegrityCheck {
   hint?: string
 }
 
-export interface IntegritySummary {
+interface IntegritySummary {
   ok: number
   warn: number
   error: number
@@ -39,19 +39,19 @@ export function rebuildSearchIndex(): Promise<IntegrityReport> {
 
 // ── Egress report (Privacy tab) ──
 // Every surface that can send data off the device, with whether it is active.
-export interface EgressCloudAI {
+interface EgressCloudAI {
   leaves_device: boolean
   active: boolean
   provider: string
   preset: string
   note: string
 }
-export interface EgressConfiguredBackup {
+interface EgressConfiguredBackup {
   provider: string
   label: string
   leaves_device: boolean
 }
-export interface EgressCloudBackup {
+interface EgressCloudBackup {
   configured: EgressConfiguredBackup[]
   scheduled: boolean
   note: string

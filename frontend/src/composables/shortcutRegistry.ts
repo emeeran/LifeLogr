@@ -6,7 +6,7 @@
  * in-textarea bindings still live in useRichTextEditor (refactoring them onto
  * the composable is a deliberate follow-up — too invasive for one pass).
  */
-export interface ShortcutEntry {
+interface ShortcutEntry {
   /** Keys as displayed, e.g. ['Ctrl', 'K']. */
   keys: string[]
   label: string

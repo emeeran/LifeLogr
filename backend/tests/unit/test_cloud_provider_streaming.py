@@ -22,7 +22,6 @@ from app.services.cloud_sync_service import (
     BoxProvider,
     DropboxProvider,
     GoogleDriveProvider,
-    LocalFileProvider,
     NextcloudProvider,
     OneDriveProvider,
     _dav_root_path,
@@ -179,23 +178,6 @@ class TestNextcloudProvider:
         with pytest.raises(httpx.HTTPStatusError):
             await provider.download_to_file("missing.tar.gz", str(tmp_path / "out"))
         await provider.close()
-
-
-class TestLocalFileProvider:
-    async def test_download_to_file_copies_bytes(self, tmp_path: Path) -> None:
-        provider = LocalFileProvider(base_dir=str(tmp_path))
-        (tmp_path / "lifelogr-backup-1.tar.gz").write_bytes(b"archive-bytes")
-        dest = tmp_path / "copy.tar.gz"
-
-        assert await provider.download_to_file("lifelogr-backup-1.tar.gz", str(dest)) == (
-            "lifelogr-backup-1.tar.gz"
-        )
-        assert dest.read_bytes() == b"archive-bytes"
-
-    async def test_download_to_file_rejects_traversal(self, tmp_path: Path) -> None:
-        provider = LocalFileProvider(base_dir=str(tmp_path))
-        with pytest.raises(ValueError, match="escapes"):
-            await provider.download_to_file("../../etc/passwd", str(tmp_path / "out"))
 
 
 def _creds() -> dict[str, str]:

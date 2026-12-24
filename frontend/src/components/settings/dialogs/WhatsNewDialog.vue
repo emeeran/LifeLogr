@@ -14,7 +14,7 @@ import { latestReleasedSection } from '../../../utils/changelog'
 import { X, Sparkles } from 'lucide-vue-next'
 import { APP_VERSION } from '../../../version'
 import { useUpdateChecker } from '../../../composables/useUpdateChecker'
-import changelogRaw from '../../../../../CHANGELOG.md?raw'
+import changelogRaw from '../../../utils/changelogRaw'
 
 const modelValue = defineModel<boolean>({ default: false })
 const { markCurrentVersionSeen } = useUpdateChecker()
