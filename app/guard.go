@@ -2,19 +2,18 @@ package app
 
 import (
 	"crypto/subtle"
-	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
 // detail writes the Python API's error body: {"detail": "…"}.
 func detail(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"detail": msg})
+	writeJSON(w, status, map[string]string{"detail": msg})
 }
 
 // trustedHost reports whether a Host header names the loopback: localhost,
@@ -71,4 +70,54 @@ func tokenGuard(token string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// originAllowed is the Python backend's CSRF guard (main.py
+// csrf_origin_guard), applied by ported mutating routes: a request whose
+// Origin (else Referer) names neither a trusted loopback/Tauri origin nor
+// this very server (host and port) is refused. No Origin at all (curl, a
+// script) passes: such clients carry no ambient browser state to abuse.
+func originAllowed(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		origin = strings.TrimSpace(r.Header.Get("Referer"))
+	}
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(u.Scheme, "tauri") {
+		return true
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "127.0.0.1", "localhost", "tauri.localhost":
+		return true
+	}
+	// Same origin: host and port match the Host header (a missing port is
+	// the origin scheme's default, which the backend never listens on).
+	if host == "" {
+		return false
+	}
+	reqHost, reqPort := r.Host, ""
+	if h, p, err := net.SplitHostPort(r.Host); err == nil {
+		reqHost, reqPort = h, p
+	}
+	if host != strings.ToLower(strings.Trim(reqHost, "[]")) {
+		return false
+	}
+	def := 80
+	if strings.EqualFold(u.Scheme, "https") {
+		def = 443
+	}
+	port := func(s string) int {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			return n
+		}
+		return def
+	}
+	return port(u.Port()) == port(reqPort)
 }

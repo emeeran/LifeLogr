@@ -49,18 +49,37 @@ func serve(t *testing.T, o Options) *httptest.Server {
 	return srv
 }
 
-// get returns the status and body of a GET, with optional "Name: value" headers.
+// get returns the status and raw body of a GET, with optional "Name: value" headers.
 func get(t *testing.T, srv *httptest.Server, path string, headers ...string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	return do(t, srv, http.MethodGet, path, "", headers...)
+}
+
+// do sends a request with an optional body and "Name: value" headers
+// (Content-Type defaults to application/json when there is a body;
+// "Content-Type: -" sends none) and
+// returns the status and the raw body, byte for byte.
+func do(t *testing.T, srv *httptest.Server, method, path, body string, headers ...string) (int, string) {
+	t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, srv.URL+path, rd)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for _, h := range headers {
 		name, value, _ := strings.Cut(h, ": ")
-		if name == "Host" {
+		switch {
+		case name == "Host":
 			req.Host = value
-		} else {
+		case value == "-":
+			req.Header.Del(name)
+		default:
 			req.Header.Set(name, value)
 		}
 	}
@@ -69,11 +88,11 @@ func get(t *testing.T, srv *httptest.Server, path string, headers ...string) (in
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
+	raw, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res.StatusCode, strings.TrimSpace(string(body))
+	return res.StatusCode, string(raw)
 }
 
 func want(t *testing.T, gotStatus int, gotBody string, status int, body string) {
@@ -122,6 +141,31 @@ func TestTags(t *testing.T) {
 
 	status, body := get(t, srv, "/api/v1/tags?parent_id=abc")
 	want(t, status, body, 422, `{"detail":[{"type":"int_parsing","loc":["query","parent_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"abc"}]}`)
+	// pydantic's integers: whitespace, "+", underscores and a zero fraction.
+	for _, q := range []string{"%201", "%2B1", "1.0", "0_1"} {
+		status, body = get(t, srv, "/api/v1/tags?parent_id="+q)
+		want(t, status, body, 200, "["+asia+","+europe+"]")
+	}
+	// Present but empty is a value, the last of a repeated key wins, and
+	// every bad parameter is reported, in signature order.
+	status, body = get(t, srv, "/api/v1/tags?parent_id=")
+	want(t, status, body, 422, `{"detail":[{"type":"int_parsing","loc":["query","parent_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":""}]}`)
+	status, body = get(t, srv, "/api/v1/tags?parent_id=x&parent_id=1")
+	want(t, status, body, 200, "["+asia+","+europe+"]")
+	status, body = get(t, srv, "/api/v1/tags?flat=maybe&parent_id=1.5")
+	want(t, status, body, 422, `{"detail":[`+
+		`{"type":"int_parsing","loc":["query","parent_id"],"msg":"Input should be a valid integer, unable to parse string as an integer","input":"1.5"},`+
+		`{"type":"bool_parsing","loc":["query","flat"],"msg":"Input should be a valid boolean, unable to interpret input","input":"maybe"}]}`)
+	// Beyond int64: SQLite cannot bind it, and Python answers 500 as well.
+	status, body = get(t, srv, "/api/v1/tags?parent_id=9223372036854775808")
+	want(t, status, body, 500, `{"detail":"Internal server error"}`)
+
+	// Python's JSON: <, >, & and U+2028 unescaped, no trailing newline.
+	exec(t, db, "UPDATE tags SET name = 'R&D <x>' || char(8232) WHERE id = 3")
+	status, body = get(t, srv, "/api/v1/tags?parent_id=3")
+	want(t, status, body, 200, `[]`)
+	status, body = get(t, srv, "/api/v1/tags/tree")
+	want(t, status, body, 200, "[{\"id\":3,\"name\":\"R&D <x>\u2028\",\"parent_id\":null,\"children\":[],\"entry_count\":0,\"note_count\":0,\"is_tracker\":true},"+travel+"]")
 }
 
 func TestGuards(t *testing.T) {
@@ -168,8 +212,13 @@ func TestLegacy(t *testing.T) {
 	// Ported: answered here.
 	status, body = get(t, srv, "/api/v1/tags")
 	want(t, status, body, 200, `[]`)
+	// A Go GET pattern also matches HEAD; FastAPI 405s it, so it is Python's.
+	req, _ := http.NewRequest(http.MethodHead, srv.URL+"/api/v1/tags", nil)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.ContentLength != int64(len(`{"python":"HEAD /api/v1/tags","host":"`+host+`"}`)) {
+		t.Errorf("HEAD /api/v1/tags not forwarded: %v %v", err, res.Header)
+	}
 	// A ported path with another method is still Python's.
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/tags", strings.NewReader(`{"name":"x"}`))
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/api/v1/tags", strings.NewReader(`{"name":"x"}`))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

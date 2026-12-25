@@ -5,7 +5,8 @@
 // Until that is done this server is the front door for both:
 //
 //	guards   loopback Host check, optional API_TOKEN       (guard.go)
-//	native   the /api/v1 routes already ported to Go       (tags.go)
+//	native   the /api/v1 routes already ported to Go       (tags.go,
+//	         templates.go; wire-format helpers in pyjson.go)
 //	legacy   every other /api/*, /static/* request is forwarded to the
 //	         Python backend, same paths and JSON           (legacy.go)
 //	probes   /health, /ready                               (groot/core/server)
@@ -69,18 +70,25 @@ func New(o Options) *App {
 	// native records which patterns Go answers, so the front door can tell a
 	// ported route from one that still belongs to the Python backend.
 	native := http.NewServeMux()
+	proxy := newLegacyProxy(o.Legacy)
 	tags := &Tags{DB: o.DB}
+	templates := &Templates{DB: o.DB}
 
 	wrap := append([]func(http.Handler) http.Handler{}, o.Wrap...)
-	wrap = append(wrap, hostGuard, tokenGuard(o.Token), legacy(o.Legacy, native))
+	wrap = append(wrap, hostGuard, tokenGuard(o.Token), legacy(proxy, native))
 
 	return &App{App: server.New(server.Options{
-		Env:      config.Env{Mode: "production", Port: o.Port},
-		Now:      o.Now,
-		Wrap:     wrap,
-		Fallback: spa.Handler(o.Dist, spa.Options{Name: Name}),
+		Env:  config.Env{Mode: "production", Port: o.Port},
+		Now:  o.Now,
+		Wrap: wrap,
+		// Ported writes read their own bodies (readBody) and hand an
+		// oversized one to Python, which has no body limit.
+		LargeBodyPaths: []string{"/api/v1/templates*"},
+		Fallback:       spa.Handler(o.Dist, spa.Options{Name: Name}),
 		Routes: func(rt *api.Router) {
-			tags.Register(&routes{rt: rt, native: native})
+			r := &routes{rt: rt, native: native, python: proxy}
+			tags.Register(r)
+			templates.Register(r)
 		},
 	})}
 }
@@ -89,16 +97,37 @@ func New(o Options) *App {
 type routes struct {
 	rt     *api.Router
 	native *http.ServeMux
+	// python is the legacy backend (nil without one). A handler hands it a
+	// request whose answer Go cannot reproduce byte for byte (see forward).
+	python http.Handler
 }
 
 // Get registers a GET route under /api/v1.
-func (r *routes) Get(p string, h api.HandlerFunc) {
-	r.rt.Get(p, func(w http.ResponseWriter, req *http.Request) error {
+func (r *routes) Get(p string, h api.HandlerFunc) { r.handle(http.MethodGet, p, h) }
+
+// Post registers a POST route under /api/v1.
+func (r *routes) Post(p string, h api.HandlerFunc) { r.handle(http.MethodPost, p, h) }
+
+// Patch registers a PATCH route under /api/v1.
+func (r *routes) Patch(p string, h api.HandlerFunc) { r.handle(http.MethodPatch, p, h) }
+
+// Delete registers a DELETE route under /api/v1.
+func (r *routes) Delete(p string, h api.HandlerFunc) { r.handle(http.MethodDelete, p, h) }
+
+func (r *routes) handle(method, p string, h api.HandlerFunc) {
+	r.rt.Handle(method+" "+p, func(w http.ResponseWriter, req *http.Request) error {
+		// The Python backend's CSRF guard covers every mutating request;
+		// ported writes keep it (guard.go).
+		if method != http.MethodGet && !originAllowed(req) {
+			slog.WarnContext(req.Context(), "rejected cross-origin request", "method", req.Method, "path", req.URL.Path)
+			detail(w, http.StatusForbidden, "Cross-origin request not allowed")
+			return nil
+		}
 		if err := h(w, req); err != nil {
 			slog.ErrorContext(req.Context(), "request failed", "method", req.Method, "path", req.URL.Path, "err", err)
 			detail(w, http.StatusInternalServerError, "Internal server error")
 		}
 		return nil
 	})
-	r.native.Handle("GET "+r.rt.Prefix()+p, http.NotFoundHandler())
+	r.native.Handle(method+" "+r.rt.Prefix()+p, http.NotFoundHandler())
 }

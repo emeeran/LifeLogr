@@ -3,10 +3,7 @@ package app
 import (
 	"database/sql"
 	"net/http"
-	"strconv"
 	"strings"
-
-	"github.com/emeeran/lifelogr/groot/core/api"
 )
 
 // Tags serves the read side of /api/v1/tags (backend/app/routers/tags.py).
@@ -43,18 +40,33 @@ func (t *Tags) Register(r *routes) {
 // list answers GET /tags: root tags, the children of ?parent_id, or with
 // ?flat=true every tag.
 func (t *Tags) list(w http.ResponseWriter, r *http.Request) error {
-	q := r.URL.Query()
-	flat, ok := parseBool(q.Get("flat"))
-	if !ok {
-		return invalidQuery(w, "bool_parsing", "flat", "Input should be a valid boolean, unable to interpret input", q.Get("flat"))
-	}
+	// FastAPI reads the last value of a repeated parameter, and validates
+	// errors for every parameter, in signature order (parent_id, flat).
+	var errs []pyError
 	var parent *int64
-	if raw := q.Get("parent_id"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return invalidQuery(w, "int_parsing", "parent_id", "Input should be a valid integer, unable to parse string as an integer", raw)
+	overflow := false
+	if raw, present := lastQuery(r, "parent_id"); present {
+		id, ok, err := pyInt(raw)
+		if !ok {
+			errs = append(errs, intParsing("query", "parent_id", raw))
 		}
+		overflow = err != nil
 		parent = &id
+	}
+	flat := false
+	if raw, present := lastQuery(r, "flat"); present {
+		var ok bool
+		if flat, ok = parseBool(raw); !ok {
+			errs = append(errs, pyError{Type: "bool_parsing", Loc: []any{"query", "flat"},
+				Msg: "Input should be a valid boolean, unable to interpret input", Input: raw})
+		}
+	}
+	if len(errs) > 0 {
+		unprocessable(w, errs)
+		return nil
+	}
+	if overflow && !flat {
+		return errIntOverflow // SQLite cannot bind it; Python 500s too
 	}
 	var (
 		tags []Tag
@@ -151,7 +163,7 @@ func (t *Tags) send(w http.ResponseWriter, r *http.Request, tags []Tag) error {
 			return err
 		}
 	}
-	api.Raw(w, http.StatusOK, tags)
+	writeJSON(w, http.StatusOK, tags)
 	return nil
 }
 
@@ -172,27 +184,13 @@ func (t *Tags) counts(r *http.Request, q string, ids []any, set func(id int64, n
 	return rows.Err()
 }
 
-// parseBool reads a query flag the way the Python API does; "" is false.
+// parseBool reads a boolean query value the way pydantic does.
 func parseBool(s string) (value, ok bool) {
 	switch strings.ToLower(s) {
-	case "", "0", "false", "f", "no", "n", "off":
+	case "0", "false", "f", "no", "n", "off":
 		return false, true
 	case "1", "true", "t", "yes", "y", "on":
 		return true, true
 	}
 	return false, false
-}
-
-// invalidQuery writes the Python API's 422 for a bad query parameter.
-func invalidQuery(w http.ResponseWriter, kind, name, msg, input string) error {
-	type problem struct {
-		Type  string   `json:"type"`
-		Loc   []string `json:"loc"`
-		Msg   string   `json:"msg"`
-		Input string   `json:"input"`
-	}
-	api.Raw(w, http.StatusUnprocessableEntity, map[string]any{"detail": []problem{{
-		Type: kind, Loc: []string{"query", name}, Msg: msg, Input: input,
-	}}})
-	return nil
 }
