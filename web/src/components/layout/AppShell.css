@@ -1,0 +1,35 @@
+.prompt-enter-active,
+.prompt-leave-active {
+  transition: all 0.2s ease;
+}
+.prompt-enter-from,
+.prompt-leave-to {
+  opacity: 0;
+}
+.ai-drawer-enter-active,
+.ai-drawer-leave-active {
+  transition: all 0.2s ease;
+}
+.ai-drawer-enter-from,
+.ai-drawer-leave-to {
+  opacity: 0;
+  width: 0;
+}
+.scribble-slide-enter-active,
+.scribble-slide-leave-active {
+  transition: all 0.2s ease;
+}
+.scribble-slide-enter-from,
+.scribble-slide-leave-to {
+  opacity: 0;
+  width: 0;
+}
+
+/* Route transition — fade the incoming view in; the outgoing one is swapped out
+   instantly, so a view is always mounted (BLANK-9). */
+.route-fade-enter-active {
+  transition: opacity 0.15s ease;
+}
+.route-fade-enter-from {
+  opacity: 0;
+}

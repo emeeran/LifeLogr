@@ -307,22 +307,6 @@ class TestBackupConfigCrud:
         dr = await client.delete(f"/api/v1/backup/config/{cfg.id}")
         assert dr.status_code == 204
 
-    async def test_migrate_credentials_is_idempotent(self, client: AsyncClient) -> None:
-        """The v1->v2 credential migration endpoint is a no-op on v2 tokens."""
-        # A freshly created config is already encrypted at v2.
-        r = await client.post(
-            "/api/v1/backup/config",
-            json={"provider": "webdav", "credentials": {"url": "https://dav.example.com"}},
-        )
-        assert r.status_code == 201
-
-        r = await client.post("/api/v1/backup/config/migrate-credentials")
-        assert r.status_code == 200
-        data = r.json()
-        assert data["checked"] >= 1
-        assert data["upgraded"] == 0  # already v2
-        assert data["remaining_v1"] == 0
-
 
 class TestBackupSnapshots:
     async def test_list_snapshots_empty(self, client: AsyncClient) -> None:

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build a .deb package for the LifeLogr web app (no Tauri desktop shell).
+# Build a .deb package for the LifeSuvadi web app (no Tauri desktop shell).
 #
 # RUNTIME MODEL: on-demand desktop launcher.
-#   - A .desktop entry ("LifeLogr") runs /opt/lifelogr/bin/lifelogr.
+#   - A .desktop entry ("LifeSuvadi") runs /opt/lifelogr/bin/lifelogr.
 #   - The launcher picks a FREE port (avoids clashes with other local apps),
 #     starts uvicorn detached AS THE DESKTOP USER, opens the browser, and
 #     records pid+port to ~/.local/share/lifelogr/runtime for single-instance /
@@ -20,10 +20,10 @@
 #   /opt/lifelogr/bin/lifelogr-setup     venv-build helper (re-runnable)
 #   /opt/lifelogr/bin/lifelogr           desktop launcher (free port + browser)
 #   /opt/lifelogr/backend/{app,requirements.txt,uv.lock,pyproject.toml}
-#   /opt/lifelogr/frontend/dist          built SPA (served as static files)
+#   /opt/lifelogr/web/dist          built SPA (served as static files)
 #   /opt/lifelogr/assets                 logos
-#   /usr/share/applications/LifeLogr.desktop      app-menu entry
-#   /usr/share/applications/LifeLogr-stop.desktop stop entry
+#   /usr/share/applications/LifeSuvadi.desktop      app-menu entry
+#   /usr/share/applications/LifeSuvadi-stop.desktop stop entry
 #
 # Usage: ./scripts/build-web-deb.sh
 # Output: dist/lifelogr-web_<version>_amd64.deb
@@ -47,7 +47,7 @@ need_cmd() {
     exit 1
   fi
 }
-need_cmd npm "Install Node.js: https://nodejs.org"
+need_cmd pnpm "Install Node.js (https://nodejs.org), then: npm install -g pnpm@10.28.0"
 need_cmd uv "Install uv: https://docs.astral.sh/uv/"
 need_cmd dpkg-deb "Install dpkg: apt install dpkg"
 
@@ -56,18 +56,18 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" \
          "$STAGE$INSTALL_DIR/bin" \
          "$STAGE$INSTALL_DIR/backend" \
-         "$STAGE$INSTALL_DIR/frontend" \
+         "$STAGE$INSTALL_DIR/web" \
          "$STAGE$INSTALL_DIR/assets" \
          "$STAGE/usr/share/applications"
 
 # ── 1. Build frontend ─────────────────────────────────────────────────────
 echo "[1/4] Building frontend..."
-cd "$ROOT/frontend"
-npm ci --quiet
+cd "$ROOT/web"
+pnpm install --frozen-lockfile --silent
 # Inject the version at build time so the About tab matches the bundle without
-# waiting on a backend /settings round-trip (see frontend/src/version.ts).
-VITE_APP_VERSION="$VERSION" npm run build
-echo "  → frontend/dist/ ($(du -sh dist/ | cut -f1))"
+# waiting on a backend /settings round-trip (see web/src/version.ts).
+VITE_APP_VERSION="$VERSION" pnpm build
+echo "  → web/dist/ ($(du -sh dist/ | cut -f1))"
 
 # ── 2. Export locked requirements + stage the bundled uv binary ───────────
 echo "[2/4] Exporting locked requirements + staging uv..."
@@ -87,14 +87,14 @@ cp -r "$ROOT/backend/app"            "$STAGE$INSTALL_DIR/backend/"
 cp    "$ROOT/backend/pyproject.toml" "$STAGE$INSTALL_DIR/backend/"
 cp    "$ROOT/backend/uv.lock"        "$STAGE$INSTALL_DIR/backend/"
 
-# Built frontend (copy the dist/ dir itself — main.py serves frontend/dist) + assets
-cp -r "$ROOT/frontend/dist"          "$STAGE$INSTALL_DIR/frontend/"
+# Built frontend (copy the dist/ dir itself — main.py serves web/dist) + assets
+cp -r "$ROOT/web/dist"          "$STAGE$INSTALL_DIR/web/"
 cp -r "$ROOT/assets/."               "$STAGE$INSTALL_DIR/assets/"
 
 # ── venv-build helper (re-runnable; called by postinst) ───────────────────
 cat > "$STAGE$INSTALL_DIR/bin/lifelogr-setup" << 'SETUPEOF'
 #!/bin/bash
-# Create/refresh the LifeLogr virtualenv on the TARGET using its own python3.
+# Create/refresh the LifeSuvadi virtualenv on the TARGET using its own python3.
 # Idempotent: safe to re-run after a failed (e.g. offline) first install.
 # Requires network access (downloads wheels from PyPI).
 set -euo pipefail
@@ -111,7 +111,7 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
-    echo "ERROR: LifeLogr requires Python >= 3.11; found $("$PY" --version 2>&1)." >&2
+    echo "ERROR: LifeSuvadi requires Python >= 3.11; found $("$PY" --version 2>&1)." >&2
     exit 1
 fi
 
@@ -138,14 +138,14 @@ echo "→ Verifying imports ..."
     echo "ERROR: venv import self-check failed at $VENV." >&2
     exit 1
 }
-echo "✓ LifeLogr venv ready."
+echo "✓ LifeSuvadi venv ready."
 SETUPEOF
 chmod 755 "$STAGE$INSTALL_DIR/bin/lifelogr-setup"
 
 # ── desktop launcher (free port, single instance, opens browser) ──────────
 cat > "$STAGE$INSTALL_DIR/bin/lifelogr" << 'LAUNCHEREOF'
 #!/usr/bin/env bash
-# LifeLogr desktop launcher.
+# LifeSuvadi desktop launcher.
 #   Picks a FREE port, starts the FastAPI server (single instance) as the
 #   current desktop user, opens the browser, and records pid+port for
 #   `lifelogr --stop`. Data lives in ~/.local/share/lifelogr (the app's own
@@ -241,7 +241,7 @@ case "${1:-}" in
             kill "$pid" 2>/dev/null || true; sleep 1; kill -9 "$pid" 2>/dev/null || true
             echo "lifelogr: stopped (was pid $pid, port $port)."
         elif [ -n "$st" ] && kill -0 "$pid" 2>/dev/null; then
-            echo "lifelogr: warning — pid $pid is not a LifeLogr server (recycled pid?); refusing to kill it." >&2
+            echo "lifelogr: warning — pid $pid is not a LifeSuvadi server (recycled pid?); refusing to kill it." >&2
         else
             echo "lifelogr: not running."
         fi
@@ -339,11 +339,11 @@ mkdir -p "$STAGE/usr/local/bin"
 ln -s "$INSTALL_DIR/bin/lifelogr" "$STAGE/usr/local/bin/lifelogr"
 
 # ── .desktop entries ──────────────────────────────────────────────────────
-cat > "$STAGE/usr/share/applications/LifeLogr.desktop" << EOF
+cat > "$STAGE/usr/share/applications/LifeSuvadi.desktop" << EOF
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=LifeLogr
+Name=LifeSuvadi
 GenericName=Journal
 Comment=Versatile journaling (web)
 Comment[en_US]=Versatile journaling (web)
@@ -353,15 +353,15 @@ Terminal=false
 Categories=Office;Utility;Journal;
 Keywords=journal;diary;notes;memoir;
 StartupNotify=true
-StartupWMClass=LifeLogr
+StartupWMClass=LifeSuvadi
 EOF
 
-cat > "$STAGE/usr/share/applications/LifeLogr-stop.desktop" << EOF
+cat > "$STAGE/usr/share/applications/LifeSuvadi-stop.desktop" << EOF
 [Desktop Entry]
 Type=Application
-Name=LifeLogr — Stop
-Comment=Stop the running LifeLogr server
-Comment[en_US]=Stop the running LifeLogr server
+Name=LifeSuvadi — Stop
+Comment=Stop the running LifeSuvadi server
+Comment[en_US]=Stop the running LifeSuvadi server
 Exec=$INSTALL_DIR/bin/lifelogr --stop
 Icon=$INSTALL_DIR/assets/lifelogr-logo.png
 Terminal=false
@@ -382,7 +382,7 @@ Conflicts: life-logr
 Replaces: life-logr
 Section: web
 Priority: optional
-Description: LifeLogr — Versatile journaling web app
+Description: LifeSuvadi — Versatile journaling web app
  Launched from the desktop menu on a free port; runs as your user with
  data in ~/.local/share/lifelogr. The Python venv is built on the target
  at install time (needs network), so it runs on any Python 3.11+ / amd64
@@ -398,7 +398,7 @@ EOF
 # those pids, then pkill any uvicorn serving /opt/lifelogr as a fallback.
 cat > "$STAGE/DEBIAN/preinst" << 'PREEOF'
 #!/bin/bash
-# Stop running LifeLogr instances before install/upgrade. The app runs as a
+# Stop running LifeSuvadi instances before install/upgrade. The app runs as a
 # per-user process (not root, no systemd service), so we locate each user's
 # runtime file and stop those pids, then pkill any uvicorn serving
 # /opt/lifelogr as a fallback.
@@ -407,7 +407,7 @@ set -e
 stop_pid() {
     pid="$1"; rt="${2:-}"
     [ -n "${pid:-}" ] || return 0
-    # Only kill if it's genuinely a LifeLogr uvicorn process — guards against
+    # Only kill if it's genuinely a LifeSuvadi uvicorn process — guards against
     # the pid having been recycled to an unrelated process after a stop.
     if kill -0 "$pid" 2>/dev/null \
        && grep -qa "app.main:app" /proc/"$pid"/cmdline 2>/dev/null; then
@@ -450,7 +450,7 @@ set -e
 #   sudo /opt/lifelogr/bin/lifelogr-setup
 if ! /opt/lifelogr/bin/lifelogr-setup; then
     echo "" >&2
-    echo "LifeLogr setup did not complete (network issue?)." >&2
+    echo "LifeSuvadi setup did not complete (network issue?)." >&2
     echo "Re-run once online:  sudo /opt/lifelogr/bin/lifelogr-setup" >&2
     exit 1
 fi
@@ -461,9 +461,9 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "LifeLogr installed!"
-echo "  - Launch:    'LifeLogr' in your app menu, or run:  lifelogr"
-echo "  - Stop:      'LifeLogr — Stop', or:  lifelogr --stop"
+echo "LifeSuvadi installed!"
+echo "  - Launch:    'LifeSuvadi' in your app menu, or run:  lifelogr"
+echo "  - Stop:      'LifeSuvadi — Stop', or:  lifelogr --stop"
 echo "  - Data:      ~/.local/share/lifelogr/"
 echo "  - Logs:      ~/.local/share/lifelogr/server.log"
 echo ""
@@ -484,7 +484,7 @@ cat > "$STAGE/DEBIAN/postrm" << 'POSTEOF'
 set -e
 if [ "$1" = "purge" ]; then
     rm -rf /opt/lifelogr /var/cache/lifelogr-uv
-    rm -f /usr/share/applications/LifeLogr.desktop /usr/share/applications/LifeLogr-stop.desktop
+    rm -f /usr/share/applications/LifeSuvadi.desktop /usr/share/applications/LifeSuvadi-stop.desktop
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database -q /usr/share/applications || true
     fi
@@ -504,6 +504,6 @@ echo "=== Done: dist/${PKG_NAME}_${VERSION}_${ARCH}.deb ($DEB_SIZE) ==="
 echo ""
 echo "Install:  sudo dpkg -i dist/${PKG_NAME}_${VERSION}_${ARCH}.deb"
 echo "          (builds the venv on first install — needs network)"
-echo "Launch:   lifelogr   (or 'LifeLogr' in the app menu)"
+echo "Launch:   lifelogr   (or 'LifeSuvadi' in the app menu)"
 echo "Stop:     lifelogr --stop"
 echo "Purge:    sudo dpkg --purge ${PKG_NAME}"

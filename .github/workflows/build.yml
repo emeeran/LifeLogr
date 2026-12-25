@@ -21,17 +21,18 @@ permissions:
 jobs:
   # ── Test gate ──
   # `needs:` can't reference jobs in another workflow, so the supported way to
-  # gate a release on CI is to call CI as a reusable workflow. The build jobs
-  # below depend on this — a tag can't produce installers unless backend lint/
-  # type/test, frontend build, and the Playwright e2e suite are all green.
+  # gate a release on CI is to call CI as a reusable workflow. The build job
+  # below depends on this — a tag can't produce installers unless backend lint/
+  # type/test, web and phone UI builds, and the Playwright e2e suite are all green.
   tests:
     uses: ./.github/workflows/ci.yml
 
-  # ── Linux Desktop (.deb) ──
+  # ── Linux web app (.deb) ──
+  # The app ships as a browser app served on 127.0.0.1; the installer is the
+  # web .deb built by scripts/build-web-deb.sh (same build + metadata
+  # validation as CI's manual web-deb-build job).
   build-linux:
     needs: [tests]
-    # Pinned: the deb targets Ubuntu 24.04 and the snip feature needs
-    # libpipewire-0.3-dev, whose pkg-config name drifted on newer runners.
     runs-on: ubuntu-24.04
     env:
       # Presence flag for the release-signing secret: `secrets` cannot be
@@ -41,87 +42,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.11' }
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri -> target
-
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2.0.0" --locked
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v4
         with: { enable-cache: true }
 
-      - name: Install system deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev \
-            libgbm-dev
+      - name: Build the web .deb
+        run: bash scripts/build-web-deb.sh
 
-      - name: Build frontend
+      - name: Validate the package metadata
         run: |
-          VER=$(grep -m1 '"version"' desktop/src-tauri/tauri.conf.json | sed 's/.*: *"\(.*\)".*/\1/')
-          echo "VITE_APP_VERSION=$VER"
-          cd frontend && npm ci && VITE_APP_VERSION="$VER" npm run build
-
-      - name: Build backend binary
-        run: |
-          cd backend && uv sync --frozen
-          uv run pyinstaller ../desktop/scripts/pyinstaller.spec \
-            --noconfirm --distpath ../desktop/dist --workpath ../desktop/build/pyinstaller
-
-      - name: Prepare sidecar
-        # The sidecar Tauri launches is a launcher; the PyInstaller backend is
-        # a one-directory tree shipped as a Tauri resource (tauri.conf.json).
-        run: |
-          cp desktop/scripts/lifelogr-backend.sh \
-            desktop/src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu
-          chmod +x desktop/src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu
-
-      - name: Verify backend tree
-        run: |
-          ./desktop/dist/lifelogr-backend/lifelogr-backend --host 127.0.0.1 --port 18765 &
-          PID=$!; sleep 5
-          curl -sf http://127.0.0.1:18765/health | grep -q ok
-          kill $PID 2>/dev/null || true
-
-      - name: Build Tauri (.deb)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: desktop
-          tauriScript: cargo tauri
-          # Only create/publish a Release on real version tags; on a manual
-          # workflow_dispatch this is empty, so we just build + upload the artifact.
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: 'LifeLogr ${{ github.ref_name }}'
+          DEB="$(find dist -maxdepth 1 -type f -name 'lifelogr-web_*.deb' | head -n1)"
+          [ -n "$DEB" ] || { echo "no web .deb produced" >&2; exit 1; }
+          dpkg-deb --info "$DEB"
+          LISTING="$(dpkg-deb --contents "$DEB")"
+          for path in \
+            opt/lifelogr/bin/lifelogr \
+            opt/lifelogr/bin/lifelogr-setup \
+            opt/lifelogr/bin/uv \
+            opt/lifelogr/backend/requirements.txt \
+            opt/lifelogr/backend/app/main.py \
+            opt/lifelogr/web/dist/index.html; do
+            if ! echo "$LISTING" | grep -q "\./${path}\$"; then
+              echo "web .deb is missing: $path" >&2
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux-packages
-          path: desktop/src-tauri/target/release/bundle/
+          path: dist/lifelogr-web_*.deb
 
       # Release integrity: sha256 checksums so installers can be verified
-      # out-of-band. tauri-action owns the upload of the bundles themselves, so
-      # we write a checksums.txt next to them and attach it to the same Release
-      # (updating the draft/entry tauri-action created for this tag).
+      # out-of-band. checksums.txt is attached to the Release next to the .deb.
       - name: Generate sha256 checksums
         run: |
-          cd desktop/src-tauri/target/release/bundle
-          find deb -maxdepth 1 -type f -name '*.deb' \
-            -exec sha256sum {} \; | sed 's|\./||' > "$GITHUB_WORKSPACE/checksums.txt"
+          cd dist
+          sha256sum lifelogr-web_*.deb > "$GITHUB_WORKSPACE/checksums.txt"
           cat "$GITHUB_WORKSPACE/checksums.txt"
 
       - uses: actions/upload-artifact@v4
@@ -166,14 +130,18 @@ jobs:
           name: linux-checksums-signature
           path: checksums.txt.asc
 
-      - name: Attach checksums.txt to the GitHub Release
+      # Only create/publish a Release on real version tags; on a manual
+      # workflow_dispatch we just build + upload the artifacts above.
+      - name: Publish the .deb + checksums to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          name: 'LifeSuvadi ${{ github.ref_name }}'
           # checksums.txt.asc only exists when the signing step ran; unmatched
           # entries in this list are skipped (fail_on_unmatched_files is off).
           files: |
+            dist/lifelogr-web_*.deb
             checksums.txt
             checksums.txt.asc
         env:
@@ -183,66 +151,3 @@ jobs:
       # would go here — docker/build-push-action@v6 against ghcr.io/<owner>/
       # lifelogr, tagged with the version and `latest`, pushing the same
       # checksum treatment (cosign sign / digest export) for the image.
-
-  # ── Install smoke (.deb) ──
-  # A green build only proves the bundlers ran; this proves the artifacts a
-  # user downloads actually install and boot. It runs in the distro the deb
-  # targets (ubuntu:24.04) rather than on the runner, so dpkg behaves like it
-  # does on a user machine. The Tauri GUI needs a display, so the smoke
-  # launches the packaged backend sidecar directly — that binary IS the
-  # /health server the shell spawns (scripts/sidecar-health-smoke.sh, which
-  # mirrors spawn_sidecar's args + env).
-  install-smoke:
-    needs: [build-linux]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    container:
-      # Google's mirror of the official image: Docker Hub rate-limits the
-      # shared runner IPs (429), which failed this job for v0.28.0.
-      image: mirror.gcr.io/library/ubuntu:24.04
-    steps:
-      # The stock ubuntu image ships neither curl nor git (checkout needs it),
-      # and pgrep (procps) backs the smoke's orphan assertion.
-      - name: Install container tooling
-        run: |
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            curl ca-certificates procps git
-
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-packages
-          path: packages
-
-      - name: Install the desktop .deb
-        run: |
-          DEB="$(find packages -type f -name '*.deb' | head -n1)"
-          [ -n "$DEB" ] || { echo "no .deb found in the linux-packages artifact" >&2; exit 1; }
-          echo "Installing $DEB"
-          # The README's documented user flow: dpkg -i, then `apt-get -f
-          # install` pulls in every unmet Depends (tauri.conf.json
-          # bundle.linux.deb.depends + Tauri's webkit/gtk). On a clean box
-          # dpkg -i exits non-zero ("dependency problems - leaving
-          # unconfigured"), which under bash -e used to abort the step before
-          # apt could finish — so the fallback is explicit. No hand-kept
-          # pre-install list: it silently drifted from the real Depends.
-          dpkg -i "$DEB" || apt-get -f install -y --no-install-recommends
-          # Assert the install, not just dpkg's exit code: "install ok
-          # installed" and a dependency-clean dpkg state. The Debian package
-          # name is `life-logr` (Tauri kebab-cases productName "LifeLogr").
-          dpkg -s life-logr
-          dpkg -s life-logr | grep -q '^Status: install ok installed'
-          apt-get check
-          # Tauri places the shell and the externalBin sidecar side by side in
-          # /usr/bin, stripping the target triple from the sidecar's name
-          # (lifelogr-backend-x86_64-unknown-linux-gnu → lifelogr-backend). The
-          # sidecar is a launcher; the backend tree it starts is a resource.
-          test -x /usr/bin/lifelogr
-          test -x /usr/bin/lifelogr-backend
-          test -x /usr/lib/LifeLogr/backend/lifelogr-backend
-
-      - name: Smoke the .deb — packaged sidecar /health + clean shutdown
-        run: timeout 240 bash scripts/sidecar-health-smoke.sh /usr/bin/lifelogr-backend 18765

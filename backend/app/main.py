@@ -2,27 +2,6 @@
 
 from __future__ import annotations
 
-# Patch sqlite3 with pysqlite3 in PyInstaller builds where the bundled
-# sqlite3 has issues with qualified column names (e.g. "entries.title").
-import sys
-
-# Frozen builds: give subprocesses (tesseract, ffmpeg, …) the system library
-# path back instead of the bundle's /tmp/_MEI… dir — see core/frozen_env.py.
-if getattr(sys, "frozen", False):
-    from app.core.frozen_env import restore_system_library_path
-
-    restore_system_library_path()
-
-try:
-    import pysqlite3 as _pysqlite3  # type: ignore[import-untyped]
-
-    if getattr(sys, "frozen", False):
-        sys.modules["sqlite3"] = _pysqlite3
-except ImportError:
-    import logging
-
-    logging.getLogger(__name__).debug("pysqlite3 not available; using stdlib sqlite3")
-
 import asyncio
 import logging
 import secrets
@@ -58,7 +37,7 @@ logger = logging.getLogger("lifelogr")
 # Resolve project root (3 levels up from this file)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _ASSETS_DIR = _PROJECT_ROOT / "assets"
-_FRONTEND_DIST = _PROJECT_ROOT / "frontend" / "dist"
+_FRONTEND_DIST = _PROJECT_ROOT / "web" / "dist"
 
 
 @asynccontextmanager
@@ -193,7 +172,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="Your Day in Media & Minutes",
+    description="Your days, kept",
     version=settings.APP_VERSION,
     lifespan=lifespan,
     docs_url=None if settings.is_production else "/docs",
@@ -664,7 +643,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 from app.routers.ai import router as ai_router  # noqa: E402
 from app.routers.backup import router as backup_router  # noqa: E402
 from app.routers.box import router as box_router  # noqa: E402
-from app.routers.dropbox import router as dropbox_router  # noqa: E402
 from app.routers.encryption import (  # noqa: E402
     global_router as encryption_global_router,
     note_encryption_router as encryption_notes_router,
@@ -676,8 +654,6 @@ from app.routers.google_drive import router as google_drive_router  # noqa: E402
 from app.routers.jobs import router as jobs_router  # noqa: E402
 from app.routers.media import router as media_router  # noqa: E402
 from app.routers.notes import router as notes_router  # noqa: E402
-from app.routers.onedrive import router as onedrive_router  # noqa: E402
-from app.routers.prompts import router as prompts_router  # noqa: E402
 from app.routers.recordings import router as recordings_router  # noqa: E402
 from app.routers.camera import router as camera_router  # noqa: E402
 from app.routers.search import router as search_router  # noqa: E402
@@ -686,7 +662,6 @@ from app.routers.context import router as context_router  # noqa: E402
 from app.routers.system import router as system_router  # noqa: E402
 from app.routers.tags import router as tags_router  # noqa: E402
 from app.routers.templates import router as templates_router  # noqa: E402
-from app.routers.video_notes import router as video_router  # noqa: E402
 
 app.include_router(ai_router)
 app.include_router(entries_router)
@@ -699,16 +674,12 @@ app.include_router(backup_router)
 app.include_router(google_drive_router)
 app.include_router(jobs_router)
 app.include_router(box_router)
-app.include_router(onedrive_router)
-app.include_router(dropbox_router)
-app.include_router(prompts_router)
 app.include_router(encryption_router)
 app.include_router(encryption_global_router)
 app.include_router(encryption_notes_router)
 app.include_router(export_router)
 app.include_router(search_router)
 app.include_router(templates_router)
-app.include_router(video_router)
 app.include_router(settings_router)
 from app.routers.sync import router as sync_router  # noqa: E402
 
@@ -757,29 +728,26 @@ async def health_check() -> Any:
 
     from sqlalchemy import text
 
-    # 1. Database (hard dependency)
+    # 1. Database (hard dependency) and 2. FTS5 (soft — search feature), on
+    # one pooled connection. The FTS probe uses LIMIT 1: it proves the virtual
+    # table answers without the full index walk that count(*) does on a big
+    # journal — this runs on every /health poll.
     try:
         from app.core.database import engine
 
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-        checks["database"] = "ok"
+            checks["database"] = "ok"
+            try:
+                await conn.execute(text("SELECT rowid FROM entries_fts LIMIT 1"))
+                checks["fts"] = "ok"
+            except Exception:
+                logger.warning("Health check FTS failed", exc_info=True)
+                checks["fts"] = "unavailable"
     except Exception:
         logger.error("Health check DB failed", exc_info=True)
         checks["database"] = "error"
         healthy = False
-
-    # 2. FTS5 (soft — search feature). LIMIT 1 proves the virtual table
-    # answers without the full index walk that count(*) does on a big journal
-    # — this probe runs on every /health poll.
-    try:
-        from app.core.database import engine
-
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT rowid FROM entries_fts LIMIT 1"))
-        checks["fts"] = "ok"
-    except Exception:
-        logger.warning("Health check FTS failed", exc_info=True)
         checks["fts"] = "unavailable"
 
     # 3. Scheduler (soft)
@@ -865,7 +833,7 @@ async def health_check() -> Any:
 
 @app.get("/api/v1/brand/logo")
 async def brand_logo() -> FileResponse:
-    """Return the LifeLogr logo (PNG preferred, SVG fallback).
+    """Return the LifeSuvadi logo (PNG preferred, SVG fallback).
 
     In packaged desktop builds the source ``assets/`` directory is not on
     disk (it is baked into the frontend bundle instead), so both candidates
@@ -881,8 +849,9 @@ async def brand_logo() -> FileResponse:
 
 
 # Serve built frontend in production — MUST be registered AFTER all API routes
-# so that API GET requests are matched before this catch-all.
-if _FRONTEND_DIST.is_dir():
+# so that API GET requests are matched before this catch-all. Checked by file:
+# web/dist itself always exists (its .gitkeep is there for go:embed).
+if (_FRONTEND_DIST / "index.html").is_file():
     app.mount(
         "/assets", StaticFiles(directory=str(_FRONTEND_DIST / "assets")), name="frontend-assets"
     )
@@ -918,7 +887,7 @@ if __name__ == "__main__":
 
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="LifeLogr backend server")
+    parser = argparse.ArgumentParser(description="LifeSuvadi backend server")
     parser.add_argument("--host", default=settings.BIND_HOST, help="Bind host")
     parser.add_argument("--port", type=int, default=settings.BIND_PORT, help="Bind port")
     args = parser.parse_args()

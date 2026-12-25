@@ -1,4 +1,4 @@
-# LifeLogr — Release Process
+# LifeSuvadi — Release Process
 
 > The short checklist for cutting a release, distilled from the 2026-11-20
 > production-readiness audit (whose one-time report was removed from the repo
@@ -10,9 +10,9 @@
 Run everything CI runs, plus the two checks CI only partially covers:
 
 ```bash
-make check          # ruff + mypy (strict) + pytest + vue-tsc + vitest + eslint
-make check-version  # the seven version sources agree
-make docs-check     # doc version strings match frontend/package.json
+make check          # ruff + mypy (strict) + pytest + typecheck + vitest + eslint (web/ and mobile/ui/) + Go
+make check-version  # the six version sources agree
+make docs-check     # doc version strings match web/package.json
 ```
 
 `docs-check` exists because a past version bump updated the version
@@ -22,7 +22,7 @@ never edits docs — after bumping, update the version strings in
 
 ## Cutting the release
 
-1. `make bump V=x.y.z` — never edit the seven version sources by hand.
+1. `make bump V=x.y.z` — never edit the six version sources by hand.
 2. Refresh the lockfiles if dependencies moved (`uv.lock`, `Cargo.lock` — both
    0.19.1 and 0.21.1 needed a follow-up lockfile-refresh commit).
 3. Move the changelog's `[Unreleased]` section to `## [x.y.z] — <date>`.
@@ -30,10 +30,9 @@ never edits docs — after bumping, update the version strings in
    filters out `[Unreleased]`, so a section must be dated before users see it.
 4. `git checkout -b release/x.y.z` — `main` is protected; branch first.
    Conventional-commit messages, no AI co-author trailers.
-5. Build the artifacts: `cd desktop && make build` (the `.deb` — the
-   CI-tested path; it is the only desktop artifact, the AppImage was dropped
-   after 0.24.2). `scripts/build-web-deb.sh` builds the web `.deb`, which is
-   **community-supported and has no CI coverage**; treat it as best-effort.
+5. Build the artifact: `scripts/build-web-deb.sh` builds the web `.deb`
+   (`dist/lifelogr-web_<ver>_amd64.deb`) — the same script `build.yml` runs on
+   a tag. The Tauri desktop shell (and its `.deb`) was removed.
 6. Tag only after the full CI gate is green — `build.yml` will not produce
    installers from a red build, and a tag can't be re-pointed cheaply.
 7. Attach the Android APK. CI doesn't build it: the release signing key
@@ -41,10 +40,10 @@ never edits docs — after bumping, update the version strings in
    release machine, and every APK must be signed with it or phones can't
    update in place. Build with `tauri android build --apk --target aarch64`
    from `mobile/src-tauri`, then `zipalign -p 4` + `apksigner sign` with that
-   key, and upload it as `LifeLogr-x.y.z-arm64.apk` alongside the `.deb`.
+   key, and upload it as `LifeSuvadi-x.y.z-arm64.apk` alongside the `.deb`.
    Add its sha256 to the release notes and to `checksums.txt`.
 
-A release ships exactly two installers: the desktop `.deb` and the Android
+A release ships exactly two installers: the web `.deb` and the Android
 APK.
 
 ## Known open items (inherited from the audit)
@@ -60,9 +59,6 @@ Deliberately not fixed, tracked here so they survive the audit file's removal:
   parties — privacy product call, not a bug.
 - Legacy v1 credential-key format is accepted forever; a forced re-encrypt on
   upgrade was declined for now.
-- The Tauri shell-open allowlist accepts any `http(s)` URL, and the Rust
-  `save_url_as`/`upload_file_as` commands don't CRLF-escape webview-supplied
-  strings (contained: loopback, trusted callers).
 - Accepted risks: the web deb ships `APP_ENV=development` (loopback-only,
   single-user); the trust-any-loopback CSRF guard covers destructive
   endpoints only.

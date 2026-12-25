@@ -1,0 +1,22 @@
+.notes-view .rail-seg {
+  display: inline-flex;
+  padding: 1px;
+  border-radius: 0.35rem;
+  background: var(--color-surface-hover);
+}
+.notes-view .rail-seg button {
+  display: inline-flex;
+  padding: 3px 5px;
+  border-radius: 0.3rem;
+  color: var(--color-text-muted);
+}
+.notes-view .rail-seg button.on {
+  background: var(--color-surface);
+  color: var(--color-accent);
+}
+.notes-view .sort-sel {
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  outline: none;
+}

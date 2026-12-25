@@ -44,24 +44,19 @@ backend/media/
 
 # Build artifacts
 .vite/
-# package-lock.json is TRACKED (npm ci in Docker/CI depends on it) — never ignore it.
-frontend/test-results/
+# web/pnpm-lock.yaml and mobile/ui/package-lock.json are TRACKED (frozen installs
+# in Docker/CI depend on them) — never ignore them.
+web/test-results/
 backend/test-results/
-frontend/playwright-report/
+mobile/ui/test-results/
+web/playwright-report/
+mobile/ui/playwright-report/
 
 # Packaging / distribution
 releases/
 *.AppImage
 *.deb
 *.rpm
-
-# Tauri / desktop build
-desktop/src-tauri/target/
-desktop/src-tauri/binaries/
-# PyInstaller sidecar binaries built fresh by CI/dev.sh — never commit
-desktop/src-tauri/lifelogr-backend-*
-desktop/build/
-desktop/dist/
 
 # Root-level node_modules (no root package.json)
 node_modules/
@@ -75,9 +70,6 @@ node_modules/
 
 # Local model artifacts (never commit)
 backend/models/
-
-# Local linker shim for builds on hosts without libgbm-dev (see desktop/scripts/setup-linux.sh)
-desktop/.build-libs/
 
 # Pipeline process scratch (plans, test logs) — not product
 .pipeline/
@@ -109,3 +101,12 @@ mobile/target/
 
 # Command Code local taste/memory (agent tooling, not product)
 .commandcode/
+
+# Go server (groot-go layout)
+/bin/
+.groot/sync-report.json
+# The built UI is embedded by go:embed; .gitkeep keeps the directory present
+# so `go build` works before the UI is built.
+!web/dist/
+web/dist/*
+!web/dist/.gitkeep

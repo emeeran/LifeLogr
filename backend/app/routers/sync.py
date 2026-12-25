@@ -291,7 +291,7 @@ async def media_pull(
     # Attachments run to tens of MB — read off the event loop so one pull
     # can't stall every other sync client this listener serves.
     data = await asyncio.to_thread(path.read_bytes)
-    # Real MIME from the filename (same helper video_notes uses); "image/*"
+    # Real MIME from the filename (extension-based); "image/*"
     # and friends are not valid Content-Type values and phones key off the
     # exact type when storing/decrypting the blob.
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"

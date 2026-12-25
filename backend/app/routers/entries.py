@@ -142,6 +142,21 @@ def _to_response(entry: Entry) -> EntryResponse:
     )
 
 
+def _thumb_media_id(entry: Entry) -> int | None:
+    """Id of the entry's first image attachment, or ``None``.
+
+    Same pick the timeline used to make client-side from
+    ``GET /media/entry/{id}`` (ordered by ``created_at``): the first row whose
+    type is ``image`` / ``image/*``.
+    """
+    images = [
+        m for m in entry.media if m.media_type == "image" or m.media_type.startswith("image/")
+    ]
+    if not images:
+        return None
+    return min(images, key=lambda m: (m.created_at, m.id)).id
+
+
 def _to_list_item(entry: Entry, snippet: str) -> EntryListItem:
     """Convert an Entry (loaded WITHOUT its body) to a lightweight list item.
 
@@ -158,6 +173,7 @@ def _to_list_item(entry: Entry, snippet: str) -> EntryListItem:
         is_encrypted=entry.is_encrypted,
         tags=[TagBrief(id=a.tag.id, name=a.tag.name) for a in entry.tag_associations if a.tag],
         media_count=len(entry.media),
+        thumb_media_id=_thumb_media_id(entry),
         has_recording=len(entry.recordings) > 0,
         latitude=entry.latitude,
         longitude=entry.longitude,
@@ -564,7 +580,7 @@ async def export_diarium(
     NOTE: Diarium itself has no generic JSON import — to move entries into
     Diarium use the Daylio CSV export (its documented migration format) or the
     .diary export (native backup restore). This file exists for tooling and
-    re-import into LifeLogr (also via /import/file, where the importer accepts
+    re-import into LifeSuvadi (also via /import/file, where the importer accepts
     both this shape and Diarium's capitalized tick-keyed object model).
     """
     mood_to_rating = {"awful": 1, "bad": 2, "meh": 3, "good": 4, "great": 5}
@@ -629,7 +645,7 @@ async def export_archive(
     as_job: bool = Query(False, description="Build as a polled job; returns {job_id}"),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Export entries + notes + media as the native LifeLogr archive ZIP.
+    """Export entries + notes + media as the native LifeSuvadi archive ZIP.
 
     Full-fidelity, self-contained: ``lifelogr.json`` (entries with media and
     events, notes with folders/pages/attachments) plus every referenced media
@@ -660,7 +676,7 @@ async def export_json(
     end_date: date | None = Query(None, description="YYYY-MM-DD, inclusive"),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    """Export entries as a portable LifeLogr JSON document.
+    """Export entries as a portable LifeSuvadi JSON document.
 
     Schema: ``{"app":"lifelogr","version":1,"entries":[{entry_date,title,body,mood,tags}]}``.
     Round-trips through the ``/import/file`` JSON importer.
@@ -1303,7 +1319,7 @@ def _parse_import_file(
                 if doc.get("format") != ARCHIVE_FORMAT:
                     raise HTTPException(
                         status_code=422,
-                        detail="Not a LifeLogr archive (unexpected format field)",
+                        detail="Not a LifeSuvadi archive (unexpected format field)",
                     )
                 for item in doc.get("entries", []):
                     media_items = []
@@ -1823,7 +1839,7 @@ async def _run_entry_import(
                         idx,
                         str(ed),
                         entry.get("title"),
-                        "matches an entry deleted in LifeLogr",
+                        "matches an entry deleted in LifeSuvadi",
                     )
                 else:
                     outcome = await _merge_existing_entry(
@@ -2121,7 +2137,7 @@ async def _merge_existing_entry(
             await _attach_imported_events(db, row, fresh_events)
 
     # Tags and tracker readings are additive: a pull must never drop a
-    # LifeLogr-side #hashtag. Only fill in what the entry is missing.
+    # LifeSuvadi-side #hashtag. Only fill in what the entry is missing.
     existing_tags = {
         tag_id: value
         for tag_id, value in (

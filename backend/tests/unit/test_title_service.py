@@ -1,4 +1,4 @@
-"""`derive_title` mirrors `frontend/src/utils/autoTitle.ts`.
+"""`derive_title` mirrors `web/src/utils/autoTitle.ts`.
 
 The two suites use the same cases, so a divergence fails here or in Vitest
 rather than silently producing titles the editor would not.

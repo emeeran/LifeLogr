@@ -1,6 +1,6 @@
-//! LifeLogr mobile shell — the Tauri v2 Android app.
+//! LifeSuvadi mobile shell — the Tauri v2 Android app.
 //!
-//! One typed wrapper per command in `frontend/src/api/mobile/router.ts`
+//! One typed wrapper per command in `web/src/api/mobile/router.ts`
 //! (camelCase JS args map to snake_case parameters automatically), each
 //! forwarding to `lifelogr_mobile_core::commands::dispatch` with the same
 //! argument object the core's tests build — one code path, exercised on the
@@ -25,7 +25,7 @@ fn dispatch_via(store: &State<'_, Store>, command: &str, args: Value) -> R {
     dispatch(store, command, &args)
 }
 
-// ── Entries (frontend/src/api/mobile/router.ts: entries handlers) ───────────
+// ── Entries (web/src/api/mobile/router.ts: entries handlers) ───────────
 
 #[tauri::command]
 fn entries_list(
@@ -118,11 +118,6 @@ fn entries_calendar(store: State<'_, Store>, year: i64, month: i64) -> R {
 #[tauri::command]
 fn entries_on_this_day(store: State<'_, Store>) -> R {
     dispatch_via(&store, "entries_on_this_day", json!({}))
-}
-
-#[tauri::command]
-fn entries_stats(store: State<'_, Store>, weeks: i64) -> R {
-    dispatch_via(&store, "entries_stats", json!({ "weeks": weeks }))
 }
 
 // ── Tags (editor chip row + inline # autocomplete) ──────────────────────────
@@ -369,7 +364,6 @@ pub fn run() {
             entries_search,
             entries_calendar,
             entries_on_this_day,
-            entries_stats,
             drafts_get,
             drafts_save,
             tags_list,
@@ -432,7 +426,7 @@ pub fn run() {
             recordings_delete,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running LifeLogr mobile");
+        .expect("error while running LifeSuvadi mobile");
 }
 
 // ── Encryption + applock + wipe (H5/G1/G3): the crypto
@@ -831,7 +825,7 @@ async fn sync_media_locate(app: tauri::AppHandle, id: i64) -> R {
 }
 
 /// The viewer's Download: copy the attachment into the public
-/// `Download/LifeLogr` folder. Tauri's `download_dir()` on Android is the
+/// `Download/LifeSuvadi` folder. Tauri's `download_dir()` on Android is the
 /// app's private external dir (invisible in most file managers), so the
 /// public path is used first; Android ≤ 10 needs a storage permission the
 /// app doesn't request, so a failure there falls back to the private dir

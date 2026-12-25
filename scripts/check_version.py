@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Assert the app version is consistent across all seven source-of-truth files.
+"""Assert the app version is consistent across all six source-of-truth files.
 
-LifeLogr's version is duplicated in seven places (see ``make bump``); a manual
+LifeSuvadi's version is duplicated in six places (see ``make bump``); a manual
 edit to any one drifts silently and ships a mismatched bundle. This script
 extracts each and exits non-zero if they disagree, so CI catches the drift
 before release. Run locally with ``make check-version``.
@@ -33,21 +33,6 @@ def _config_version() -> str:
     return m.group(1)
 
 
-def _cargo_version() -> str:
-    text = (ROOT / "desktop" / "src-tauri" / "Cargo.toml").read_text()
-    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
-    if not m:
-        raise RuntimeError("Could not find version in desktop/src-tauri/Cargo.toml")
-    return m.group(1)
-
-
-def _tauri_conf_version() -> str:
-    data = json.loads((ROOT / "desktop" / "src-tauri" / "tauri.conf.json").read_text())
-    if "version" not in data:
-        raise RuntimeError("Could not find version in desktop/src-tauri/tauri.conf.json")
-    return str(data["version"])
-
-
 def _mobile_cargo_version() -> str:
     text = (ROOT / "mobile" / "src-tauri" / "Cargo.toml").read_text()
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
@@ -77,9 +62,16 @@ def _mobile_lock_version() -> str:
 
 
 def _frontend_version() -> str:
-    data = json.loads((ROOT / "frontend" / "package.json").read_text())
+    data = json.loads((ROOT / "web" / "package.json").read_text())
     if "version" not in data:
-        raise RuntimeError("Could not find version in frontend/package.json")
+        raise RuntimeError("Could not find version in web/package.json")
+    return str(data["version"])
+
+
+def _phone_ui_version() -> str:
+    data = json.loads((ROOT / "mobile" / "ui" / "package.json").read_text())
+    if "version" not in data:
+        raise RuntimeError("Could not find version in mobile/ui/package.json")
     return str(data["version"])
 
 
@@ -87,9 +79,8 @@ def main() -> int:
     sources = {
         "backend/pyproject.toml": _pyproject_version(),
         "backend/app/core/config.py": _config_version(),
-        "desktop/src-tauri/Cargo.toml": _cargo_version(),
-        "desktop/src-tauri/tauri.conf.json": _tauri_conf_version(),
-        "frontend/package.json": _frontend_version(),
+        "web/package.json": _frontend_version(),
+        "mobile/ui/package.json": _phone_ui_version(),
         "mobile/src-tauri/Cargo.toml": _mobile_cargo_version(),
         "mobile/src-tauri/tauri.conf.json": _mobile_tauri_conf_version(),
     }
@@ -102,12 +93,12 @@ def main() -> int:
     if release is None or lock_version != release:
         print(
             "\n✘ Version drift detected — run `make bump V=<version>` to sync "
-            "all seven sources (and refresh mobile/Cargo.lock).",
+            "all six sources (and refresh mobile/Cargo.lock).",
             file=sys.stderr,
         )
         print(f"  mobile/Cargo.lock (lifelogr-mobile): {lock_version}", file=sys.stderr)
         return 1
-    print(f"\nAll seven sources agree: {release}")
+    print(f"\nAll six sources agree: {release}")
     print(f"mobile/Cargo.lock entry matches: {lock_version}")
     return 0
 

@@ -12,8 +12,8 @@ backend/.env
 local/
 releases/
 docs/
-desktop/
-node_modules/
+**/node_modules/
+mobile/
 **/__pycache__/
 *.pyc
 .git/

@@ -1,0 +1,49 @@
+.entry-editor .toolbar-slide-enter-active,
+.entry-editor .toolbar-slide-leave-active {
+  transition: all 0.15s ease;
+  overflow: hidden;
+}
+.entry-editor .toolbar-slide-enter-from,
+.entry-editor .toolbar-slide-leave-to {
+  max-height: 0;
+  opacity: 0;
+}
+.entry-editor .toolbar-slide-enter-to,
+.entry-editor .toolbar-slide-leave-from {
+  max-height: 120px;
+  opacity: 1;
+}
+.entry-editor .drag-enter-active,
+.entry-editor .drag-leave-active {
+  transition: all 0.2s ease;
+}
+.entry-editor .drag-enter-from,
+.entry-editor .drag-leave-to {
+  opacity: 0;
+}
+.entry-editor .md-body .enc-block {
+  display: inline-block;
+  transition: all 0.2s;
+}
+.entry-editor .md-body .enc-block:hover {
+  opacity: 0.8;
+  transform: translateY(-1px);
+}
+/* ── OCR toast ── */
+.entry-editor .ocr-toast {
+  position: absolute;
+  bottom: 3rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}

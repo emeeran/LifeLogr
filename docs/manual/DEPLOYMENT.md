@@ -1,6 +1,6 @@
-# LifeLogr — Deployment & Packaging Guide
+# LifeSuvadi — Deployment & Packaging Guide
 
-> How to build, deploy, and package LifeLogr for all platforms.
+> How to build, deploy, and package LifeSuvadi for all platforms.
 
 ---
 
@@ -10,7 +10,7 @@
 2. [Building for Production](#2-building-for-production)
 3. [Docker Deployment](#3-docker-deployment)
 4. [systemd Service](#4-systemd-service)
-5. [Desktop Packaging (Tauri)](#5-desktop-packaging-tauri)
+5. [Linux Packaging (web `.deb`)](#5-linux-packaging-web-deb)
 6. [CI/CD Pipeline](#6-cicd-pipeline)
 7. [Environment Variables](#7-environment-variables)
 8. [Data Storage](#8-data-storage)
@@ -23,24 +23,24 @@
 ### Prerequisites
 
 - **Python 3.11+** with `uv` package manager
-- **Node.js 20+** with npm
-- **Rust** (for Tauri desktop builds)
+- **Node.js 20+** with pnpm 10.28 (`npm install -g pnpm@10.28.0`)
+- **Rust** (only for the Android app in `mobile/`)
 - **Git**
 
 ### Quick Start
 
 ```bash
 # Clone the repo
-git clone https://github.com/emeeran/LifeLogr.git
-cd LifeLogr
+git clone https://github.com/emeeran/LifeSuvadi.git
+cd LifeSuvadi
 
 # Install backend dependencies
 cd backend
 uv sync
 
 # Install frontend dependencies
-cd ../frontend
-npm install
+cd ../web
+pnpm install
 
 # Launch both servers (auto-picks available ports)
 cd ..
@@ -56,8 +56,8 @@ cd backend
 uv run uvicorn app.main:app --port 8000 --reload
 
 # Terminal 2: Frontend
-cd frontend
-npm run dev
+cd web
+pnpm dev
 ```
 
 The frontend dev server proxies API requests to the backend via Vite's proxy config.
@@ -69,11 +69,11 @@ The frontend dev server proxies API requests to the backend via Vite's proxy con
 ### Frontend Build
 
 ```bash
-cd frontend
-npm run build
+cd web
+pnpm build
 ```
 
-Output: `frontend/dist/` — static HTML/CSS/JS files ready to serve.
+Output: `web/dist/` — static HTML/CSS/JS files ready to serve.
 
 ### Backend Build
 
@@ -89,11 +89,11 @@ APP_ENV=production uv run uvicorn app.main:app --host 127.0.0.1 --port 18765
 > For remote access, bind to loopback and terminate at an authenticated reverse
 > proxy.
 
-For packaged desktop apps, the backend is bundled with PyInstaller into a one-directory tree started by a small launcher (see Section 5).
+For the packaged web `.deb`, a launcher starts `uvicorn` from a venv built at install time (see Section 5).
 
 ### Production Static File Serving
 
-When `APP_ENV=production`, the FastAPI backend serves the built frontend from `frontend/dist/` automatically. Only the backend needs to be deployed.
+When `APP_ENV=production`, the FastAPI backend serves the built frontend from `web/dist/` automatically. Only the backend needs to be deployed.
 
 ---
 
@@ -122,7 +122,7 @@ the database and media both live under it.
 `python:3.11-slim`** runtime — **not Alpine**. `pysqlite3-binary` and the
 pillow wheels ship manylinux wheels only, so a musl base has nothing
 to install. Dependencies come from the committed `uv.lock` via a pinned `uv`
-(`uv export --frozen --extra all`), the repo-root `CHANGELOG.md` is copied in because
+(`uv export --frozen`), the repo-root `CHANGELOG.md` is copied in because
 the About/What's New components import it with `?raw`, the server runs as a single
 `uvicorn` worker, and the health check uses a built-in `python` probe (the slim image
 ships neither wget nor curl). The container binds `0.0.0.0` **internally**; keep the
@@ -196,7 +196,7 @@ Create a service file:
 
 ```ini
 [Unit]
-Description=LifeLogr Journal App
+Description=LifeSuvadi Journal App
 After=network.target
 
 [Service]
@@ -260,76 +260,36 @@ server {
 
 ---
 
-## 5. Desktop Packaging (Tauri)
+## 5. Linux Packaging (web `.deb`)
 
-### Architecture
-
-```
-┌──────────────────────────────────────┐
-│  Tauri Native Shell (Rust)           │
-│  ┌────────────────────────────────┐  │
-│  │  WebView (Vue.js Frontend)     │  │
-│  └────────────────────────────────┘  │
-│  + Sidecar: PyInstaller Backend      │
-│  + Single Instance Lock              │
-│  + Platform Data Directory           │
-└──────────────────────────────────────┘
-```
-
-### Prerequisites
-
-- **Rust** stable toolchain: `rustup default stable`
-- **Tauri CLI**: `cargo install tauri-cli`
-- **PyInstaller**: `pip install pyinstaller`
-- **System libraries** (Linux only):
-  ```bash
-  sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-  ```
-
-### Building
-
-#### Linux (DEB)
-
-Linux is the only packaging target (Windows/macOS were removed in 0.16.0):
+The Tauri desktop shell (and its PyInstaller backend sidecar) was removed; the
+app ships as a browser app. Linux is the only packaging target.
 
 ```bash
-cd desktop
-make build
+bash scripts/build-web-deb.sh
+# → dist/lifelogr-web_<version>_amd64.deb
 ```
 
-Output: `desktop/src-tauri/target/release/bundle/deb/` — the Debian package
-(the only desktop release artifact; the AppImage was dropped after 0.24.2).
+Prerequisites: `pnpm`, `uv`, `dpkg-deb`.
 
 ### Build Steps Explained
 
-1. **Frontend build**: `npm run build` → `frontend/dist/`
-2. **Backend tree**: PyInstaller bundles `backend/` into `desktop/dist/lifelogr-backend/`
-   (a small launcher plus `_internal/`)
-3. **Sidecar placement**: The launcher `desktop/scripts/lifelogr-backend.sh` is copied to
-   `src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu`; the backend tree is a Tauri
-   resource (`bundle.resources` in `tauri.conf.json`) and ships under
-   `/usr/lib/LifeLogr/backend/`
-4. **Tauri build**: Rust compiles the native shell, bundles frontend + backend tree
+1. **Frontend build**: `pnpm install --frozen-lockfile && pnpm build` → `web/dist/`
+2. **Requirements**: `uv export --frozen` writes a locked `requirements.txt`; the
+   `uv` binary is bundled into the package
+3. **Staging**: backend source, built SPA and assets go under `/opt/lifelogr/`
+4. **Install time**: `lifelogr-setup` builds the Python venv on the target
+   machine (needs network)
+
+The launcher (`/opt/lifelogr/bin/lifelogr`, also an app-menu entry) picks a
+free port (preferring 18765), starts `uvicorn` as the current user and opens
+the browser; `lifelogr --stop` stops it.
 
 ### Data Directory
 
-The Tauri shell passes `DATA_DIR` to the backend sidecar:
-
 | Platform | Path |
 |----------|------|
-| Linux | `~/.local/share/com.lifelogr.desktop/` |
-
-### PyInstaller Spec
-
-The backend is bundled using `desktop/scripts/pyinstaller.spec`:
-
-- Includes all required Python packages
-- Excludes heavy unused dependencies (torch, scipy, matplotlib, weasyprint, mega) for a smaller bundle
-- Pillow is dieted to the image formats LifeLogr accepts (PNG/JPEG/WebP/BMP/TIFF/GIF/MPO); `ImageCms`/`ImageFont` are excluded so freetype/littlecms leave the bundle
-- Produces a one-directory build with no Python installation required: nothing is
-  unpacked into `/tmp` at start-up (the earlier single-file build unpacked 76–90 MB
-  on every launch, which is RAM where `/tmp` is tmpfs)
-- Stripped (`strip=True` on the collected binaries, `upx=False` — UPX is not used)
+| Linux | `~/.local/share/lifelogr/` |
 
 ---
 
@@ -339,9 +299,9 @@ The backend is bundled using `desktop/scripts/pyinstaller.spec`:
 
 Two workflows:
 
-- **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), frontend
-  lint/typecheck/unit/build, Playwright e2e, version parity across the seven sources plus
-  `make docs-check`, `cargo check` on the Rust shell, **web-deb** packaging-script
+- **`ci.yml`** — the merge gate: backend lint/type/tests (coverage ≥ 78 %), web UI
+  and phone UI lint/typecheck/unit/build, Playwright e2e, version parity across the six sources plus
+  `make docs-check`, the `mobile-core` Rust checks, **web-deb** packaging-script
   syntax + `shellcheck`, the **web-deb-build** job (manual dispatch: builds and validates
   the web `.deb` metadata), and **docker-build** (`docker build`, no push).
 - **`build.yml`** — release artifacts. Its `tests` job calls `ci.yml` as a reusable
@@ -359,8 +319,7 @@ Two workflows:
 | Job | Runner | Output |
 |-----|--------|--------|
 | `tests` | ubuntu-latest | Runs the `ci.yml` gate |
-| `build-linux` | ubuntu-24.04 | .deb + `checksums.txt` (sha256), signed when a GPG key is set |
-| `install-smoke` | ubuntu-24.04 | Installs the `.deb`; smoke-tests the packaged sidecar (`/health`, clean shutdown) via `scripts/sidecar-health-smoke.sh` |
+| `build-linux` | ubuntu-24.04 | web `.deb` (`scripts/build-web-deb.sh`, contents validated) + `checksums.txt` (sha256), signed when a GPG key is set |
 
 Artifacts are uploaded to the GitHub release. The Android APK is not built in
 CI (the release signing key stays on the release machine): build and sign it
@@ -369,17 +328,16 @@ locally and attach it to the same release — see
 
 ### Manual Build
 
-From `desktop/`, the Makefile drives the same pipeline CI uses (frontend build,
-PyInstaller sidecar, Tauri bundle):
+The same script CI uses:
 
 ```bash
-cd desktop && make build    # .deb into src-tauri/target/release/bundle/deb/
+bash scripts/build-web-deb.sh    # → dist/lifelogr-web_<version>_amd64.deb
 ```
 
 ### Release Workflow
 
 ```bash
-# 1. Update version (all seven sources at once)
+# 1. Update version (all six sources at once)
 #   make bump V=x.y.z
 
 # 2. Commit and tag
@@ -427,11 +385,11 @@ git push origin main --tags
 | `DB_MAX_OVERFLOW` | `10` | Max overflow connections |
 | `RATE_LIMIT` | `60/minute` | Rate limit per IP |
 
-### Tauri Sidecar
+### Packaged launches
 
 | Variable | Description |
 |----------|-------------|
-| `DATA_DIR` | Set by Tauri shell — data directory for the app |
+| `DATA_DIR` | Set by the web-deb launcher / Docker image — data directory for the app |
 
 ### Frontend Build
 
@@ -466,7 +424,6 @@ location); it lives outside `DATA_DIR` on purpose so it survives relocation.
 
 | Platform | DATA_DIR |
 |----------|----------|
-| Linux (Tauri desktop) | `~/.local/share/com.lifelogr.desktop/` |
 | Linux (web/dev, unset DATA_DIR) | `~/.local/share/lifelogr/` |
 | Docker | `/app/backend/data` (volume-mounted) |
 

@@ -1,0 +1,28 @@
+.media-viewer .toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.4rem;
+  border-radius: 0.5rem;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.media-viewer .toolbar-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.media-viewer .nav-btn {
+  position: absolute;
+  padding: 0.6rem;
+  border-radius: 9999px;
+  z-index: 10;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.media-viewer .nav-btn:hover {
+  background: rgba(255, 255, 255, 0.25);
+}

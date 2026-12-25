@@ -1,0 +1,9 @@
+.rec-pop-enter-active,
+.rec-pop-leave-active {
+  transition: all 0.18s ease;
+}
+.rec-pop-enter-from,
+.rec-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.9);
+}

@@ -10,7 +10,7 @@ class _RecordingCursor:
         self._conn = conn
 
     def execute(self, sql: str) -> None:
-        # Mirror pysqlite3 (the frozen runtime): execute() returns None, NOT the
+        # Mirror a driver whose execute() returns None, NOT the
         # cursor — so any .execute(...).fetchone() chaining fails here too.
         self._conn.executed.append(sql)
 

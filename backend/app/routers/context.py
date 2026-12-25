@@ -3,7 +3,7 @@
 Local-only by design: both endpoints take the filesystem path **per request**,
 so the backend persists nothing (no settings rows, no DB writes) and the
 feature-off state has nothing to gate server-side — the client simply never
-calls. Opt-in lives in the frontend; see ``ContextDrawerPanel.vue``.
+calls. Opt-in lives in the frontend; see ``ContextDrawerPanel.tsx``.
 
 Sandboxing reuses ``media_service.validate_import_path`` wholesale (under
 home/temp, no hidden components, sensitive locations denied) — the same

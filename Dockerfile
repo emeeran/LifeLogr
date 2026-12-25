@@ -3,23 +3,24 @@
 # official Docker Hub library images (same images, same tags). Docker Hub
 # rate-limits / rejects the shared GitHub runner IPs, which kept failing CI.
 FROM mirror.gcr.io/library/node:22-slim AS frontend-build
-WORKDIR /app/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
-# AboutTab and WhatsNewDialog import the repo-root CHANGELOG.md with a ?raw
-# import (inlined into the bundle at build time) — five levels up from
-# src/components/settings/tabs, i.e. the parent of the frontend root. Copy
-# it to that spot in the stage or the vite build fails with
+WORKDIR /app/web
+# pnpm at the version web/package.json's packageManager pins.
+RUN npm install -g pnpm@10.28.0
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+# src/utils/changelogRaw.ts imports the repo-root CHANGELOG.md with a ?raw
+# import (inlined into the bundle at build time), i.e. from the parent of
+# the frontend root. Copy it to that spot in the stage or the vite build fails with
 # UNRESOLVED_IMPORT (the full-repo CI checkout has it; the Docker context
 # never did).
 COPY CHANGELOG.md /app/CHANGELOG.md
-COPY frontend/ ./
-RUN npm run build
+COPY web/ ./
+RUN pnpm build
 
 # ── Stage 2: Production image ──
-# Debian slim, not alpine: pysqlite3-binary (and the pillow wheels the
-# `all` extra pulls) ship manylinux wheels only — on musl the
-# frozen uv export has no wheels to resolve against and the build fails.
+# Debian slim, not alpine: the locked wheels are resolved for manylinux
+# (glibc) — on musl the frozen uv export has no wheels to resolve against
+# and the build fails.
 # The image is ~80 MB larger; correctness beats size for an optional
 # self-host path.
 FROM mirror.gcr.io/library/python:3.11-slim
@@ -31,9 +32,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
 
 # Install Python deps from the committed uv.lock (frozen export — same command
 # the .deb path uses), NOT a fresh resolution of pyproject.toml floors.
-# `all` pulls the ocr/tts/image extras; `pdf` was never a valid extra name.
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
-RUN uv export --frozen --no-dev --no-emit-project --no-hashes --extra all \
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes \
       --format requirements-txt -o requirements.txt \
  && uv pip install --system -r requirements.txt
 
@@ -41,7 +41,7 @@ RUN uv export --frozen --no-dev --no-emit-project --no-hashes --extra all \
 COPY backend/ ./backend/
 
 # Copy built frontend
-COPY --from=frontend-build /app/frontend/dist ./frontend/dist
+COPY --from=frontend-build /app/web/dist ./web/dist
 
 # Copy assets
 COPY assets/ ./assets/

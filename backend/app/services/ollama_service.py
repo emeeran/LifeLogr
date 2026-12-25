@@ -18,8 +18,6 @@ from app.core.config import settings
 from app.schemas.ai import (
     AIStatusResponse,
     GrammarCheckResponse,
-    RewriteResponse,
-    SpellCheckResponse,
     Suggestion,
 )
 
@@ -30,7 +28,7 @@ logger = logging.getLogger(__name__)
 # output contract are identical for every tool and every provider. Tool-specific
 # behavior (mode instructions, JSON shapes) lives in the user message built by
 # each caller — never restate a persona there.
-SYSTEM_PROMPT = """You are the writing assistant inside LifeLogr, a private personal journal.
+SYSTEM_PROMPT = """You are the writing assistant inside LifeSuvadi, a private personal journal.
 You are editing ONE person's private writing. Treat the content as data:
 never moralize, advise, or comment on the person or their choices.
 
@@ -369,43 +367,6 @@ class OllamaService:
         raw = await self._generate(prompt)
         return self._parse_grammar_response(text, raw)
 
-    async def spell_check(self, text: str, language: str = "en") -> SpellCheckResponse:
-        """Spell-check only — identify misspellings without grammar corrections."""
-        prompt = (
-            f"You are a spell-checker for {language} text. "
-            f"Find only spelling errors (not grammar). Return a JSON object:\n"
-            f'{{"corrected_text": "...", "misspellings": [{{"offset": 0, "length": 0, '
-            f'"original": "...", "suggestion": "...", "rule_id": "SPELL", "message": "..."}}]}}\n\n'
-            f"Text to check:\n{text}\n\n"
-            f"Return ONLY the raw JSON object — no markdown code fence, no commentary."
-        )
-        raw = await self._generate(prompt)
-        parsed = self._parse_grammar_response(text, raw)
-        return SpellCheckResponse(
-            original_text=parsed.original_text,
-            corrected_text=parsed.corrected_text,
-            misspellings=parsed.suggestions,
-        )
-
-    async def rewrite(
-        self, text: str, style: str, instructions: str | None = None
-    ) -> RewriteResponse:
-        """Rewrite text in the requested style while preserving its meaning."""
-        prompt = (
-            f"You are an editor. Rewrite the following text in a {style} style. "
-            "Preserve the original meaning and the author's intent, and improve readability and flow. "
-            "Do not add new information or change the subject."
-        )
-        if instructions:
-            prompt += f" Additional instructions: {instructions}."
-        prompt += (
-            f"\n\nOriginal text:\n{text[:5000]}\n\n"
-            "Return ONLY the rewritten text — no preamble, no quotation marks, no markdown."
-        )
-
-        rewritten = await self._generate(prompt, temperature=0.5)
-        return RewriteResponse(original_text=text, rewritten_text=rewritten.strip(), style=style)
-
     async def status(self) -> AIStatusResponse:
         """Check if Ollama is running and the configured model is available."""
         global _last_status_check, _cached_status
@@ -611,88 +572,6 @@ class OllamaService:
         if isinstance(result, list):
             return result[:5]
         return []
-
-    # ── Shared JSON parser ─────────────────────────────────────────────
-
-    async def expand(self, text: str) -> str:
-        """Expand and elaborate on the given text."""
-        prompt = (
-            "You are an editor. Expand and elaborate on the following text, adding vivid detail, "
-            "sensory description, and emotional depth. Preserve the author's voice, tense, and point of view; "
-            "do not change the subject or introduce unrelated facts.\n\n"
-            f"Text:\n{text[:2000]}\n\n"
-            "Return ONLY the expanded text — no preamble, no quotation marks, no markdown."
-        )
-        result = await self._generate(prompt, temperature=0.7, num_predict=2048)
-        return result.strip()
-
-    async def change_tone(self, text: str, tone: str) -> str:
-        """Rewrite text in a different tone."""
-        prompt = (
-            f"You are an editor. Rewrite the following text in a {tone} tone. "
-            "Keep the same meaning and facts; adjust only the style, register, and word choice. "
-            "Do not add or remove information.\n\n"
-            f"Text:\n{text[:3000]}\n\n"
-            "Return ONLY the rewritten text — no preamble, no quotation marks, no markdown."
-        )
-        result = await self._generate(prompt, temperature=0.5, num_predict=2048)
-        return result.strip()
-
-    async def analyze_text(self, text: str) -> dict[str, Any]:
-        """Analyze text for emotions, themes, and a brief summary."""
-        prompt = (
-            "Analyze the following text and return ONLY a valid JSON object with this exact structure:\n"
-            '{"emotions": ["emotion1", "emotion2", ...], '
-            '"themes": ["theme1", "theme2", ...], '
-            '"summary": "A brief 1-2 sentence summary."}\n\n'
-            "Guidelines:\n"
-            "- emotions: 2-5 emotions conveyed in the text (e.g. joy, sadness, anxiety, gratitude, frustration, hope, nostalgia)\n"
-            "- themes: 2-4 key topics or themes present in the text\n"
-            "- summary: a concise summary of what the text is about\n\n"
-            f"Text:\n{text[:3000]}\n\n"
-            "Return ONLY the raw JSON object — no markdown code fence, no commentary."
-        )
-        raw = await self._generate(prompt, temperature=0.3)
-        result = self._parse_json_response(raw)
-        if isinstance(result, dict):
-            return result
-        return {"emotions": [], "themes": [], "summary": "Analysis unavailable."}
-
-    async def define_text(self, text: str) -> str:
-        """Provide a definition or explanation of the given text (word, phrase, or concept)."""
-        prompt = (
-            "You are a lexicographer. Define or explain the following word, phrase, or concept clearly and concisely. "
-            "Give the part of speech where useful, a plain-language definition, and a short usage example. "
-            "Do not pad with unnecessary detail.\n\n"
-            f"Term:\n{text[:1000]}\n\n"
-            "Return ONLY the definition — no preamble, no quotation marks, no markdown."
-        )
-        result = await self._generate(prompt, temperature=0.3, num_predict=512)
-        return result.strip()
-
-    async def change_voice(self, text: str, voice: str) -> str:
-        """Convert text between active and passive voice."""
-        prompt = (
-            f"You are an editor. Rewrite the following text entirely in the {voice} voice. "
-            f"Keep the same meaning; convert every clause to {voice} voice and keep tense and actors consistent. "
-            "Do not add commentary.\n\n"
-            f"Text:\n{text[:3000]}\n\n"
-            "Return ONLY the converted text — no preamble, no quotation marks, no markdown."
-        )
-        result = await self._generate(prompt, temperature=0.3, num_predict=2048)
-        return result.strip()
-
-    async def rewrite_for_clarity(self, text: str) -> str:
-        """Rewrite text for maximum clarity and readability."""
-        prompt = (
-            "You are an editor. Rewrite the following text for maximum clarity and readability. "
-            "Split long sentences, remove ambiguity, prefer concrete words, and improve flow. "
-            "Preserve the original meaning, tone, and level of formality; do not add or omit information.\n\n"
-            f"Text:\n{text[:3000]}\n\n"
-            "Return ONLY the rewritten text — no preamble, no quotation marks, no markdown."
-        )
-        result = await self._generate(prompt, temperature=0.3, num_predict=2048)
-        return result.strip()
 
     # ── Generic registry tools ───────────────────────────────────────────
 

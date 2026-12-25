@@ -107,7 +107,7 @@ async def test_dayone_zip_shape_and_round_trip(
     assert r.headers["content-type"] == "application/zip"
 
     doc, zf = _read_zip(r.content)
-    assert doc["metadata"]["generator"] == "LifeLogr"
+    assert doc["metadata"]["generator"] == "LifeSuvadi"
     assert len(doc["entries"]) == 1
     item = doc["entries"][0]
 

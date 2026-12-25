@@ -118,88 +118,6 @@ class SyncProvider(Protocol):
     async def close(self) -> None: ...
 
 
-# ── Local filesystem provider ──────────────────────────────────────────
-
-
-class LocalFileProvider:
-    """Local filesystem sync provider (for testing/dev)."""
-
-    def __init__(self, base_dir: str = "/tmp/lifelogr-sync") -> None:
-        self._base = Path(base_dir)
-
-    def _safe_target(self, path: str) -> Path:
-        """Resolve ``path`` under the base dir, rejecting traversal escapes."""
-        target = (self._base / path).resolve()
-        try:
-            target.relative_to(self._base.resolve())
-        except ValueError:
-            raise ValueError(f"Path escapes sync base: {path}") from None
-        return target
-
-    async def upload(self, path: str, data: bytes, encrypted: bool = True) -> str:
-        target = self._safe_target(path)
-
-        def _write() -> None:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-
-        await asyncio.to_thread(_write)
-        return str(target)
-
-    async def upload_file(self, path: str, local_path: str, encrypted: bool = False) -> str:
-        """Stream a local file into place (disk-to-disk; no full in-memory copy)."""
-        import shutil
-
-        target = self._safe_target(path)
-        await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
-
-        def _copy() -> None:
-            with open(local_path, "rb") as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-
-        await asyncio.to_thread(_copy)
-        return str(target)
-
-    async def download(self, path: str) -> bytes:
-        target = self._safe_target(path)
-        return await asyncio.to_thread(target.read_bytes)
-
-    async def download_to_file(self, path: str, local_path: str) -> str:
-        """Stream a local provider file to disk (disk-to-disk copy)."""
-        import shutil
-
-        target = self._safe_target(path)
-
-        def _copy() -> None:
-            with open(target, "rb") as src, open(local_path, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-
-        await asyncio.to_thread(_copy)
-        return path
-
-    async def list_files(self, prefix: str) -> list[str]:
-        if not await asyncio.to_thread(self._base.exists):
-            return []
-
-        def _scan() -> list[str]:
-            return [
-                str(p.relative_to(self._base))
-                for p in self._base.rglob(f"{prefix}*")
-                if p.is_file()
-            ]
-
-        return await asyncio.to_thread(_scan)
-
-    async def delete(self, path: str) -> None:
-        target = self._safe_target(path)
-        if await asyncio.to_thread(target.exists):
-            await asyncio.to_thread(target.unlink)
-
-    async def close(self) -> None:
-        """Local provider has no open resources."""
-        return None
-
-
 # ── Nextcloud (WebDAV) provider ────────────────────────────────────────
 
 
@@ -312,11 +230,12 @@ class _OAuthProviderBase:
 class GoogleDriveProvider(_OAuthProviderBase):
     """Google Drive sync provider with a shared httpx client.
 
-    Backups are stored in a visible ``LifeLogr Backups`` folder in My Drive
+    Backups are stored in a visible ``LifeSuvadi Backups`` folder in My Drive
     (scope ``drive.file``). A residual ``drive.appdata`` scope is retained so
     the hidden App Data folder can still be read when migrating older backups.
     """
 
+    # Existing cloud backups live under this name; it predates the rename to LifeSuvadi.
     BACKUP_FOLDER_NAME = "LifeLogr Backups"
 
     def __init__(
@@ -369,7 +288,7 @@ class GoogleDriveProvider(_OAuthProviderBase):
         return self._access_token
 
     async def _get_backup_folder(self) -> str:
-        """Find or create the visible ``LifeLogr Backups`` folder in My Drive.
+        """Find or create the visible ``LifeSuvadi Backups`` folder in My Drive.
 
         Backups live here (not the hidden App Data folder) so they are visible
         and browsable in drive.google.com. The folder ID is cached per instance.
@@ -677,7 +596,7 @@ class GoogleDriveProvider(_OAuthProviderBase):
 
     async def migrate_appdata_backups(self) -> int:
         """Move backups stranded in the hidden App Data folder into the visible
-        ``LifeLogr Backups`` folder, then remove the originals. Idempotent.
+        ``LifeSuvadi Backups`` folder, then remove the originals. Idempotent.
 
         Requires the ``drive.appdata`` scope (to read the old location) and
         ``drive.file`` (to write the new one). Best-effort: failures log and
@@ -1023,7 +942,7 @@ class DropboxProvider(_OAuthProviderBase):
 
 
 class BoxProvider(_OAuthProviderBase):
-    """Box sync provider via the Box Content API (LifeLogr folder in root).
+    """Box sync provider via the Box Content API (LifeSuvadi folder in root).
 
     Raw httpx — mirrors OneDriveProvider. Box **rotates** its refresh token on
     each refresh, so ``on_token_refresh`` is 3-arg ``(access, refresh, expiry)``
@@ -1035,6 +954,7 @@ class BoxProvider(_OAuthProviderBase):
     API = "https://api.box.com/2.0"
     UPLOAD_API = "https://upload.box.com/api/2.0"
     ROOT_FOLDER_ID = "0"
+    # Existing backups live under this name; it predates the rename to LifeSuvadi.
     FOLDER_NAME = "LifeLogr"
 
     def __init__(
@@ -1087,7 +1007,7 @@ class BoxProvider(_OAuthProviderBase):
         return self._access_token
 
     async def _get_folder_id(self) -> str:
-        """Find (or create) the LifeLogr folder under the Box root."""
+        """Find (or create) the LifeSuvadi folder under the Box root."""
         if self._folder_id:
             return self._folder_id
         token = await self._ensure_valid_token()

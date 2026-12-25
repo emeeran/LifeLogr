@@ -1,0 +1,100 @@
+.page-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 4px 8px 0;
+  border-bottom: 1px solid var(--color-border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.page-tabs::-webkit-scrollbar {
+  display: none;
+}
+.page-tabs .ptab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  max-width: 170px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.page-tabs .ptab:hover {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
+.page-tabs .ptab.active {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+  font-weight: 500;
+  margin-bottom: -1px;
+  box-shadow: inset 0 2px 0 var(--ptab-color, var(--color-accent));
+}
+/* Band mode: each leaf is a tinted tab with a solid colour edge on top. The
+   tint is a background-image so hover/active background-colours still show. */
+.page-tabs .ptab.tinted {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ptab-color) 18%, transparent),
+    color-mix(in srgb, var(--ptab-color) 18%, transparent)
+  );
+  box-shadow: inset 0 3px 0 var(--ptab-color);
+  color: var(--color-text-secondary);
+}
+.page-tabs .ptab.tinted.active {
+  background-color: var(--color-surface);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--ptab-color) 28%, transparent),
+    color-mix(in srgb, var(--ptab-color) 28%, transparent)
+  );
+  color: var(--color-text-primary);
+}
+.page-tabs .ptab-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+.page-tabs .ptab-x {
+  display: flex;
+  border-radius: 3px;
+  padding: 1px;
+  opacity: 0;
+  color: var(--color-text-muted);
+}
+.page-tabs .ptab:hover .ptab-x,
+.page-tabs .ptab.active .ptab-x,
+.page-tabs .ptab-x:focus-visible {
+  opacity: 1;
+}
+.page-tabs .ptab-x:hover {
+  color: var(--color-danger, #ef4444);
+  background: var(--color-surface-hover);
+}
+.page-tabs .ptab-add {
+  padding: 4px 6px;
+}
+.page-tabs .ptab-add:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.page-tabs .rename-input {
+  width: 110px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-accent);
+  outline: none;
+  font-size: inherit;
+  color: var(--color-text-primary);
+}

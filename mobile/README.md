@@ -1,9 +1,9 @@
-# LifeLogr mobile (Android)
+# LifeSuvadi mobile (Android)
 
 The Tauri v2 Android app from the [Android build plan](../docs/plans/2026-12-04-android-plan.md) —
-one SPA, three runtimes: the same `frontend/` Vue app runs in the browser
-(HTTP), the desktop shell (Tauri + FastAPI sidecar), and here in the Android
-shell against the **on-device Rust store**.
+the Vue app in `ui/` running against the **on-device Rust store**. (It was the
+web UI too until the React app in `web/` replaced it there; "the desktop" below
+is the backend on the computer.)
 
 ## Layout
 
@@ -11,6 +11,7 @@ shell against the **on-device Rust store**.
 mobile/
 ├── Cargo.toml              # workspace; default member = the pure core
 ├── route-manifest.json     # the command inventory (contract-tested both sides)
+├── ui/                    # the Vue 3 SPA (npm; see ui/README.md)
 ├── scripts/build-frontend.sh   # VITE_APP_PLATFORM=mobile stamp + vite build
 ├── Makefile
 └── src-tauri/
@@ -29,9 +30,9 @@ The **core** owns everything: the schema is `include_str!`-ed from
 compares that file against the desktop ORM), the commands return the desktop
 FastAPI JSON shapes verbatim so the SPA's stores render them unchanged, and
 errors serialize as `{ status, detail }` which
-`frontend/src/api/mobile/errors.ts` maps onto `ApiError`. The **shell** is a
+`ui/src/api/mobile/errors.ts` maps onto `ApiError`. The **shell** is a
 thin layer: one typed wrapper per command in
-`frontend/src/api/mobile/router.ts`, forwarding to
+`ui/src/api/mobile/router.ts`, forwarding to
 `core::commands::dispatch` with the same argument objects the tests build.
 
 ## Working on the core (no Android toolchain needed)
@@ -50,7 +51,7 @@ shell runs against the app's private database.
 
 ## Building the APK (Phase B4 — needs the Android toolchain)
 
-Verified end to end on 2026-12-04 (the first `LifeLogr-0.21.2-arm64.apk` came out of
+Verified end to end on 2026-12-04 (the first `LifeSuvadi-0.21.2-arm64.apk` came out of
 these exact steps). One-time setup:
 
 ```bash
@@ -84,8 +85,8 @@ tauri android build --apk --target aarch64
 keytool -genkeypair -v -keystore lifelogr-release.keystore -alias lifelogr \
   -keyalg RSA -keysize 2048 -validity 10000
 APK=gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-zipalign -f 4 $APK LifeLogr.apk
-apksigner sign --ks lifelogr-release.keystore LifeLogr.apk
+zipalign -f 4 $APK LifeSuvadi.apk
+apksigner sign --ks lifelogr-release.keystore LifeSuvadi.apk
 
 # Dev on a connected device (adb debugging on); live reload over
 # `adb reverse tcp:5173 tcp:5173`:
@@ -149,7 +150,7 @@ Conventions:
   `sync_media_locate`: a pulled copy, a phone-captured file, or a pull from
   the desktop on first open. The phone keeps no thumbnails, so `/thumb`
   serves the file. The viewer's Download calls `sync_media_save`, which
-  copies into the public `Download/LifeLogr` (falling back to the app's own
+  copies into the public `Download/LifeSuvadi` (falling back to the app's own
   folder where Android ≤ 10 refuses without a storage permission).
 - The desktop's media manifest leaves out files missing on disk and files
   encrypted at rest (`LLM1`): the phone has no key for those.
@@ -161,7 +162,7 @@ Conventions:
 
 ## Calendar events + Tasks (removed)
 
-Calendar events and Tasks were removed from LifeLogr. The phone no longer
+Calendar events and Tasks were removed from LifeSuvadi. The phone no longer
 exposes their commands, pulls or pushes them, or schedules notifications
 (the notification plugin is gone). Store migration v5 clears their leftover
 sync bookkeeping (outbox ops, merge markers, tombstones, cursors). Stores

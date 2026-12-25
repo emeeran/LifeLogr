@@ -5,7 +5,7 @@
 //!   the index in step with soft delete/restore — the plan's biggest
 //!   pre-Phase-C risk, retired here.
 //! * B3 — a command round-trip through `dispatch` with the exact argument
-//!   objects `frontend/src/api/mobile/router.ts` sends, returning the
+//!   objects `web/src/api/mobile/router.ts` sends, returning the
 //!   desktop FastAPI response shapes.
 
 use lifelogr_mobile_core::commands::dispatch;
@@ -430,30 +430,6 @@ fn calendar_projection_and_filters() {
     )
     .unwrap_err();
     assert_eq!(err.status, 422);
-}
-
-#[test]
-fn stats_aggregates_and_streaks() {
-    let store = store();
-    // Two consecutive days yesterday/today (streak), one a month ago.
-    let (today, yday) = {
-        let t = lifelogr_mobile_core::util::today_days();
-        (t, t - 1)
-    };
-    let fmt = lifelogr_mobile_core::util::format_date;
-    create(&store, &fmt(today), None, "today words");
-    create(&store, &fmt(yday), None, "yesterday words here");
-    create(&store, &fmt(today - 30), None, "a month ago");
-
-    let stats = cmd(&store, "entries_stats", json!({ "weeks": 4 })).expect("stats");
-    assert_eq!(stats["total_entries"], 3);
-    assert_eq!(stats["current_streak"], 2);
-    assert_eq!(stats["longest_streak"], 2);
-    // weekly is the trailing 4 Mondays, oldest first, zero-filled.
-    let weekly = stats["weekly"].as_array().expect("weekly");
-    assert_eq!(weekly.len(), 4);
-    let this_week_count = weekly.last().unwrap()["count"].as_i64().unwrap();
-    assert!(this_week_count >= 1, "this week has entries");
 }
 
 #[test]

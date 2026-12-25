@@ -1,6 +1,6 @@
 """Title derivation for the "fill missing titles" backfill.
 
-Mirror of `frontend/src/utils/autoTitle.ts`. Kept in step deliberately: the
+Mirror of `web/src/utils/autoTitle.ts`. Kept in step deliberately: the
 editor derives on save, and this backfills rows saved before that existed. Any
 behaviour change must land in both (and in both test suites) — otherwise a
 backfill would produce titles the editor would never choose.

@@ -16,7 +16,6 @@ from app.models.entry_event import EntryEvent
 from app.models.media import Media
 from app.models.note import Note, NoteFolder, NotePage, NoteTag
 from app.models.note_media import NoteMedia
-from app.models.prompt import DailyPrompt
 from app.models.recording import VoiceRecording
 from app.models.reflection_prompt import EntryPrompt
 from app.models.sentiment import EntrySentiment
@@ -31,7 +30,6 @@ __all__ = [
     "BackupConfig",
     "BackupSchedule",
     "BackupSnapshot",
-    "DailyPrompt",
     "Entry",
     "EntryEmbedding",
     "EntryEvent",

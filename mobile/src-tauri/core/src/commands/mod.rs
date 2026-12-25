@@ -1,7 +1,7 @@
 //! The command surface: the single dispatch entry the Tauri shell wraps.
 //!
 //! Command names, argument names and response JSON mirror
-//! `frontend/src/api/mobile/router.ts` (the route table IS the contract) and
+//! `web/src/api/mobile/router.ts` (the route table IS the contract) and
 //! the desktop's FastAPI response shapes. `mobile/route-manifest.json` pins
 //! the set; `tests/contract.rs` fails CI if the manifest and this module
 //! drift apart. Args arrive exactly as Tauri delivers them: one JSON object
@@ -35,7 +35,6 @@ pub const COMMANDS: &[&str] = &[
     "entries_search",
     "entries_calendar",
     "entries_on_this_day",
-    "entries_stats",
     "drafts_get",
     "drafts_save",
     "tags_list",
@@ -81,7 +80,6 @@ pub fn dispatch(store: &Store, command: &str, args: &Value) -> CmdResult {
         "entries_search" => entries::search(store, args),
         "entries_calendar" => entries::calendar(store, args),
         "entries_on_this_day" => entries::on_this_day(store),
-        "entries_stats" => entries::stats(store, args),
         "drafts_get" => drafts::get(store),
         "drafts_save" => drafts::save(store, args),
         "tags_list" => tags::list(store),

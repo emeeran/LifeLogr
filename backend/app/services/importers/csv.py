@@ -31,7 +31,7 @@ _TAG_KEYS = {"tags", "tag", "activities"}
 
 _RATING_TO_MOOD = {1: "awful", 2: "bad", 3: "meh", 4: "good", 5: "great"}
 # Daylio spells the top of its 5-point scale "rad" and its middle "okay" (or
-# "so-so" in older versions). All collapse onto LifeLogr's five words.
+# "so-so" in older versions). All collapse onto LifeSuvadi's five words.
 _MOOD_WORD_ALIASES = {"rad": "great", "okay": "meh", "so-so": "meh"}
 
 _DATE_FORMATS = ("%b %d, %Y", "%m/%d/%Y")  # after ISO, incl. Daylio's full_date

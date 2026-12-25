@@ -85,32 +85,6 @@ async def upload_media_from_path(data: MediaFromPath, db: AsyncSession = Depends
     return await svc.upload_from_path(data.entry_id, data.path, data.caption)
 
 
-@router.post("/batch", response_model=list[MediaResponse], status_code=201)
-async def batch_upload(
-    entry_id: int = Form(...),
-    # Bounded list: an unbounded ``files`` list would let one request queue an
-    # arbitrary number of spool + encode jobs (and hold every spool open).
-    files: list[UploadFile] = File(..., max_length=50),
-    db: AsyncSession = Depends(get_db),
-) -> Any:
-    """Upload multiple media files and attach them to an entry."""
-    svc = MediaService(db)
-    results = []
-    for f in files:
-        spool, _size = await spool_upload(f, settings.MAX_MEDIA_SIZE_BYTES)
-        try:
-            media = await svc.upload_file(
-                entry_id,
-                f.filename or "upload",
-                f.content_type or "application/octet-stream",
-                spool,
-            )
-        finally:
-            spool.unlink(missing_ok=True)
-        results.append(media)
-    return results
-
-
 @router.get("/all", response_model=MediaTimelineResponse)
 async def list_all_media(
     # Bounds matter: SQLite reads ``LIMIT -1`` as "all rows", so an unbounded

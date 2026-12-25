@@ -1,0 +1,59 @@
+.tag-picker {
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.3);
+}
+.tag-picker.pop {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: 4px;
+  width: 14rem;
+  border-radius: 8px;
+}
+.tag-picker .list {
+  max-height: 13rem;
+  overflow-y: auto;
+  padding: 4px;
+}
+.tag-picker .tag-filter {
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-hover);
+  font-size: 11px;
+  color: var(--color-text-primary);
+  outline: none;
+}
+.tag-picker .tag-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+.tag-picker .tag-item:hover {
+  background: var(--color-surface-hover);
+}
+.tag-picker .tag-item.sel {
+  color: var(--color-accent);
+  font-weight: 500;
+}
+.tag-picker .tag-create {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 8px;
+  border-top: 1px solid var(--color-border);
+  font-size: 11px;
+  color: var(--color-accent);
+}

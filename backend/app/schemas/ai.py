@@ -1,7 +1,5 @@
 """Pydantic schemas for AI assistance (Ollama) endpoints."""
 
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, Field
 
 # Base payload for POST /ai/providers/models lives with the other provider
@@ -50,57 +48,6 @@ class GrammarCheckResponse(BaseModel):
                         "message": "Possible spelling mistake",
                     }
                 ],
-            }
-        }
-    )
-
-
-class SpellCheckRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000, description="Text to spell-check")
-    language: str = Field(default="en", max_length=5, description="Language code")
-
-    model_config = ConfigDict(
-        json_schema_extra={"example": {"text": "The qwick brown foxx jumps.", "language": "en"}}
-    )
-
-
-class SpellCheckResponse(BaseModel):
-    original_text: str
-    corrected_text: str
-    misspellings: list[Suggestion]
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class RewriteRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000, description="Text to rewrite")
-    style: str = Field(description="Rewrite style: formal, casual, concise, elaborate, creative")
-    instructions: str | None = Field(
-        default=None, max_length=500, description="Additional rewrite instructions"
-    )
-
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "text": "Hey wanna grab food?",
-                "style": "formal",
-                "instructions": "Make it a lunch invitation",
-            }
-        }
-    )
-
-
-class RewriteResponse(BaseModel):
-    original_text: str
-    rewritten_text: str
-    style: str
-
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "original_text": "Hey wanna grab food?",
-                "rewritten_text": "Would you be available to join me for lunch?",
-                "style": "formal",
             }
         }
     )
@@ -166,77 +113,6 @@ class ThemesResponse(BaseModel):
     themes: list[ThemeInsight]
 
 
-# ── Smart Tools (expand, change tone) ──────────
-
-
-class ExpandRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000)
-
-
-class ExpandResponse(BaseModel):
-    expanded_text: str
-
-
-class ChangeToneRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000)
-    tone: str = Field(
-        description="Desired tone: formal, casual, friendly, professional, empathetic, humorous"
-    )
-
-
-class ChangeToneResponse(BaseModel):
-    changed_text: str
-    tone: str
-
-
-# ── Analyze Text ──────────────────────────────────────────────────────
-
-
-class AnalyzeTextRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000, description="Text to analyze")
-
-
-class AnalyzeTextResponse(BaseModel):
-    emotions: list[str] = []
-    themes: list[str] = []
-    summary: str = ""
-
-
-# ── Define Text ───────────────────────────────────────────────────────
-
-
-class DefineTextRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000, description="Text to define")
-
-
-class DefineTextResponse(BaseModel):
-    definition: str
-
-
-# ── Voice (active/passive) ────────────────────────────────────────────
-
-
-class VoiceChangeRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000, description="Text to convert")
-    voice: str = Field(description="Target voice: active or passive")
-
-
-class VoiceChangeResponse(BaseModel):
-    changed_text: str
-    voice: str
-
-
-# ── Rewrite for clarity ───────────────────────────────────────────────
-
-
-class RewriteForClarityRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=50000, description="Text to rewrite for clarity")
-
-
-class RewriteForClarityResponse(BaseModel):
-    rewritten_text: str
-
-
 # ── Generic registry tools (summarize, translate, …) ───────────────────
 
 
@@ -266,23 +142,6 @@ class PullModelStartResponse(BaseModel):
     status: str = Field(default="pulling", description="Always 'pulling' on accept")
     model: str
     job_id: str = Field(description="Opaque id for /pull-model/{job_id} polling")
-
-
-class PullModelStatusResponse(BaseModel):
-    """Current state of one model-pull job."""
-
-    job_id: str
-    model: str
-    status: str = Field(description="pulling | complete | failed")
-    error: str | None = None
-    progress_percent: float | None = Field(
-        default=None, description="Last percentage reported by `ollama pull`, if any"
-    )
-    message: str | None = Field(
-        default=None, description="Last progress line from `ollama pull` (truncated)"
-    )
-    started_at: datetime
-    finished_at: datetime | None = None
 
 
 # ── Provider model browsing (Add form, pre-save) ───────────────────────

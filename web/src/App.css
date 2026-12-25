@@ -1,0 +1,13 @@
+.splash-fade-enter-active,
+.splash-fade-leave-active {
+  transition: opacity 0.6s ease;
+}
+/* While fading out the splash must stop intercepting clicks — mid-fade it
+   covers the whole viewport and otherwise swallows the user's next click. */
+.splash-fade-leave-active {
+  pointer-events: none;
+}
+.splash-fade-enter-from,
+.splash-fade-leave-to {
+  opacity: 0;
+}

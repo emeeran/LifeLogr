@@ -1,10 +1,9 @@
-"""``GET /api/v1/media/all`` bounds + batch upload list cap.
+"""``GET /api/v1/media/all`` bounds.
 
 The list endpoint took bare ``offset``/``limit`` params (``?limit=-1`` made
-SQLite read ``LIMIT -1`` as *all rows*) and an unvalidated ``media_type``; the
-batch upload accepted an unbounded ``files`` list. Both are now declared with
-``Query``/``File`` constraints so FastAPI rejects bad input with 422 before
-the handler runs.
+SQLite read ``LIMIT -1`` as *all rows*) and an unvalidated ``media_type``.
+Both are now declared with ``Query`` constraints so FastAPI rejects bad input
+with 422 before the handler runs.
 """
 
 from __future__ import annotations
@@ -73,29 +72,3 @@ class TestListAllBounds:
             await _seed_media(db_session, media_type=kind)
             r = await client.get(f"{_ALL}?media_type={kind}")
             assert r.status_code == 200, (kind, r.text)
-
-
-class TestBatchUploadCap:
-    async def test_51_files_rejected(self, client: AsyncClient, db_session):
-        entry = Entry(entry_date=date(2026, 5, 2), title="t", body="b")
-        db_session.add(entry)
-        await db_session.commit()
-
-        files = [("files", (f"f{i}.bin", b"x", "application/octet-stream")) for i in range(51)]
-        r = await client.post("/api/v1/media/batch", data={"entry_id": str(entry.id)}, files=files)
-        assert r.status_code == 422
-
-    async def test_small_batch_still_works(self, client: AsyncClient, db_session):
-        """Control: two files upload fine under the cap."""
-        entry = Entry(entry_date=date(2026, 5, 3), title="t", body="b")
-        db_session.add(entry)
-        await db_session.commit()
-
-        # audio/* passes the MIME allowlist and needs no PIL conversion.
-        files = [
-            ("files", ("a.mp3", b"ID3fake audio bytes", "audio/mpeg")),
-            ("files", ("b.mp3", b"ID3more audio bytes", "audio/mpeg")),
-        ]
-        r = await client.post("/api/v1/media/batch", data={"entry_id": str(entry.id)}, files=files)
-        assert r.status_code == 201, r.text
-        assert len(r.json()) == 2

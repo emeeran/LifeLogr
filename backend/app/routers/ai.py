@@ -23,35 +23,18 @@ from app.models.entry import Entry
 from app.models.tag import Tag
 from app.schemas.ai import (
     AIStatusResponse,
-    AnalyzeTextRequest,
-    AnalyzeTextResponse,
-    ChangeToneRequest,
-    ChangeToneResponse,
     ContinueWritingRequest,
     ContinueWritingResponse,
-    DefineTextRequest,
-    DefineTextResponse,
-    ExpandRequest,
-    ExpandResponse,
     GenericToolRequest,
     GenericToolResponse,
     GrammarCheckRequest,
     GrammarCheckResponse,
     PullModelStartResponse,
-    PullModelStatusResponse,
     ProviderModelsRequest,
-    RewriteForClarityRequest,
-    RewriteForClarityResponse,
-    RewriteRequest,
-    RewriteResponse,
-    SpellCheckRequest,
-    SpellCheckResponse,
     TagSuggestionRequest,
     TagSuggestionResponse,
     ThemeInsight,
     ThemesResponse,
-    VoiceChangeRequest,
-    VoiceChangeResponse,
 )
 from app.schemas.ai_provider import (
     AIProviderCreate,
@@ -95,18 +78,6 @@ logger = logging.getLogger(__name__)
 async def grammar_check(data: GrammarCheckRequest) -> Any:
     svc = OllamaService()
     return await svc.grammar_check(data.text, data.language)
-
-
-@router.post("/spell-check", response_model=SpellCheckResponse)
-async def spell_check(data: SpellCheckRequest) -> Any:
-    svc = OllamaService()
-    return await svc.spell_check(data.text, data.language)
-
-
-@router.post("/rewrite", response_model=RewriteResponse)
-async def rewrite_text(data: RewriteRequest) -> Any:
-    svc = OllamaService()
-    return await svc.rewrite(data.text, data.style, data.instructions)
 
 
 @router.get("/status", response_model=AIStatusResponse)
@@ -199,61 +170,6 @@ async def detect_themes(
     return ThemesResponse(themes=[ThemeInsight(**t) if isinstance(t, dict) else t for t in themes])
 
 
-# ── Smart Tools ────────────────────────────────────────────────────────
-
-
-@router.post("/expand", response_model=ExpandResponse)
-async def expand_text(data: ExpandRequest) -> Any:
-    """Expand and elaborate on text."""
-    svc = OllamaService()
-    expanded = await svc.expand(data.text)
-    return ExpandResponse(expanded_text=expanded)
-
-
-@router.post("/change-tone", response_model=ChangeToneResponse)
-async def change_tone(data: ChangeToneRequest) -> Any:
-    """Change the tone of text."""
-    svc = OllamaService()
-    changed = await svc.change_tone(data.text, data.tone)
-    return ChangeToneResponse(changed_text=changed, tone=data.tone)
-
-
-@router.post("/analyze-text", response_model=AnalyzeTextResponse)
-async def analyze_text(data: AnalyzeTextRequest) -> Any:
-    """Analyze text for emotions, themes, and a brief summary."""
-    svc = OllamaService()
-    result = await svc.analyze_text(data.text)
-    return AnalyzeTextResponse(
-        emotions=result.get("emotions", []),
-        themes=result.get("themes", []),
-        summary=result.get("summary", ""),
-    )
-
-
-@router.post("/define-text", response_model=DefineTextResponse)
-async def define_text(data: DefineTextRequest) -> Any:
-    """Define or explain a word, phrase, or concept."""
-    svc = OllamaService()
-    definition = await svc.define_text(data.text)
-    return DefineTextResponse(definition=definition)
-
-
-@router.post("/change-voice", response_model=VoiceChangeResponse)
-async def change_voice(data: VoiceChangeRequest) -> Any:
-    """Convert text between active and passive voice."""
-    svc = OllamaService()
-    changed = await svc.change_voice(data.text, data.voice)
-    return VoiceChangeResponse(changed_text=changed, voice=data.voice)
-
-
-@router.post("/rewrite-for-clarity", response_model=RewriteForClarityResponse)
-async def rewrite_for_clarity(data: RewriteForClarityRequest) -> Any:
-    """Rewrite text for maximum clarity and readability."""
-    svc = OllamaService()
-    rewritten = await svc.rewrite_for_clarity(data.text)
-    return RewriteForClarityResponse(rewritten_text=rewritten)
-
-
 # ── Generic registry tools ─────────────────────────────────────────────
 
 
@@ -282,16 +198,12 @@ async def run_generic_tool(
 
 # ── Model management ───────────────────────────────────────────────────
 
-# In-process registry of `ollama pull` jobs. Pulls used to be fire-and-forget:
-# the route returned {"status": "pulling"} and the only trace of a failure was
-# a log line, so the UI could not tell a slow download from a dead one. Jobs
-# live in a dict (not the DB) because they only matter while the backend that
-# spawned the subprocess is alive — the frontend polls, it does not resume.
+# In-process registry of `ollama pull` jobs: terminal state and last progress
+# line per pull. Jobs live in a dict (not the DB) because they only matter
+# while the backend that spawned the subprocess is alive.
 _PULL_JOBS: dict[str, dict[str, Any]] = {}
-# Strong references to the running tasks (a bare create_task can be GC'd) and
-# to the subprocesses (so cancel can reach the one to kill).
+# Strong references to the running tasks (a bare create_task can be GC'd).
 _PULL_TASKS: dict[str, asyncio.Task[None]] = {}
-_PULL_PROCS: dict[str, asyncio.subprocess.Process] = {}
 
 _PULL_JOBS_MAX = 50
 _PULL_JOB_TTL_SECONDS = 3600.0
@@ -317,22 +229,6 @@ def _prune_pull_jobs(now: datetime) -> None:
         logger.warning("Model-pull job registry over capacity (%d jobs)", len(_PULL_JOBS))
 
 
-def _pull_job_response(job_id: str) -> PullModelStatusResponse:
-    job = _PULL_JOBS.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail=f"Unknown model-pull job: {job_id}")
-    return PullModelStatusResponse(
-        job_id=job_id,
-        model=job["model"],
-        status=job["status"],
-        error=job.get("error"),
-        progress_percent=job.get("progress_percent"),
-        message=job.get("message"),
-        started_at=job["started_at"],
-        finished_at=job.get("finished_at"),
-    )
-
-
 async def _spawn_pull(model: str) -> asyncio.subprocess.Process:
     """Start `ollama pull` (indirection so tests can stub the spawn)."""
     return await asyncio.create_subprocess_exec(
@@ -352,7 +248,6 @@ async def _run_pull_job(job_id: str, model: str) -> None:
     job = _PULL_JOBS[job_id]
     try:
         proc = await _spawn_pull(model)
-        _PULL_PROCS[job_id] = proc
         assert proc.stdout is not None and proc.stderr is not None
         while chunk := await proc.stdout.read(512):
             text = chunk.decode("utf-8", "ignore")
@@ -384,7 +279,6 @@ async def _run_pull_job(job_id: str, model: str) -> None:
         logger.error("Failed to pull model %s: %s", model, exc)
     finally:
         job["finished_at"] = datetime.now(timezone.utc)
-        _PULL_PROCS.pop(job_id, None)
         _PULL_TASKS.pop(job_id, None)
 
 
@@ -394,7 +288,7 @@ async def pull_model(
 ) -> Any:
     """Start pulling an Ollama model in the background and return its job id.
 
-    Poll ``GET /pull-model/{job_id}`` for progress; ``DELETE`` cancels.
+    The pull outlives the request; its outcome is logged.
     """
     # Validate model name to prevent command injection
     if not _MODEL_NAME_RE.match(model):
@@ -417,32 +311,6 @@ async def pull_model(
     }
     _PULL_TASKS[job_id] = asyncio.create_task(_run_pull_job(job_id, model))
     return PullModelStartResponse(status="pulling", model=model, job_id=job_id)
-
-
-@router.get("/pull-model/{job_id}", response_model=PullModelStatusResponse)
-async def pull_model_status(job_id: str) -> Any:
-    """Status (and last reported progress) of a model pull."""
-    return _pull_job_response(job_id)
-
-
-@router.delete("/pull-model/{job_id}", response_model=PullModelStatusResponse)
-async def cancel_pull_model(job_id: str) -> Any:
-    """Cancel a running model pull by terminating its subprocess."""
-    _pull_job_response(job_id)  # 404 for unknown ids
-    job = _PULL_JOBS[job_id]
-    if job["status"] != "pulling":
-        return _pull_job_response(job_id)
-    proc = _PULL_PROCS.get(job_id)
-    if proc is not None and proc.returncode is None:
-        try:
-            proc.terminate()
-        except ProcessLookupError:
-            logger.info("Model pull %s already exited before cancel", job_id)
-    job["status"] = "failed"
-    job["error"] = "Pull cancelled"
-    job["finished_at"] = datetime.now(timezone.utc)
-    logger.info("Model pull for %s cancelled (job %s)", job["model"], job_id)
-    return _pull_job_response(job_id)
 
 
 # ── AI providers (OpenAI-compatible cloud + local Ollama) ────────────────────

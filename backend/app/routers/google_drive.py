@@ -51,7 +51,7 @@ async def get_auth_url(request: Request, db: AsyncSession = Depends(get_db)) -> 
             detail="Google OAuth client_id is not configured",
         )
 
-    # drive.file: create/access the visible "LifeLogr Backups" folder.
+    # drive.file: create/access the visible "LifeSuvadi Backups" folder.
     # drive.appdata: retained so older hidden backups can be migrated out.
     scopes = (
         "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata"
@@ -102,5 +102,5 @@ async def oauth_callback(
         # prompt=consent didn't fire / first-time sync — ask the user to retry.
         missing_refresh_message="No refresh token returned. Please disconnect and try again.",
         success_title="Google Drive Connected!",
-        success_message="LifeLogr is now connected to your Google Drive account.",
+        success_message="LifeSuvadi is now connected to your Google Drive account.",
     )

@@ -410,7 +410,7 @@ pub fn locate(
         .ok_or_else(|| WireError::internal("media pulled but not found on disk"))
 }
 
-/// Copy a media file into `destDir/LifeLogr/` under its original name (made
+/// Copy a media file into `destDir/LifeSuvadi/` under its original name (made
 /// unique), for the viewer's Download. Returns `{ path }`.
 pub fn save(
     store: &Store,

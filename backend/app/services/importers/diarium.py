@@ -120,7 +120,7 @@ def parse_diarium_sqlite(source: Path | bytes) -> list[dict[str, Any]]:
     Real Diarium backups (schema verified against the shipped 3.3.12.0 binary)
     carry more than we import — Templates are skipped; Events and Media blobs
     are imported. ``Tags.Type`` distinguishes 0 = tag, 1 = person, 2 = tracker;
-    tags and persons both import as LifeLogr tags, and trackers import as
+    tags and persons both import as LifeSuvadi tags, and trackers import as
     tracker tags (``is_tracker``) whose per-entry reading arrives verbatim in
     ``trackers`` (Diarium's ``EntryTags.TrackingValue`` — strings of unknown
     shape, parsed at read time, never at import).

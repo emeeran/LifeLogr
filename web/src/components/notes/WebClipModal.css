@@ -1,0 +1,71 @@
+.wc-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 18vh;
+  background: rgba(0, 0, 0, 0.45);
+}
+.wc-mask .wc-modal {
+  width: 420px;
+  max-width: calc(100vw - 2rem);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 0.6rem;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
+  padding: 0.9rem 1rem;
+}
+.wc-mask .wc-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin-bottom: 0.2rem;
+}
+.wc-mask .wc-sub {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin: 0 0 0.6rem;
+  line-height: 1.4;
+}
+.wc-mask .wc-input {
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-border);
+  border-radius: 0.35rem;
+  font-size: 12px;
+  color: var(--color-text-primary);
+  outline: none;
+}
+.wc-mask .wc-input:focus {
+  border-color: var(--color-accent);
+}
+.wc-mask .wc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+}
+.wc-mask .wc-btn {
+  padding: 0.3rem 0.7rem;
+  border-radius: 0.35rem;
+  font-size: 12px;
+  cursor: pointer;
+}
+.wc-mask .wc-cancel {
+  color: var(--color-text-secondary);
+  background: var(--color-surface-hover);
+}
+.wc-mask .wc-cancel:hover {
+  color: var(--color-text-primary);
+}
+.wc-mask .wc-go {
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+.wc-mask .wc-go:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

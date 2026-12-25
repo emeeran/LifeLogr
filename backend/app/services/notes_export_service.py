@@ -183,7 +183,7 @@ class NotesExportService:
         notes = await self._get_notes()
         parts = [
             "<!doctype html><html><head><meta charset='utf-8'>",
-            "<title>LifeLogr Notes</title>",
+            "<title>LifeSuvadi Notes</title>",
             "<style>body{font-family:system-ui,sans-serif;max-width:780px;margin:2rem auto;"
             "padding:0 1rem;line-height:1.6;color:#111}article{border-bottom:1px solid #ddd;"
             "padding:1.2rem 0}h1{font-size:1.4rem;margin:0 0 .5rem}</style></head><body>",
@@ -218,16 +218,6 @@ class NotesExportService:
                     )
                 items.append(self._parse_md(zf.read(name).decode("utf-8", "ignore")))
         return items
-
-    async def import_json(
-        self, raw: bytes, report: ProgressReporter = noop_reporter
-    ) -> dict[str, Any]:
-        return await self.import_items(self.parse_json(raw), report=report)
-
-    async def import_markdown_zip(
-        self, raw: bytes, report: ProgressReporter = noop_reporter
-    ) -> dict[str, Any]:
-        return await self.import_items(self.parse_markdown_zip(raw), report=report)
 
     async def import_single_markdown(self, raw: bytes) -> dict[str, Any]:
         """Import one Markdown file as one new note; returns its id on success."""

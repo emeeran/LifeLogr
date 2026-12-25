@@ -1,6 +1,0 @@
-# Tauri regenerates these capability/schema files on `tauri build` / `tauri icon`.
-# They don't belong in source control.
-gen/schemas/desktop-schema.json
-gen/schemas/linux-schema.json
-gen/schemas/acl-manifests.json
-gen/schemas/capabilities.json

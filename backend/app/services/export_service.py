@@ -229,7 +229,7 @@ class ExportService:
         parts = [self._entry_fragment(entry, self._md.render(entry.body)) for entry in entries]
 
         content = "\n".join(parts)
-        return _HTML_TEMPLATE.format(title=html.escape("LifeLogr Export"), content=content)
+        return _HTML_TEMPLATE.format(title=html.escape("LifeSuvadi Export"), content=content)
 
     async def export_html_zip(
         self,
@@ -332,7 +332,7 @@ class ExportService:
                     report("render", entry_index + 1, len(entries))
 
             content = "\n".join(parts)
-            page = _HTML_TEMPLATE.format(title=html.escape("LifeLogr Export"), content=content)
+            page = _HTML_TEMPLATE.format(title=html.escape("LifeSuvadi Export"), content=content)
             zip_file.writestr("website/index.html", page.encode("utf-8"))
         return out_path
 
@@ -365,7 +365,7 @@ class ExportService:
                 if self.page_no() > 1:
                     self.set_font("Helvetica", "I", 8)
                     self.set_text_color(150, 150, 150)
-                    self.cell(0, 10, "LifeLogr Export", align="C")
+                    self.cell(0, 10, "LifeSuvadi Export", align="C")
                     self.ln(5)
 
             def footer(self) -> None:
@@ -425,142 +425,6 @@ class ExportService:
             pdf.multi_cell(0, 6, _pdf_text(plain))
 
         return bytes(pdf.output())
-
-    async def export_markdown(
-        self, start_date: date | None = None, end_date: date | None = None
-    ) -> Path:
-        """Export entries as an Obsidian vault ZIP, staged under DATA_DIR/tmp."""
-        entries = await load_export_entries(self.db, start_date, end_date, with_media=True)
-
-        # Zip assembly reads every attachment from disk and deflate-compresses it
-        # (plus markdown per entry) — CPU + blocking file I/O, so offload it.
-        return await asyncio.to_thread(self._build_markdown_zip, entries)
-
-    def _build_markdown_zip(self, entries: list[Entry]) -> Path:
-        """Synchronously assemble the Obsidian vault ZIP for ``entries``.
-
-        Multiple entries can share one ``entry_date``, so the naive
-        ``journal/Y/M/<date>.md`` path silently overwrote every entry after the
-        first for that day (data loss in the export). The first entry of a date
-        keeps the legacy path; any further same-day entry gets ``<date>-<id>.md``.
-        """
-        import zipfile
-
-        from app.core.config import settings
-
-        out_path = stage_export_file()
-        out_file = out_path.open("wb")
-        used_paths: set[str] = set()
-        with zipfile.ZipFile(out_file, "w", zipfile.ZIP_DEFLATED) as zip_file:
-            for entry in entries:
-                # 1. Gather tags
-                tags = [assoc.tag.name for assoc in entry.tag_associations if assoc.tag]
-
-                # 2. Gather attachments and copy files to Zip
-                attachments_meta: list[dict[str, object]] = []
-                for media in entry.media:
-                    if entry.is_encrypted:
-                        # Same rule as the HTML export: attachments of an
-                        # encrypted entry never leave the app in the clear;
-                        # the frontmatter records the omission.
-                        _skip_encrypted_media(entry, media, "markdown")
-                        continue
-                    local_file_path = settings.MEDIA_DIR / media.storage_path
-                    if local_file_path.exists():
-                        zip_media_path = f"attachments/{entry.entry_date}/{media.filename}"
-                        zip_file.writestr(zip_media_path, local_file_path.read_bytes())
-                        attachments_meta.append(
-                            {
-                                "filename": media.filename,
-                                "size": media.file_size,
-                                "type": media.media_type,
-                                "path": zip_media_path,
-                            }
-                        )
-
-                # 3. Create frontmatter manually to avoid PyYAML dependency
-                metadata: dict[str, object] = {
-                    "date": str(entry.entry_date),
-                    "title": entry.title,
-                    "mood": entry.mood,
-                    "tags": tags,
-                    "location": entry.location_name,
-                    "latitude": entry.latitude,
-                    "longitude": entry.longitude,
-                }
-                if attachments_meta:
-                    metadata["attachments"] = attachments_meta
-                if entry.is_encrypted:
-                    metadata["attachments_note"] = ENCRYPTED_NOTE_TEXT
-
-                frontmatter_block = self._dump_yaml(metadata)
-
-                # 4. Format entry body with relative links
-                body_content = entry.body or ""
-
-                unread_attachments: list[dict[str, object]] = []
-                for attachment in attachments_meta:
-                    filename = str(attachment.get("filename", ""))
-                    if filename and filename not in body_content:
-                        unread_attachments.append(attachment)
-
-                if unread_attachments:
-                    body_content += "\n\n## Attachments\n"
-                    for attachment in unread_attachments:
-                        filename = str(attachment.get("filename", "attachment"))
-                        media_type = str(attachment.get("type", "document"))
-                        rel_path = f"../../attachments/{entry.entry_date}/{filename}"
-                        if media_type == "image":
-                            body_content += f"![{filename}]({rel_path})\n"
-                        elif media_type == "audio":
-                            body_content += f'<audio controls src="{rel_path}"></audio>\n'
-                        elif media_type == "video":
-                            body_content += f'<video controls src="{rel_path}"></video>\n'
-                        else:
-                            body_content += f"[{filename}]({rel_path})\n"
-
-                full_markdown = f"---\n{frontmatter_block}\n---\n\n{body_content}"
-
-                # 5. Save markdown entry in the zip under a collision-free path.
-                year_str = entry.entry_date.strftime("%Y")
-                month_str = entry.entry_date.strftime("%m")
-                zip_md_path = f"journal/{year_str}/{month_str}/{entry.entry_date}.md"
-                if zip_md_path in used_paths:
-                    zip_md_path = f"journal/{year_str}/{month_str}/{entry.entry_date}-{entry.id}.md"
-                used_paths.add(zip_md_path)
-                zip_file.writestr(zip_md_path, full_markdown.encode("utf-8"))
-
-        return out_path
-
-    @staticmethod
-    def _dump_yaml(data: dict[str, object]) -> str:
-        """Helper to serialize a simple dictionary to YAML format manually."""
-        lines = []
-        for k, v in data.items():
-            if v is None:
-                lines.append(f"{k}: null")
-            elif isinstance(v, (bool, int, float)):
-                lines.append(f"{k}: {str(v).lower() if isinstance(v, bool) else str(v)}")
-            elif isinstance(v, str):
-                if ":" in v or "'" in v or '"' in v or "\n" in v or "-" in v:
-                    escaped = v.replace('"', '\\"')
-                    lines.append(f'{k}: "{escaped}"')
-                else:
-                    lines.append(f"{k}: {v}")
-            elif isinstance(v, list):
-                if not v:
-                    lines.append(f"{k}: []")
-                else:
-                    lines.append(f"{k}:")
-                    for item in v:
-                        if isinstance(item, dict):
-                            lines.append(f"  - filename: {item.get('filename')}")
-                            lines.append(f"    size: {item.get('size')}")
-                            lines.append(f"    type: {item.get('type')}")
-                            lines.append(f"    path: {item.get('path')}")
-                        else:
-                            lines.append(f"  - {item}")
-        return "\n".join(lines)
 
 
 # ── Diarium-native .diary SQLite export ─────────────────────────────────────
@@ -665,7 +529,7 @@ def _build_diarium_database_sync(
             # DiaryEntryId, so a later restore into Diarium (which matches its
             # migration import on date/time) and a re-import here (which
             # matches by source identity) update the same rows instead of
-            # duplicating them. Date-derived ids only for LifeLogr-native
+            # duplicating them. Date-derived ids only for LifeSuvadi-native
             # entries — and never allowed to shadow a preserved source id.
             source_id: int | None = None
             if entry.external_source == "diarium" and entry.external_id:
@@ -785,9 +649,8 @@ def _build_diarium_database_sync(
         # ("delete") by construction, and sqlite_sequence is maintained by
         # AUTOINCREMENT itself — no manual upkeep needed.
         conn.execute("PRAGMA user_version = 4")
-        # Serialize to a binary SQLite file. conn.serialize()/iterdump() aren't
-        # available under pysqlite3 (the frozen-build FTS5 swap), so backup() to
-        # a file connection (works in both stdlib sqlite3 and pysqlite3).
+        # Serialize to a binary SQLite file. backup() to a file connection rather
+        # than conn.serialize()/iterdump(), which not every sqlite3 build has.
         # The backup target is the staged file itself — written straight to
         # disk, never held in RAM.
         out_path = stage_export_file(".diary")
@@ -805,7 +668,7 @@ def _build_diarium_database_sync(
 # each file by md5 and Diarium copies the archive members whose filenames start
 # with that value, so media are written as ``photos/<md5>.<ext>``.
 #
-# Entries are stamped at noon UTC: LifeLogr stores a date, not a time, and noon
+# Entries are stamped at noon UTC: LifeSuvadi stores a date, not a time, and noon
 # cannot roll into the previous/next day when Diarium converts to local time.
 _DAYONE_TIME = "T12:00:00Z"
 _DAYONE_TIMEZONE = "UTC"
@@ -923,7 +786,7 @@ def _build_dayone_zip_sync(entries: list[Entry], report: ProgressReporter = noop
                 blob = src.read_bytes()
                 ext, dayone_type = _dayone_photo_type(media)
                 # Diarium matches archive members by the md5 prefix, so the
-                # digest (not the LifeLogr filename) names the file.
+                # digest (not the LifeSuvadi filename) names the file.
                 digest = hashlib.md5(blob, usedforsecurity=False).hexdigest()
                 member = f"photos/{digest}.{ext}"
                 photo: dict[str, Any] = {
@@ -950,7 +813,7 @@ def _build_dayone_zip_sync(entries: list[Entry], report: ProgressReporter = noop
         document = {
             "metadata": {
                 "version": "1.0",
-                "generator": "LifeLogr",
+                "generator": "LifeSuvadi",
                 "skipped_encrypted": skipped_encrypted,
             },
             "entries": items,
@@ -966,7 +829,7 @@ def _build_dayone_zip_sync(entries: list[Entry], report: ProgressReporter = noop
 # Settings → Database → Migrate from other app, which reads the Daylio export
 # format (columns confirmed both in the Diarium binary's importer strings and
 # the vendor forum): full_date, date, weekday, time, mood, activities,
-# note_title, note. Mood uses Daylio's five words — LifeLogr's "great" maps to
+# note_title, note. Mood uses Daylio's five words — LifeSuvadi's "great" maps to
 # Daylio's "rad" (both are the top of the 5-point scale Diarium rates 1–5).
 _DAYLIO_HEADER = [
     "full_date",
@@ -1075,7 +938,7 @@ def build_daylio_csv(entries: list[Entry]) -> bytes:
         if isinstance(ed, str):
             ed = date.fromisoformat(ed[:10])
         created = entry.created_at
-        # Daylio's time is a plain local HH:MM; LifeLogr stores created_at in
+        # Daylio's time is a plain local HH:MM; LifeSuvadi stores created_at in
         # UTC and the entry_date separately, so fall back to midnight rather
         # than inventing a timezone conversion the entry never recorded.
         hhmm = "00:00"

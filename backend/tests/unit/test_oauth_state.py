@@ -19,28 +19,28 @@ def test_issue_returns_nonempty_token() -> None:
     assert len(state) >= 16  # token_urlsafe(24) → ~32 chars
 
 
-def test_consume_valid_then_single_use() -> None:
+def test_take_valid_then_single_use() -> None:
     store = OAuthStateStore()
-    state = store.issue()
-    assert store.consume(state) is True
-    # Single-use: a second consume of the same token must fail.
-    assert store.consume(state) is False
+    state, _, _ = store.issue_with_pkce()
+    assert store.take(state) is not None
+    # Single-use: a second take of the same token must fail.
+    assert store.take(state) is None
 
 
-def test_consume_rejects_empty_and_unknown() -> None:
+def test_take_rejects_empty_and_unknown() -> None:
     store = OAuthStateStore()
     store.issue()
-    assert store.consume(None) is False
-    assert store.consume("") is False
-    assert store.consume("not-a-real-state") is False
+    assert store.take(None) is None
+    assert store.take("") is None
+    assert store.take("not-a-real-state") is None
 
 
 def test_expired_state_is_rejected() -> None:
     store = OAuthStateStore(ttl_seconds=60)
-    state = store.issue()
+    state, _, _ = store.issue_with_pkce()
     # Force the issued timestamp beyond the TTL without waiting.
     store._pending[state] = time.time() - 120
-    assert store.consume(state) is False
+    assert store.take(state) is None
 
 
 def test_issue_sweeps_expired_entries() -> None:
@@ -55,7 +55,7 @@ def test_issue_sweeps_expired_entries() -> None:
 def test_stores_are_isolated_per_provider() -> None:
     store_a = OAuthStateStore()
     store_b = OAuthStateStore()
-    state = store_a.issue()
-    # A state issued by provider A must not be consumable by provider B's store.
-    assert store_b.consume(state) is False
-    assert store_a.consume(state) is True
+    state, _, _ = store_a.issue_with_pkce()
+    # A state issued by provider A must not be takeable by provider B's store.
+    assert store_b.take(state) is None
+    assert store_a.take(state) is not None

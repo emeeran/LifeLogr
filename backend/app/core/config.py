@@ -112,10 +112,9 @@ def _env_files() -> tuple[str, ...]:
     """Env files to load, highest priority first.
 
     The cwd ``.env`` serves dev (``backend/.env``). A managed run's
-    ``DATA_DIR/.env`` serves the packaged desktop app: its PyInstaller backend
-    has no project checkout beside it, so OAuth client credentials (Google
-    Drive / OneDrive / Dropbox / Box) would otherwise be unreachable — the
-    Tauri sidecar only forwards ``DATA_DIR`` and ``APP_ENV``. Same placement
+    ``DATA_DIR/.env`` serves the packaged web app: its backend has no project
+    checkout beside it, so OAuth client credentials (Google Drive / OneDrive /
+    Dropbox / Box) would otherwise be unreachable. Same placement
     pattern as the auto-managed ``.secret_key``. Earlier files win, and a real
     environment variable beats every file, so dev and server deployments are
     unaffected.
@@ -129,9 +128,9 @@ def _env_files() -> tuple[str, ...]:
 
 
 def _is_managed_run() -> bool:
-    """True for packaged local runs (desktop sidecar, web-deb launcher).
+    """True for packaged local runs (the web-deb launcher, Docker).
 
-    Both launchers set ``DATA_DIR``/``LIFELOGR_DATA_DIR`` to signal "we own
+    They set ``DATA_DIR``/``LIFELOGR_DATA_DIR`` to signal "we own
     this data dir, generate its key"; dev and bare-server deployments set
     neither (servers must set SECRET_KEY — ``validate_production`` enforces
     it). Deliberately env-only: the persisted storage override is a user
@@ -144,7 +143,7 @@ def _is_managed_run() -> bool:
 def _resolve_secret_key(data_dir: Path, current: str) -> str:
     """Return a stable SECRET_KEY for packaged local runs.
 
-    Engages for managed runs (desktop sidecar / web-deb) — see
+    Engages for managed runs (web-deb / Docker) — see
     ``_is_managed_run`` — mirroring the launchers in ``scripts/build-web-deb.sh``:
     an explicit non-default SECRET_KEY (env / .env) always wins; otherwise load
     ``DATA_DIR/.secret_key`` if present; otherwise generate
@@ -262,7 +261,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=_env_files(), env_file_encoding="utf-8")
 
-    APP_NAME: str = "LifeLogr"
+    APP_NAME: str = "LifeSuvadi"
     APP_VERSION: str = "0.30.0"  # in-app version; keep in sync with pyproject.toml
     APP_ENV: str = "development"
     # Network bind host. Defaults to loopback — a single-user local app
@@ -466,7 +465,7 @@ class Settings(BaseSettings):
         if not is_loopback_host(self.BIND_HOST):
             raise RuntimeError(
                 f"Refusing to start in production bound to {self.BIND_HOST!r} "
-                f"(non-loopback). LifeLogr's API is unauthenticated and single-user; "
+                f"(non-loopback). LifeSuvadi's API is unauthenticated and single-user; "
                 f"do not expose it to the network directly. Set BIND_HOST=127.0.0.1, "
                 f"or front this instance with an authenticated reverse proxy."
             )

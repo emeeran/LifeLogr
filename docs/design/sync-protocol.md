@@ -1,4 +1,4 @@
-# LifeLogr Sync Protocol (v1 draft)
+# LifeSuvadi Sync Protocol (v1 draft)
 
 Status: v1 implemented desktop-side (PBKDF2-fallback pairing, as approved) ·
 2026-11-20 · PRD M2 contract (`docs/plans/PRD-mobile.md` §7.5–7.6). Phase A
@@ -223,7 +223,7 @@ then records the cursor.
   when the toggle is on, bound to the LAN interface, serving only `/sync/*`.
 * Settings → **Sync** (desktop): "Allow device sync" toggle (persisted across
   restarts), pairing code, and the paired-device list with revoke (FR-28).
-  `SyncTab.vue` reads listener state from `GET /settings` (`device_sync`) and
+  `SyncTab.tsx` reads listener state from `GET /settings` (`device_sync`) and
   calls `PUT /settings/device-sync` to toggle it. Pairing uses
   `POST /sync/pair/init` from the desktop (loopback ⇒ the 6-digit `code` is
   returned only here); a phone that was told just the code resolves

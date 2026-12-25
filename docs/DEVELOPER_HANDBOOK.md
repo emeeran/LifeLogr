@@ -1,6 +1,6 @@
-# LifeLogr — Developer Handbook
+# LifeSuvadi — Developer Handbook
 
-> The comprehensive guide to working *in* the LifeLogr codebase. It covers
+> The comprehensive guide to working *in* the LifeSuvadi codebase. It covers
 > environment setup, the repository and module layout, the request/data flows you
 > will touch most, conventions, testing, build/release, and step-by-step recipes
 > for extending the app.
@@ -20,7 +20,7 @@
 4. [Backend tour](#4-backend-tour)
 5. [Data model & migrations](#5-data-model--migrations)
 6. [Frontend tour](#6-frontend-tour)
-7. [Desktop (Tauri) tour](#7-desktop-tauri-tour)
+7. [Desktop shell (removed)](#7-desktop-shell-removed)
 8. [Coding conventions](#8-coding-conventions)
 9. [Testing](#9-testing)
 10. [Recipes: extending the app](#10-recipes-extending-the-app)
@@ -34,11 +34,11 @@
 
 ## 1. What you are working on
 
-LifeLogr is a **single-user, local-first journaling and notes app for Linux**. The
+LifeSuvadi is a **single-user, local-first journaling and notes app for Linux**. The
 backend is a FastAPI service bound to **loopback only**; all durable state lives in
-one data directory on disk. There are two shipping builds (Tauri desktop and a
-browser-served web app) that share the same backend and SPA, plus in-progress
-mobile-client scaffolding (`docs/plans/PRD-mobile.md`).
+one data directory on disk. It ships as a browser-served web app (the Tauri desktop shell was
+removed); the Android app in `mobile/` reuses the same SPA — see also the
+mobile-client plan (`docs/plans/PRD-mobile.md`).
 
 ### Invariants to preserve
 
@@ -54,8 +54,8 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
   files are unlinked only during permanent purge and only **after** the DB commit.
 - **Inline migrations, no Alembic.** Schema evolution lives in
   `backend/app/core/database.py` and must be idempotent on every boot.
-- **Version parity.** Seven version sources move together via `make bump`; docs
-  version strings must match `frontend/package.json` (`make check-version`,
+- **Version parity.** Six version sources move together via `make bump`; docs
+  version strings must match `web/package.json` (`make check-version`,
   `make docs-check`).
 - **No silent failures.** Never write `except: pass`; log with context.
 
@@ -68,19 +68,16 @@ Treat these as review-blocking unless the change explicitly argues otherwise:
 | Tool | Version / notes |
 |---|---|
 | Python | 3.11+ (backend). Managed **only** with `uv` — never `pip`. |
-| Node.js | 20+ (frontend). |
-| Rust | stable toolchain + Tauri v2 CLI (desktop builds only). |
-| System libs | `tesseract-ocr` for OCR; GStreamer/`libportaudio2` for media/audio; `libpipewire-0.3-dev` to compile the screen-snip feature. |
-
-`desktop/scripts/setup-linux.sh` (also shipped as a desktop resource) installs the
-Linux runtime dependencies.
+| Node.js | 20+, with pnpm 10.28 for `web/` (npm for the phone UI). |
+| Rust | stable toolchain + Tauri v2 CLI (Android app in `mobile/` only). |
+| System libs | `tesseract-ocr` for OCR; GStreamer/`libportaudio2` for media/audio. |
 
 ### Install and run
 
 ```bash
-make setup        # backend: uv sync --frozen · frontend: npm ci
+make setup        # backend: uv sync --frozen · web UI: pnpm · phone UI: npm ci
 make run          # backend on http://127.0.0.1:8000 (uvicorn --reload)
-cd frontend && npm run dev   # Vite on http://localhost:5173, proxies /api
+cd web && pnpm dev      # Vite on http://localhost:5173, proxies /api
 
 ./dev.sh          # optional: both servers on auto-picked free ports
 ```
@@ -97,13 +94,10 @@ stops both on Ctrl+C.
 | Media | `{DATA_DIR}/media` |
 | Weather cache | `{DATA_DIR}/weather` |
 | Secret key (managed runs) | `{DATA_DIR}/.secret_key` |
-| **Desktop** data directory | `~/.local/share/com.lifelogr.desktop/` |
 | **Web-deb** data directory | `~/.local/share/lifelogr/` |
 | Storage override | `~/.config/lifelogr/data-location.json` |
-| Desktop shell log | `{desktop data dir}/lifelogr-desktop.log` (rotates to `.log.1`) |
 
-The desktop and web builds use **separate databases** by default. To point a dev
-backend elsewhere, set `LIFELOGR_DATA_DIR` (highest precedence) or `DATA_DIR`.
+To point a dev backend elsewhere, set `LIFELOGR_DATA_DIR` (highest precedence) or `DATA_DIR`.
 
 Reset dev state by stopping the server and removing the data directory (or the
 `lifelogr.db*` files). Never delete a data directory that holds a real journal.
@@ -143,18 +137,20 @@ Frequently used variables:
 
 | Command | What it does |
 |---|---|
-| `make setup` | `uv sync --frozen` + `npm ci` |
+| `make setup` | `uv sync --frozen`, `pnpm install` (`web/`), `npm ci` (`mobile/ui/`) |
 | `make run` | Backend dev server (`:8000`) |
-| `make test` | Backend pytest (stubs `frontend/dist` if missing) |
+| `make test` | Backend pytest (stubs `web/dist` if missing) |
 | `make lint` | `ruff check` + `mypy app/` (strict) |
 | `make fe-test` | Vitest |
-| `make fe-typecheck` | `vue-tsc -b` |
+| `make fe-typecheck` | `tsc --noEmit` |
 | `make fe-lint` | ESLint over `src` and `tests` |
 | `make fe-build` | Production SPA build |
-| `make check` | Everything CI runs: backend lint+tests, frontend typecheck+tests+lint |
-| `make check-version` | The seven version sources agree |
-| `make docs-check` | Docs version strings match `frontend/package.json` |
-| `make bump V=x.y.z` | Bump all seven version sources |
+| `make phone-ui-check` | Phone UI (`mobile/ui`): `vue-tsc`, Vitest, ESLint |
+| `make phone-ui-build` | Phone UI build as the Android app embeds it |
+| `make check` | Everything CI runs: backend lint+tests, web and phone UI typecheck+tests+lint, Go |
+| `make check-version` | The six version sources agree |
+| `make docs-check` | Docs version strings match `web/package.json` |
+| `make bump V=x.y.z` | Bump all six version sources |
 | `make clean` | Remove Python caches |
 
 ---
@@ -162,7 +158,7 @@ Frequently used variables:
 ## 3. Repository map
 
 ```
-LifeLogr/
+LifeSuvadi/
 ├── backend/                    # FastAPI service (Python 3.11+)
 │   ├── app/
 │   │   ├── main.py             # app factory, lifespan, middleware, router wiring
@@ -172,21 +168,18 @@ LifeLogr/
 │   │   ├── schemas/            # Pydantic v2 request/response models
 │   │   └── services/           # business logic (no HTTP concerns)
 │   └── tests/                  # unit/, integration/, golden/, helpers/, conftest.py
-├── frontend/                   # Vue 3 + Vite + TypeScript SPA
+├── web/                        # React + Vite + TypeScript SPA
 │   └── src/
 │       ├── api/                # typed backend clients (one module per domain)
 │       ├── components/<area>/  # UI, grouped by feature
-│       ├── composables/        # reusable stateful logic
-│       ├── stores/             # Pinia stores
+│       ├── composables/        # reusable hooks
+│       ├── stores/             # zustand stores
 │       ├── utils/              # pure helpers
-│       ├── router.ts, main.ts, App.vue
+│       ├── router.tsx, main.tsx, App.tsx
 │       └── test/               # vitest setup/shim
 │   └── tests/                  # Playwright e2e specs
-├── desktop/                    # Tauri v2 shell (Rust) + sidecar packaging
-│   ├── src-tauri/src/main.rs   # process lifecycle, commands, capture
-│   ├── scripts/                # build-frontend.sh, pyinstaller.spec, setup-linux.sh
-│   └── Makefile                # frontend → sidecar → bundle
-├── scripts/                    # check_version.py, build-web-deb.sh, sidecar smoke
+├── mobile/                     # Tauri Android app; its Vue 3 UI is mobile/ui/
+├── scripts/                    # check_version.py, build-web-deb.sh
 ├── docs/                       # architecture, manuals, plans, design, schema
 ├── assets/                     # app logo / shipped static assets
 ├── Makefile                    # dev + check + version gates
@@ -340,28 +333,29 @@ listener is off unless `ALLOW_DEVICE_SYNC=true`.
 
 ### Bootstrap
 
-`src/main.ts` creates the app, installs Pinia and the router, migrates legacy
-localStorage keys, keeps `ui.activeView` in sync with the route, installs global
-error reporting (Vue handler + `error`/`unhandledrejection`), and — in Tauri —
-asks the shell for the real backend port before mounting. `App.vue` renders either
-`AppShell` (desktop/web) or `MobileShell`, plus the toaster, confirm host,
-shutdown overlay and health banner.
+This tour covers the web UI in `web/` (conventions: `web/CLAUDE.md`). The phone app
+embeds the Vue app in `mobile/ui/`, which has the same folders.
+
+`src/main.tsx` installs global error reporting (React's `onUncaughtError` +
+`error`/`unhandledrejection`) and mounts the router. `App.tsx` renders `AppShell`
+plus the toaster, confirm host and splash screen.
 
 ### Routing
 
-`src/router.ts` maps views to lazy-loaded components:
+`src/router.tsx` maps views to lazy-loaded components:
 
 | Path | Component |
 |---|---|
-| `/` | redirects to `/calendar` (mobile → `/timeline`) |
-| `/calendar` | `components/calendar/CalendarGrid.vue` |
-| `/timeline` | `components/timeline/TimelineView.vue` |
-| `/notes` | `components/notes/NotesView.vue` |
-| `/media` | `components/media/MediaTimelineView.vue` |
-| `/trash` | `components/trash/TrashView.vue` |
-| `/settings` | `components/settings/SettingsView.vue` |
+| `/` | redirects to `/calendar` |
+| `/calendar` | `components/calendar/CalendarGrid.tsx` |
+| `/timeline` | `components/timeline/TimelineView.tsx` |
+| `/notes` | `components/notes/NotesView.tsx` |
+| `/media` | `components/media/MediaTimelineView.tsx` |
+| `/trash` | `components/trash/TrashView.tsx` |
+| `/settings` | `components/settings/SettingsView.tsx` |
 
-A global `beforeEach` guard prompts before leaving a dirty editor.
+A guard prompts before leaving a dirty editor; `router.tsx` also keeps
+`ui.activeView` in sync with the route.
 
 ### API layer
 
@@ -373,7 +367,7 @@ proxies `/api` and `/health` to `VITE_BACKEND_PORT` (default `8000`).
 
 ### Stores & composables
 
-- Pinia stores: `entries`, `notes`, `ui`, `search`, `tags`, `backup`,
+- zustand stores: `entries`, `notes`, `ui`, `search`, `tags`, `backup`,
   `systemHealth`, `templates`, `toast`.
 - Composables: editor (`useRichTextEditor`, `useEditorHistory`, `useAutoSave`,
   `useFindReplace`, `useDraftRecovery`), attachments/recordings, calendar,
@@ -391,55 +385,16 @@ Grouped by feature under `src/components/`: `calendar/`, `common/`, `editor/`,
 `views/` directory — routed components live in their feature folder.
 
 Rendering markdown/HTML goes through the shared sanitizing path (DOMPurify);
-`v-html` without sanitization is a review blocker. Styling is Tailwind CSS v4.
+`dangerouslySetInnerHTML` without sanitization is a review blocker. Styling is Tailwind CSS v4.
 
 ---
 
-## 7. Desktop (Tauri) tour
+## 7. Desktop shell (removed)
 
-The desktop app is a Rust **shell** (`desktop/src-tauri/src/main.rs`) plus a
-PyInstaller-built **backend sidecar** (`lifelogr-backend`).
-
-### Process lifecycle
-
-1. Resolve the app data dir and initialise file logging.
-2. Pick the backend port (prefers 18765); reclaim it from a stale LifeLogr sidecar
-   if needed. A *foreign* listener is never killed — the app moves to a free port
-   instead and the webview asks `get_backend_port` before its first request.
-3. Spawn the sidecar with `--host 127.0.0.1 --port <port>`, wait for `/health`.
-4. Register the global screen-snip hotkey (`Ctrl+Shift+S`); failure is non-fatal.
-5. On close, poll shutdown state, signal the sidecar (SIGTERM, then SIGKILL),
-   verify no orphaned process/listener remains, and exit.
-
-`/health` is the shared contract: a compact or spaced JSON body whose `status` is
-`"ok"`. The shell only trusts a listener that identifies as LifeLogr.
-
-### Commands exposed to the webview
-
-| Command | Purpose |
-|---|---|
-| `get_backend_port` | Real backend port (may differ from the default). |
-| `check_deps` | Report missing system dependencies. |
-| `run_setup` | Run the bundled Linux setup script. |
-| `capture_screen` | Screen-region capture → image bytes (snip). |
-| `save_url_as` / `upload_file_as` | Streamed file transfers from/to the user's chosen path. |
-| `exit_now` | Force-exit path used by shutdown. |
-
-### Build features
-
-Cargo features (default `["snip", "snip-wayland"]`):
-
-- `snip` → xcap capture (needs `libpipewire-0.3-dev`).
-- `snip-wayland` → XDG desktop portal capture (GNOME's only route).
-- `devtools` → webview inspector; **excluded from default** so it never ships.
-  Build without capture support with
-  `cargo tauri build --no-default-features`.
-
-### Capabilities
-
-`capabilities/default.json` grants the minimum: open `http(s)`/`mailto`/`tel` in the
-system handler, dialog-picked read/write (runtime-scoped — no static paths),
-clipboard reads. Anything broader needs a security justification.
+The Tauri desktop shell (Rust shell + PyInstaller backend sidecar,
+global screen-snip hotkey, native file dialogs) was removed. The app ships as a
+browser app served by the backend on `127.0.0.1` (`scripts/build-web-deb.sh`,
+Docker). The Tauri **Android** shell lives in `mobile/` — see `mobile/README.md`.
 
 ---
 
@@ -457,22 +412,23 @@ clipboard reads. Anything broader needs a security justification.
   request/response shape.
 - Prefer explicit, typed code; model registrations belong in `models/__init__.py`.
 
-### TypeScript / Vue
+### TypeScript / React
 
-- `vue-tsc -b` must pass. Use `<script setup lang="ts">` and the Composition API.
-- State belongs in Pinia stores; reusable stateful logic in composables.
+- `pnpm typecheck` must pass. Function components and hooks; the rules are in
+  `web/CLAUDE.md` (and `mobile/ui/CLAUDE.md` for the phone's Vue UI).
+- State belongs in zustand stores; reusable stateful logic in `composables/` hooks.
 - Use `useConfirm` for confirmations and `useModalFocus` for dialogs (accessible
   focus trap, Esc, focus restore).
 - Sanitize any rendered HTML (`renderMarkdown` / DOMPurify).
-- ESLint is pragmatic: unused vars are errors (`_`-prefixed ignored), `v-html`
-  warns. Don't reformat unrelated code.
+- ESLint is pragmatic: unused vars are errors (`_`-prefixed ignored), and
+  so are hook-dependency gaps. Don't reformat unrelated code.
 
 ### Files and names
 
 - Backend: `snake_case.py`; one router/service/schema per resource.
-- Frontend: `PascalCase.vue` for components, `useX.ts` for composables,
+- Frontend: `PascalCase.tsx` (+ `.css`) for components, `useX.ts` for composables,
   `x.ts` for stores/api modules.
-- Tests sit next to the code (`*.test.ts`) or under `tests/` (Playwright,
+- Tests sit next to the code (`*.test.ts`, `*.test.tsx`) or under `tests/` (Playwright,
   integration/golden fixtures).
 
 ### Comments
@@ -528,34 +484,34 @@ The suite enforces `fail_under = 78` coverage. Tests must exercise the real path
 
 ### Frontend (Vitest)
 
-`frontend/vitest.config.ts` runs `src/**/*.test.ts` under `happy-dom`, with a
-storage shim and the Vue plugin. Tests cover pure helpers and setup-order
+`web/vitest.config.ts` runs `src/**/*.test.{ts,tsx}` under `happy-dom`, with a
+storage shim and the React plugin. Tests cover pure helpers and setup-order
 regressions (store races, autosave/close ordering, date masking, AI guards).
 
 ```bash
-cd frontend && npm test                 # or make fe-test
-cd frontend && npx vitest run src/stores/entries.store.test.ts
+cd web && pnpm test                # or make fe-test
+cd web && pnpm vitest run src/stores/entries.store.test.ts
 ```
 
 ### End-to-end (Playwright)
 
-`frontend/tests/*.spec.ts` covers critical flows (entries, settings, media,
+`web/tests/*.spec.ts` covers critical flows (entries, settings, media,
 recordings, trash/shell, blank-screen boot). Config starts the Vite dev server on
 `:5173`; retries and traces are enabled.
 
 ```bash
-cd frontend && npm run test:e2e
+cd web && pnpm test:e2e
 ```
 
 ### The pre-push gate
 
 ```bash
-make check          # ruff + mypy + pytest + vue-tsc + vitest + eslint
+make check          # ruff + mypy + pytest + typecheck + vitest + eslint (web/, mobile/ui/) + Go
 make check-version  # version sources agree
 make docs-check     # docs version strings match
 ```
 
-`make check` mirrors CI's backend/frontend jobs. CI additionally runs Playwright,
+`make check` mirrors CI's backend, frontend, phone-ui and go jobs. CI additionally runs Playwright,
 shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 
 ---
@@ -582,7 +538,7 @@ shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 ### Add an AI tool
 
 1. Add the tool id/label/icon/endpoint/result field to
-   `frontend/src/composables/aiToolRegistry.ts`.
+   `web/src/composables/aiToolRegistry.ts`.
 2. If it uses the generic `POST /api/v1/ai/tool/{tool_id}` endpoint, add a prompt
    builder to `backend/app/services/ai_tool_registry.py`.
 3. The AI drawer, context menu and `useAiTools` pick it up from the registry.
@@ -602,19 +558,12 @@ shellcheck/web-deb packaging, `docker build`, and the Rust `cargo check`.
 
 ### Add a frontend view
 
-1. Create `src/components/<area>/<View>.vue`.
-2. Add the route in `src/router.ts` (lazy import).
-3. Add `ViewType`, the sidebar entry and the `VIEW_NAMES` list in `main.ts`
+1. Create `src/components/<area>/<View>.tsx`.
+2. Add the view to `VIEWS` in `src/router.tsx` (lazy import).
+3. Add it to `VIEW_NAMES` in `src/navigation.ts` and to the sidebar
    together — they must stay in lockstep.
 4. Add the API module/store if needed.
 5. Add a Vitest or Playwright test.
-
-### Add a Tauri command
-
-1. Implement `#[tauri::command]` in `desktop/src-tauri/src/main.rs`.
-2. Register it in `tauri::generate_handler![...]`.
-3. Call it with `invoke` from the webview behind an `isTauri` check.
-4. Grant only the capabilities it needs.
 
 ### Change the version / cut a release
 
@@ -628,7 +577,6 @@ follow [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 | Symptom | Where to look |
 |---|---|
 | Backend errors / request tracing | uvicorn stderr (dev), correlation id in each access line |
-| Desktop lifecycle / sidecar problems | `{desktop data dir}/lifelogr-desktop.log` and `.log.1` |
 | Subsystem status | `GET /health` — DB, FTS, scheduler, Ollama, integrity, backup, disk |
 | Slow or stuck UI actions | Job progress (`GET /api/v1/jobs/{id}`), network panel |
 | Renderer crash / blank panel | Console; client errors are POSTed to `/api/v1/system/client-errors` |
@@ -643,8 +591,8 @@ Practical notes:
 - WAL mode means `lifelogr.db-wal` may hold recent writes; copy the trio together
   if you snapshot the file manually.
 - In production mode the OpenAPI docs (`/docs`) are disabled.
-- If the desktop app seems to ignore an upgrade, the old process is likely still
-  running (`lifelogr --stop` for the web app, or quit from the app menu).
+- If the app seems to ignore an upgrade, the old process is likely still
+  running (`lifelogr --stop`).
 
 ---
 
@@ -653,19 +601,12 @@ Practical notes:
 ### Local build
 
 ```bash
-# Desktop .deb (needs libpipewire-0.3-dev for snip)
-cd desktop && make build
-
 # Web .deb (backend serves the SPA)
 bash scripts/build-web-deb.sh
 
 # Plain production SPA
-cd frontend && npm run build
+cd web && pnpm install --frozen-lockfile && pnpm build
 ```
-
-`desktop/Makefile` sequences: frontend build → PyInstaller sidecar at
-`src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu` → `cargo tauri build`.
-The sidecar must be at that exact path or a stale binary gets bundled.
 
 ### Docker
 
@@ -680,12 +621,12 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 ### CI
 
-- `ci.yml` — merge gate: backend (ruff, mypy, pytest + coverage), frontend
-  (lint, typecheck, vitest, build), Playwright e2e, version parity + docs-check,
-  Rust `cargo check`, web-deb script checks/build, `docker build`.
-- `build.yml` — release: reuses `ci.yml`, builds Linux packages, writes
-  `checksums.txt` (detached GPG signature when configured), then install-smoke
-  tests the packaged sidecar via `scripts/sidecar-health-smoke.sh`.
+- `ci.yml` — merge gate: backend (ruff, mypy, pytest + coverage), web UI and
+  phone UI (lint, typecheck, vitest, build), Go, Playwright e2e, version parity + docs-check,
+  mobile-core Rust checks, web-deb script checks/build, `docker build`.
+- `build.yml` — release: reuses `ci.yml`, builds the web `.deb`
+  (`scripts/build-web-deb.sh`) and writes `checksums.txt` (detached GPG
+  signature when configured).
 
 ### Release checklist (summary)
 
@@ -697,11 +638,10 @@ to `127.0.0.1`; the container binds `0.0.0.0` internally only.
 
 Full checklist: [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
-### The seven version sources
+### The six version sources
 
-`frontend/package.json` (source of truth for gates), `backend/pyproject.toml`,
-`backend/app/core/config.py` (`APP_VERSION`), `desktop/src-tauri/Cargo.toml`,
-`desktop/src-tauri/tauri.conf.json`, `mobile/src-tauri/Cargo.toml`, and
+`web/package.json` (source of truth for gates), `mobile/ui/package.json`, `backend/pyproject.toml`,
+`backend/app/core/config.py` (`APP_VERSION`), `mobile/src-tauri/Cargo.toml`, and
 `mobile/src-tauri/tauri.conf.json` (the Android APK's `versionName`/`versionCode`).
 
 ---
@@ -766,7 +706,6 @@ same PR.
 | **Purge** | Permanent deletion (explicit or by the retention sweep). |
 | **Enrichment** | Background AI analysis after save (summary, sentiment, prompts, tags). |
 | **Egress** | Data leaving the device; surfaced in the Privacy report. |
-| **Sidecar** | The PyInstaller backend binary launched by the Tauri shell. |
-| **Managed run** | Packaged desktop/web launch that owns its data dir and secret key. |
+| **Managed run** | Packaged web launch (web `.deb` / Docker) that owns its data dir and secret key. |
 | **Keyset cursor** | `"<updated_at>|<key>"` sync paging token. |
 | **Tombstone** | A sync record telling a device an item was deleted. |
