@@ -40,6 +40,8 @@ offline at any time.
   switch tabs, not the one you switch to.
 - Tab stays inside the search box, and Escape closes **Go to date**.
 - The AI settings tab stops saying "Unsaved changes" once you save.
+- Deleting a template asks for confirmation in front of the template list
+  instead of behind it, where it could not be clicked.
 
 ### Removed
 - Settings search no longer lists "System setup", which belonged to the

@@ -25,7 +25,7 @@ useHotkey(
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+    class="fixed inset-0 z-[350] flex items-center justify-center bg-black/50"
     @click.self="emit('cancel')"
   >
     <div class="bg-surface rounded-lg shadow-xl w-80 border border-border p-4">
