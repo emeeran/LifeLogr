@@ -101,7 +101,7 @@ export default function EntryEditorHeader({
         <div className="flex-1" />
         <button
           className="p-1 rounded hover:bg-accent/15 text-accent cursor-pointer transition-colors shrink-0"
-          title="New entry (Ctrl+N)"
+          title="New entry"
           aria-label="New entry"
           onClick={() => useUiStore.getState().requestNewEntry()}
         >

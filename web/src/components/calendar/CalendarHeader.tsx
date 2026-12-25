@@ -31,7 +31,7 @@ export default function CalendarHeader({
           title={
             todayHasEntry
               ? "Open today's entry"
-              : "Start today's entry (Ctrl+N for another new entry)"
+              : "Start today's entry"
           }
           onClick={() => onWrite?.()}
         >

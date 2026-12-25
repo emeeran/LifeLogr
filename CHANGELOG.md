@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **LifeLogr** are documented here. The format follows
+All notable changes to **LifeSuvadi** (formerly LifeLogr) are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -10,6 +10,43 @@ offline at any time.
 ---
 
 ## [Unreleased]
+
+### Changed
+- **LifeLogr is now LifeSuvadi** — *Your days, kept.* New name and a new
+  logo across the app, the browser tab and the phone's launcher icon. Your
+  journal, settings and backups carry over untouched: the data folder, the
+  database and the cloud backup folders keep their old names.
+- **A new foundation for the web app.** The interface has been rebuilt on a
+  new stack and is served by a single small program that starts faster. It
+  looks and works as before; the changes you may notice are listed below.
+- **The desktop app is retired.** LifeSuvadi runs in your browser (and on
+  your phone); the separate desktop window it used to open is gone.
+- **Faster lists.** The timeline loads its thumbnails with the list instead of
+  one request per row, and settings tabs and dialogs load when first opened.
+
+### Fixed
+- Attaching several pictures to an entry or note, together or one after
+  another, keeps them all; each used to replace the one before.
+- An entry's unsaved changes are offered back after a crash ("Recover unsaved
+  changes?"), as intended; the prompt never appeared before. Its buttons now
+  read **Restore** and **Discard**.
+- **Go to date** opens the entry that exists on the chosen day in another month
+  instead of sometimes starting a blank one.
+- The recording level meter moves while you record a voice memo. Your browser
+  may ask for microphone permission the first time.
+- Switching between voice memos no longer stops playback with a false
+  "Playback failed" message.
+- In Notes, unsaved text is kept with the page you were writing on when you
+  switch tabs, not the one you switch to.
+- Tab stays inside the search box, and Escape closes **Go to date**.
+- The AI settings tab stops saying "Unsaved changes" once you save.
+
+### Removed
+- Settings search no longer lists "System setup", which belonged to the
+  desktop app.
+- Ctrl+N (new entry) and Ctrl+Shift+N (new note) are no longer listed under
+  keyboard shortcuts: they only ever worked in the desktop app, and in a
+  browser they open a new window.
 
 ## [0.30.0] — 2026-12-18
 

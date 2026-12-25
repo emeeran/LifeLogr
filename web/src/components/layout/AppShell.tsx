@@ -88,8 +88,8 @@ export default function AppShell() {
 
   // ── Global shortcuts (useHotkey: one shared keydown listener) ──
   // The typing guard keeps these out of the editors' textareas, so Ctrl+K stays
-  // inline code while typing and opens search everywhere else. (The desktop
-  // app's Ctrl+N / Ctrl+Shift+N belong to the browser here.)
+  // inline code while typing and opens search everywhere else. Ctrl+N and
+  // Ctrl+Shift+N are left to the browser (new window, private window).
   const [showShortcuts, setShowShortcuts] = useState(false)
   useHotkey('mod+k', () => ui.openSearchPalette())
   useHotkey('mod+.', () => ui.toggleZenMode())
