@@ -22,8 +22,9 @@ import { errorMessage } from '../utils/errorMessage'
 
 /** Canonical GitHub repo (no trailing slash). */
 export const REPO_URL = 'https://github.com/emeeran/life-suvadi'
-/** Its origin must be in `connect-src` in both tauri.conf.json files, or the
- *  apps block the request and every check reads as "Offline". */
+/** Its origin must be in `connect-src` in the desktop's tauri.conf.json, or the
+ *  app blocks the request and every check reads as "Offline". The phone's leaves
+ *  it out on purpose: no third-party requests there (FR-29, `caps.updateCheck`). */
 export const RELEASES_API =
   'https://api.github.com/repos/emeeran/life-suvadi/releases/latest'
 

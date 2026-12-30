@@ -26,7 +26,7 @@ import {
   MonitorCheck,
   CheckCircle2,
 } from 'lucide-vue-next'
-import { isMobile } from '../../../utils/runtime'
+import { caps, isMobile } from '../../../utils/runtime'
 import SettingsSection from '../shared/SettingsSection.vue'
 import SettingRow from '../shared/SettingRow.vue'
 import UpdateStatus from '../shared/UpdateStatus.vue'
@@ -245,8 +245,9 @@ onMounted(() => {
     </div>
   </section>
 
-  <!-- Updates -->
+  <!-- Updates (not on the phone: FR-29, no third-party requests) -->
   <SettingsSection
+    v-if="caps.updateCheck"
     title="Updates"
     :icon="RefreshCw"
     description="Check for new LifeSuvadi releases"
