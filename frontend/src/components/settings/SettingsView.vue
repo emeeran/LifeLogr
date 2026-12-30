@@ -429,11 +429,15 @@ const index: SearchEntry[] = [
     label: 'Release notes',
     keywords: ['release notes', 'changelog', "what's new"],
   },
-  {
-    tab: 'about',
-    label: 'Updates',
-    keywords: ['update', 'updates', 'check for updates', 'release'],
-  },
+  ...(caps.updateCheck
+    ? [
+        {
+          tab: 'about',
+          label: 'Updates',
+          keywords: ['update', 'updates', 'check for updates', 'release'],
+        },
+      ]
+    : []),
   {
     tab: 'about',
     label: 'System setup',

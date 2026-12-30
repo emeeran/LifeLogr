@@ -26,5 +26,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 
 # The mobile app's plugins stay deliberately minimal (PRD §12): camera,
 # microphone and notifications use Android intents / the shell, added with
-# Phase D/F — not baked in up front.
+# Phase D/F — not baked in up front. The one exception is `opener`, used only to
+# open external links (frontend utils/externalLink.ts) in the phone's browser.
+# (The desktop's `shell` plugin cannot open links from the webview on Android.)
+tauri-plugin-opener = "2"
 

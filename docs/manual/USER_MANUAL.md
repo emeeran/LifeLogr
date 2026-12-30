@@ -718,7 +718,7 @@ Open from the sidebar (gear icon). Tabs:
 | **Data** | Storage location & stats; pills for **Import / Export / Backup & Restore / Security / Maintenance / Storage**. Maintenance holds the deduplicate, vacuum, fill-missing-titles and rebuild-index tools plus the startup integrity report (findings appear here ~60 s after boot). Backup & Restore covers local backup download/restore, scheduled backup, and cloud providers (Google Drive, OneDrive, Dropbox, Box, WebDAV, Synology NAS). |
 | **Privacy** | Live data-egress report across all surfaces. |
 | **Dedication** | Memorial/dedication tribute (a full-bleed tribute). |
-| **About** | Version + credits, feature badges, GitHub/license links, update check, release notes (the embedded changelog), and (desktop) **System Setup** to install Ollama/GStreamer. The **Danger Zone** resets the database (requires typing `RESET`). |
+| **About** | Version + credits, feature badges, GitHub/license links, update check (not on the phone), release notes (the embedded changelog), and (desktop) **System Setup** to install Ollama/GStreamer. The **Danger Zone** resets the database (requires typing `RESET`). |
 
 ---
 
