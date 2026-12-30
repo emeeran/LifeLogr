@@ -18,6 +18,9 @@ offline at any time.
   app did nothing; it now opens in the phone's browser.
 - **Web links open once on the desktop.** Links in the About page opened two
   browser tabs.
+- **Readable settings in dark mode.** The cards and links on the About page and
+  buttons such as "Check for updates" had text that blended into the
+  background, and dropdowns could show up blank white.
 
 ### Removed
 - **"Check for updates" in the phone app.** It never worked: the phone app does not

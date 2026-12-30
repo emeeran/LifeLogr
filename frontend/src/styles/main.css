@@ -336,6 +336,8 @@ body {
 
 /* ── Dark theme overrides (un-layered, wins over @theme) ── */
 .dark {
+  /* Native controls (dropdowns, date pickers, scrollbars) follow the theme. */
+  color-scheme: dark;
   --color-sidebar: #004d40;
   --color-sidebar-text: #ffffff;
   --color-sidebar-text-secondary: #80cbc4;
@@ -519,6 +521,33 @@ textarea:focus-visible,
 }
 .sbtn-ghost:hover:not(:disabled) {
   color: var(--color-accent);
+}
+
+.sbtn-outline {
+  background: transparent;
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+}
+.sbtn-outline:hover:not(:disabled) {
+  color: var(--color-accent-hover);
+  border-color: var(--color-accent);
+}
+
+.sbtn-accent-soft {
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  color: var(--color-accent-hover);
+}
+.sbtn-accent-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+}
+
+/* The red is mixed toward the text colour so it stays readable in both themes. */
+.sbtn-danger-soft {
+  background: color-mix(in srgb, var(--color-danger) 15%, transparent);
+  color: color-mix(in srgb, var(--color-danger) 65%, var(--color-text-primary));
+}
+.sbtn-danger-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 25%, transparent);
 }
 
 .sbtn-danger {
