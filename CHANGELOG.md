@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.31.1] — 2026-12-31
+
 ### Fixed
 - **Check for updates works in the desktop app.** The app blocked its own request
   to GitHub, so the check always said "Offline".
