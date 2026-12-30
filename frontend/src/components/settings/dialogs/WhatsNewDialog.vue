@@ -47,7 +47,7 @@ function close() {
         <div class="flex items-center gap-2 px-4 py-3 border-b border-border">
           <Sparkles :size="16" class="text-accent" />
           <h3 class="text-sm font-semibold text-text-primary">
-            Welcome to LifeLogr v{{ APP_VERSION }}
+            Welcome to LifeSuvadi v{{ APP_VERSION }}
           </h3>
           <button
             class="ml-auto p-1 rounded hover:bg-surface-hover text-text-muted cursor-pointer"

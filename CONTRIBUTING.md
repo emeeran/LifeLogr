@@ -1,4 +1,4 @@
-# Contributing to LifeLogr
+# Contributing to LifeSuvadi
 
 Thanks for helping build a versatile, local-first journal. This is the
 short version — [docs/DEVELOPER_HANDBOOK.md](docs/DEVELOPER_HANDBOOK.md) is the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LifeLogr — First-run system dependency installer
+# LifeSuvadi — First-run system dependency installer
 # Installs all system-level deps needed for full app functionality.
 # Run: sudo ./setup-linux.sh  (or via the app's Setup dialog)
 set -euo pipefail
@@ -23,7 +23,7 @@ else
     fail "Cannot detect Linux distribution"
 fi
 
-echo "LifeLogr System Dependency Setup"
+echo "LifeSuvadi System Dependency Setup"
 echo "==================================="
 echo "Detected distro: $DISTRO"
 echo ""
@@ -118,7 +118,7 @@ verify_install() {
 
     echo ""
     if $all_ok; then
-        log "All dependencies installed! Restart LifeLogr to use all features."
+        log "All dependencies installed! Restart LifeSuvadi to use all features."
     else
         warn "Some deps are missing — AI features may be limited."
         echo "    Re-run this script or install manually."

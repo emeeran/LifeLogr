@@ -195,7 +195,7 @@ async function runNotesImport(accept: string) {
             class="absolute z-20 right-0 mt-1 w-48 rounded-md border border-border bg-surface shadow-lg overflow-hidden"
           >
             <button class="import-item" @click="runNotesImport('.json')">
-              <FileJson :size="12" /> LifeLogr JSON
+              <FileJson :size="12" /> LifeSuvadi JSON
             </button>
             <button class="import-item" @click="runNotesImport('.zip')">
               <FileUp :size="12" /> Markdown ZIP

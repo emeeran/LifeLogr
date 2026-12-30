@@ -114,7 +114,7 @@ test.describe('Settings UI verification', () => {
     await tab(page, 'About').click()
 
     // Hero: brand name + tagline
-    await expect(page.locator('h2').filter({ hasText: 'LifeLogr' })).toBeVisible()
+    await expect(page.locator('h2').filter({ hasText: 'LifeSuvadi' })).toBeVisible()
     await expect(page.getByText('Versatile, offline-first journaling for Linux')).toBeVisible()
 
     // Links

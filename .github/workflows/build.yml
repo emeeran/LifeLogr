@@ -106,7 +106,7 @@ jobs:
           # Only create/publish a Release on real version tags; on a manual
           # workflow_dispatch this is empty, so we just build + upload the artifact.
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: 'LifeLogr ${{ github.ref_name }}'
+          releaseName: 'LifeSuvadi ${{ github.ref_name }}'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -232,9 +232,9 @@ jobs:
           dpkg -i "$DEB" || apt-get -f install -y --no-install-recommends
           # Assert the install, not just dpkg's exit code: "install ok
           # installed" and a dependency-clean dpkg state. The Debian package
-          # name is `life-logr` (Tauri kebab-cases productName "LifeLogr").
-          dpkg -s life-logr
-          dpkg -s life-logr | grep -q '^Status: install ok installed'
+          # name is `life-suvadi` (Tauri kebab-cases productName "LifeSuvadi").
+          dpkg -s life-suvadi
+          dpkg -s life-suvadi | grep -q '^Status: install ok installed'
           apt-get check
           # Tauri places the shell and the externalBin sidecar side by side in
           # /usr/bin, stripping the target triple from the sidecar's name
@@ -242,7 +242,7 @@ jobs:
           # sidecar is a launcher; the backend tree it starts is a resource.
           test -x /usr/bin/lifelogr
           test -x /usr/bin/lifelogr-backend
-          test -x /usr/lib/LifeLogr/backend/lifelogr-backend
+          test -x /usr/lib/LifeSuvadi/backend/lifelogr-backend
 
       - name: Smoke the .deb — packaged sidecar /health + clean shutdown
         run: timeout 240 bash scripts/sidecar-health-smoke.sh /usr/bin/lifelogr-backend 18765

@@ -2489,13 +2489,13 @@ fn sync_media_save_copies_into_downloads_with_unique_names() {
     assert!(first["path"]
         .as_str()
         .unwrap()
-        .ends_with("LifeLogr/chai.jpg"));
+        .ends_with("LifeSuvadi/chai.jpg"));
     assert!(second["path"]
         .as_str()
         .unwrap()
-        .ends_with("LifeLogr/chai (2).jpg"));
+        .ends_with("LifeSuvadi/chai (2).jpg"));
     assert_eq!(
-        std::fs::read(downloads.join("LifeLogr/chai.jpg"))
+        std::fs::read(downloads.join("LifeSuvadi/chai.jpg"))
             .unwrap()
             .len(),
         2048

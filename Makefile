@@ -1,4 +1,4 @@
-# ─── LifeLogr Makefile ───────────────────────────────────────────────────────
+# ─── LifeSuvadi Makefile ───────────────────────────────────────────────────────
 SHELL := /bin/bash
 BACKEND := backend
 PYTHON  := $(BACKEND)/.venv/bin/python
@@ -9,7 +9,7 @@ FE      := frontend
 
 help:
 	@echo ""
-	@echo "  LifeLogr Commands"
+	@echo "  LifeSuvadi Commands"
 	@echo "  ─────────────────────────────────────────"
 	@echo "  make setup        Install / sync dependencies"
 	@echo "  make test         Run backend tests"
@@ -96,13 +96,13 @@ check-version:
 
 # Version strings in user-facing docs must match the release version
 # (frontend/package.json is the source of truth). Checks the three places docs
-# name a version: artifact filenames (LifeLogr_<v>_…, lifelogr-web_<v>_…),
+# name a version: artifact filenames (LifeSuvadi_<v>_…, lifelogr-web_<v>_…),
 # doc headers (*Version <v>* / README's `v<v>` badge), and the APP_VERSION row
 # in ARCHITECTURE.md's config table. Example commands in docs (e.g.
 # `git tag v1.0.0`) are deliberately excluded.
 DOC_FILES := README.md docs/ARCHITECTURE.md \
              docs/manual/USER_MANUAL.md docs/manual/DEPLOYMENT.md docs/manual/API_REFERENCE.md
-DOC_VERSION_RE := (LifeLogr|lifelogr-web)_[0-9]+\.[0-9]+\.[0-9]+_|\*Version [0-9]+\.[0-9]+\.[0-9]+|^`v[0-9]+\.[0-9]+\.[0-9]+`|APP_VERSION` \| `[0-9]+\.[0-9]+\.[0-9]+
+DOC_VERSION_RE := (LifeSuvadi|lifelogr-web)_[0-9]+\.[0-9]+\.[0-9]+_|\*Version [0-9]+\.[0-9]+\.[0-9]+|^`v[0-9]+\.[0-9]+\.[0-9]+`|APP_VERSION` \| `[0-9]+\.[0-9]+\.[0-9]+
 
 docs-check:
 	@CURRENT="$$(node -p "require('./frontend/package.json').version" 2>/dev/null)"; \

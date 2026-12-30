@@ -536,7 +536,7 @@ async def export_notes_markdown(db: AsyncSession = Depends(get_db)) -> Response:
 
 @router.get("/export/json")
 async def export_notes_json(db: AsyncSession = Depends(get_db)) -> Response:
-    """All notes as a portable LifeLogr JSON document."""
+    """All notes as a portable LifeSuvadi JSON document."""
     data = await NotesExportService(db).export_json()
     return Response(
         content=data,
@@ -568,7 +568,7 @@ async def import_notes_file(
     as_job: bool = Query(False, description="Insert as a polled job; returns {job_id}"),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Import notes from a LifeLogr notes .json or Markdown .zip export.
+    """Import notes from a LifeSuvadi notes .json or Markdown .zip export.
 
     Parsing happens synchronously; ``as_job=true`` runs the insert loop as a
     job (202 ``{job_id}``) — poll ``GET /api/v1/jobs/{job_id}`` for progress.

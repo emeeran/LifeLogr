@@ -76,7 +76,7 @@ function stopStream(releaseNative = true) {
 function describeError(e: unknown): string {
   const name = (e as { name?: string })?.name
   if (name === 'NotAllowedError' || name === 'SecurityError')
-    return 'Camera access was blocked. Allow camera access for LifeLogr, or choose an existing photo instead.'
+    return 'Camera access was blocked. Allow camera access for LifeSuvadi, or choose an existing photo instead.'
   if (name === 'NotFoundError' || name === 'OverconstrainedError')
     return 'No camera was found on this device.'
   if (name === 'NotReadableError' || name === 'AbortError')

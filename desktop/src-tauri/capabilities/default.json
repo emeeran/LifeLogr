@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capabilities for LifeLogr",
+  "description": "Default capabilities for LifeSuvadi",
   "windows": ["main"],
   "permissions": [
     "core:default",

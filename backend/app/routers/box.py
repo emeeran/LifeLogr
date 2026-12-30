@@ -96,5 +96,5 @@ async def oauth_callback(
         missing_refresh_message="No refresh token returned by Box. Please retry.",
         exchange_timeout=15.0,
         success_title="Box Connected!",
-        success_message="LifeLogr is now connected to your Box account.",
+        success_message="LifeSuvadi is now connected to your Box account.",
     )

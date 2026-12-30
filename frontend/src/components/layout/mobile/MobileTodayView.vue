@@ -108,7 +108,7 @@ function onTouchEnd(e: TouchEvent, stepDays: number) {
   <div class="today-view" @touchstart.passive="onTouchStart" @touchend="onTouchEnd($event, 1)">
     <header class="day-header">
       <div class="header-row">
-        <span class="brand"><img src="/logo.png" alt="" class="brand-mark" />LifeLogr</span>
+        <span class="brand"><img src="/logo.png" alt="" class="brand-mark" />LifeSuvadi</span>
         <div class="header-actions">
           <button v-if="date !== today" class="today-chip" @click="goTo(today)">Today</button>
           <button class="icon-btn" aria-label="Search" @click="ui.openSearchPalette()">

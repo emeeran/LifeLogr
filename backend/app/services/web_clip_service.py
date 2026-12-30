@@ -116,7 +116,7 @@ async def extract_markdown_from_url(url: str) -> str:
             total = 0
             truncated = False
             async with client.stream(
-                "GET", str(parsed), headers={"User-Agent": "LifeLogr/1.0 (+web clip)"}
+                "GET", str(parsed), headers={"User-Agent": "LifeSuvadi/1.0 (+web clip)"}
             ) as resp:
                 resp.raise_for_status()
                 content_type = resp.headers.get("content-type", "").split(";")[0].strip().lower()

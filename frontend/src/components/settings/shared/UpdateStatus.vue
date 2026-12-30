@@ -93,7 +93,7 @@ function fmtDate(iso: string | null): string {
         <div
           class="text-[12px] font-medium text-accent flex items-center gap-1.5"
         >
-          <DownloadCloud :size="13" /> LifeLogr {{ status.latest }}
+          <DownloadCloud :size="13" /> LifeSuvadi {{ status.latest }}
           <span
             v-if="status.publishedAt"
             class="text-[10px] text-text-muted font-normal"
