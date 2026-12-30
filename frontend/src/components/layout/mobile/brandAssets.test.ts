@@ -18,8 +18,8 @@ const frontendRoot = `${cwd()}/`
 describe('brand assets', () => {
   it('launcher icon sources are RGBA (Tauri refuses to build otherwise)', () => {
     for (const name of ['32x32', '64x64', '128x128', '128x128@2x', 'icon']) {
-      const png = readFileSync(`${frontendRoot}../mobile/src-tauri/icons/${name}.png`)
-      expect(png[25], `${name}.png colour type`).toBe(6)
+      const png = readFileSync(`${frontendRoot}../mobile/src-tauri/icons/${name}.png`, 'latin1')
+      expect(png.charCodeAt(25), `${name}.png colour type`).toBe(6)
     }
   })
 

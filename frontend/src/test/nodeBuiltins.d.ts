@@ -5,7 +5,7 @@
 // add a function here only when a test genuinely needs it.
 declare module 'node:fs' {
   export function existsSync(path: string): boolean
-  export function readFileSync(path: string, encoding: 'utf-8'): string
+  export function readFileSync(path: string, encoding: 'utf-8' | 'latin1'): string
 }
 
 declare module 'node:process' {
