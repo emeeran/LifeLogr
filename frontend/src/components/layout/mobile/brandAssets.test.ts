@@ -16,6 +16,13 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 const frontendRoot = `${cwd()}/`
 
 describe('brand assets', () => {
+  it('launcher icon sources are RGBA (Tauri refuses to build otherwise)', () => {
+    for (const name of ['32x32', '64x64', '128x128', '128x128@2x', 'icon']) {
+      const png = readFileSync(`${frontendRoot}../mobile/src-tauri/icons/${name}.png`)
+      expect(png[25], `${name}.png colour type`).toBe(6)
+    }
+  })
+
   it('the teal mark and the classic logo exist in public/', () => {
     expect(existsSync(`${frontendRoot}public/logo-teal.png`), 'public/logo-teal.png is missing').toBe(true)
     expect(existsSync(`${frontendRoot}public/logo.png`), 'public/logo.png is missing').toBe(true)
