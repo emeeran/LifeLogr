@@ -217,7 +217,7 @@ onMounted(() => {
         <div
           v-for="f in features"
           :key="f.label"
-          class="flex flex-col items-center gap-1 px-2 py-2.5 rounded-md bg-white/60 border border-border/60"
+          class="flex flex-col items-center gap-1 px-2 py-2.5 rounded-md bg-editor border border-border/60"
         >
           <component :is="f.icon" :size="15" class="text-accent" />
           <div class="text-[11px] font-medium text-text-primary leading-tight">
@@ -236,7 +236,7 @@ onMounted(() => {
           :href="l.href"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-text-secondary bg-white/70 border border-border hover:border-accent/50 hover:text-accent transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium text-text-secondary bg-editor border border-border hover:border-accent/50 hover:text-accent transition-colors"
         >
           <component :is="l.icon" :size="12" />
           {{ l.label }}
