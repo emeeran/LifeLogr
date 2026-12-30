@@ -359,12 +359,14 @@ Two workflows:
 | Job | Runner | Output |
 |-----|--------|--------|
 | `tests` | ubuntu-latest | Runs the `ci.yml` gate |
-| `build-linux` | ubuntu-24.04 | .deb + `checksums.txt` (sha256), signed when a GPG key is set |
+| `build-linux` | ubuntu-24.04 | .deb |
+| `build-android` | ubuntu-24.04 | Unsigned arm64 APK; has no access to secrets |
+| `sign-android` | ubuntu-24.04 | Version tags only: signs the APK when the `ANDROID_KEYSTORE_*` secrets are set |
+| `checksums` | ubuntu-24.04 | `checksums.txt` (sha256) for both, signed when a GPG key is set |
 | `install-smoke` | ubuntu-24.04 | Installs the `.deb`; smoke-tests the packaged sidecar (`/health`, clean shutdown) via `scripts/sidecar-health-smoke.sh` |
 
-Artifacts are uploaded to the GitHub release. The Android APK is not built in
-CI (the release signing key stays on the release machine): build and sign it
-locally and attach it to the same release — see
+Artifacts are uploaded to the GitHub release. Without the
+Android secrets the release has no APK until one is signed by hand — see
 [RELEASE_PROCESS.md](../RELEASE_PROCESS.md).
 
 ### Manual Build

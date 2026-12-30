@@ -30,19 +30,33 @@ never edits docs — after bumping, update the version strings in
    filters out `[Unreleased]`, so a section must be dated before users see it.
 4. `git checkout -b release/x.y.z` — `main` is protected; branch first.
    Conventional-commit messages, no AI co-author trailers.
-5. Build the artifacts: `cd desktop && make build` (the `.deb` — the
-   CI-tested path; it is the only desktop artifact, the AppImage was dropped
-   after 0.24.2). `scripts/build-web-deb.sh` builds the web `.deb`, which is
-   **community-supported and has no CI coverage**; treat it as best-effort.
-6. Tag only after the full CI gate is green — `build.yml` will not produce
-   installers from a red build, and a tag can't be re-pointed cheaply.
-7. Attach the Android APK. CI doesn't build it: the release signing key
-   (`mobile/src-tauri/lifelogr-release.keystore`, gitignored) stays on the
-   release machine, and every APK must be signed with it or phones can't
-   update in place. Build with `tauri android build --apk --target aarch64`
-   from `mobile/src-tauri`, then `zipalign -p 4` + `apksigner sign` with that
-   key, and upload it as `LifeSuvadi-x.y.z-arm64.apk` alongside the `.deb`.
-   Add its sha256 to the release notes and to `checksums.txt`.
+5. Tag only after the full CI gate is green (`git tag -a vx.y.z`, then push
+   the tag): a tag can't be re-pointed cheaply. The tag starts `build.yml`,
+   which builds the desktop `.deb` and the Android APK, signs the APK, smoke-tests
+   the `.deb` and publishes both with `checksums.txt`. To rehearse a build
+   without releasing, run the workflow by hand (`gh workflow run build.yml
+   --ref <branch>`); it leaves the `.deb` and an unsigned APK as artifacts.
+   `scripts/build-web-deb.sh` builds the web `.deb`, which is
+   **community-supported and not released**; treat it as best-effort.
+6. Set the release notes from the changelog section
+   (`gh release edit vx.y.z --notes-file <file>`).
+
+### Android signing key
+
+Every APK must be signed with `mobile/src-tauri/lifelogr-release.keystore`
+(gitignored) or phones can't update in place. Keep an offline backup: it can't be
+replaced. CI signs with a copy held in two repository secrets, read only by the
+`sign-android` job, which runs only on version tags:
+
+```bash
+base64 -w0 mobile/src-tauri/lifelogr-release.keystore | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD < mobile/src-tauri/lifelogr-release.keystore.password
+```
+
+Without those secrets the release has no APK. Sign it by hand instead: download
+the run's `android-unsigned` artifact, run `scripts/sign-apk.sh` (usage is in its
+header), upload the result with `gh release upload`, and add its sha256 to
+`checksums.txt`.
 
 A release ships exactly two installers: the desktop `.deb` and the Android
 APK.
