@@ -5,7 +5,7 @@
 > built and how to work in it**, not how to use it. For setup, step-by-step recipes,
 > and debugging workflows, see the [Developer Handbook](DEVELOPER_HANDBOOK.md).
 >
-> *Version 0.30.0 · last updated 2026-12-18*
+> *Version 0.31.0 · last updated 2026-12-30*
 
 ---
 
@@ -21,7 +21,7 @@
 8. [Configuration, Secrets & Data Locations](#8-configuration-secrets--data-locations)
 9. [Build, Release & CI Pipeline](#9-build-release--ci-pipeline)
 10. [Testing Strategy](#10-testing-strategy)
-11. [Extending LifeSuvadi (How-To)](#11-extending-lifelogr-how-to)
+11. [Extending LifeSuvadi (How-To)](#11-extending-lifesuvadi-how-to)
 12. [Conventions & Gotchas](#12-conventions--gotchas)
 13. [Common Development Tasks](#13-common-development-tasks)
 
@@ -171,7 +171,7 @@ A Pydantic `BaseSettings` instance loaded from env / `.env`. Highlights:
 
 | Setting | Default | Notes |
 |---|---|---|
-| `APP_VERSION` | `0.30.0` | Keep in sync via `make bump`. API source of truth. |
+| `APP_VERSION` | `0.31.0` | Keep in sync via `make bump`. API source of truth. |
 | `APP_ENV` | `development` | `production` enables rate limiting + disables `/docs`. |
 | `SECRET_KEY` | `change-me-before-production` | AES key for encrypted credentials. **Must** be set for non-launcher runs. |
 | `DATA_DIR` | platform default (`~/.local/share/lifelogr` on Linux) | Overridable — see §8. |
