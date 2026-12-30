@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.31.0] — 2026-12-30
+
 ### Changed
 - **LifeLogr is now called LifeSuvadi.** Your journal, settings and backups stay
   where they are, and existing cloud backup folders keep their old name so they
