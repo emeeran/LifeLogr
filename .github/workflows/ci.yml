@@ -232,6 +232,7 @@ jobs:
         run: |
           bash -n scripts/build-web-deb.sh
           bash -n scripts/sidecar-health-smoke.sh
+          bash -n scripts/sign-apk.sh
 
       # shellcheck is preinstalled on ubuntu runners (0.9 on 24.04, 0.11 on
       # 26.04). No suppressions are needed: both scripts pass clean.
@@ -239,6 +240,7 @@ jobs:
         run: |
           shellcheck scripts/build-web-deb.sh
           shellcheck scripts/sidecar-health-smoke.sh
+          shellcheck scripts/sign-apk.sh
 
   # Full web-deb build + dpkg-deb metadata validation. Manual only
   # (Actions tab → CI → Run workflow) so routine pushes don't pay for the

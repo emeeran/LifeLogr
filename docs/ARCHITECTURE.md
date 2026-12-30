@@ -828,7 +828,8 @@ enforcement, and prefers port 18765.
 Rust builds are cached via `Swatinem/rust-cache@v2` (keyed on `desktop/src-tauri`).
 
 **`build.yml`** — release artifacts (gated by `ci.yml` via a reusable `tests` job):
-the Linux deb, plus `checksums.txt` of sha256 sums. If a GPG signing key is
+the Linux deb and the Android APK, plus `checksums.txt` of sha256 sums. The APK is
+built without secrets and signed in a separate tag-only job. If a GPG signing key is
 configured, a detached signature is uploaded too (otherwise the job notices and
 publishes checksums unsigned). A tag can't produce installers unless the full CI gate
 is green. An **`install-smoke`** job then installs the built `.deb`, smoke-testing the *packaged* sidecar via `scripts/sidecar-health-smoke.sh`

@@ -33,11 +33,6 @@ jobs:
     # Pinned: the deb targets Ubuntu 24.04 and the snip feature needs
     # libpipewire-0.3-dev, whose pkg-config name drifted on newer runners.
     runs-on: ubuntu-24.04
-    env:
-      # Presence flag for the release-signing secret: `secrets` cannot be
-      # referenced directly in a step `if:`, so map it to a plain env var here
-      # and let the signing steps below test env.HAS_GPG_KEY == 'true'.
-      HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -113,20 +108,153 @@ jobs:
           name: linux-packages
           path: desktop/src-tauri/target/release/bundle/
 
-      # Release integrity: sha256 checksums so installers can be verified
-      # out-of-band. tauri-action owns the upload of the bundles themselves, so
-      # we write a checksums.txt next to them and attach it to the same Release
-      # (updating the draft/entry tauri-action created for this tag).
-      - name: Generate sha256 checksums
+      # NOT IMPLEMENTED (comment only): Docker image build + registry publish
+      # would go here — docker/build-push-action@v6 against ghcr.io/<owner>/
+      # lifelogr, tagged with the version and `latest`, pushing the same
+      # checksum treatment (cosign sign / digest export) for the image.
+
+  # ── Android (.apk) ──
+  # Builds the APK unsigned. Everything here runs third-party build code (npm,
+  # cargo, gradle), so this job never sees the signing key.
+  build-android:
+    needs: [tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with: { workspaces: mobile, key: android }
+
+      - name: Install the Android SDK parts and NDK
         run: |
-          cd desktop/src-tauri/target/release/bundle
-          find deb -maxdepth 1 -type f -name '*.deb' \
-            -exec sha256sum {} \; | sed 's|\./||' > "$GITHUB_WORKSPACE/checksums.txt"
-          cat "$GITHUB_WORKSPACE/checksums.txt"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKM" --licenses > /dev/null
+          "$SDKM" --install "platforms;android-37.0" "build-tools;36.1.0" "ndk;$NDK_VERSION" > /dev/null
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          # The NDK ships API-suffixed clang only; cc-rs looks for the bare name.
+          ln -sf "$BIN/aarch64-linux-android24-clang" "$BIN/aarch64-linux-android-clang"
+          {
+            echo "NDK_HOME=$NDK"
+            echo "ANDROID_NDK_HOME=$NDK"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android24-clang"
+          } >> "$GITHUB_ENV"
+          echo "$BIN" >> "$GITHUB_PATH"
+
+      # The npm CLI, not cargo's: gradle calls it back through node.
+      - name: Install the Tauri CLI and frontend dependencies
+        run: |
+          npm install -g @tauri-apps/cli@2.13.0
+          cd frontend && npm ci
+
+      - name: Build the APK (unsigned)
+        working-directory: mobile/src-tauri
+        run: tauri android build --apk --target aarch64
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-checksums
+          name: android-unsigned
+          path: mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          if-no-files-found: error
+
+  # Signs and publishes the APK. Runs on version tags only, and only runs this
+  # repo's own script plus Google's signing tools while the key is on disk.
+  #
+  # Two repo secrets drive it (Settings → Secrets and variables → Actions):
+  #   ANDROID_KEYSTORE_BASE64   — base64 of lifelogr-release.keystore
+  #   ANDROID_KEYSTORE_PASSWORD — its password
+  # Without them the release simply has no APK: sign the android-unsigned
+  # artifact locally with scripts/sign-apk.sh (docs/RELEASE_PROCESS.md).
+  sign-android:
+    needs: [build-linux, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    env:
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+    steps:
+      - name: Notice — no Android signing key configured
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::ANDROID_KEYSTORE_* secrets are not set — this release has no APK. Sign the android-unsigned artifact locally."
+
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+
+      - uses: actions/download-artifact@v4
+        if: env.HAS_KEY == 'true'
+        with: { name: android-unsigned, path: unsigned }
+
+      - name: Sign and verify
+        if: env.HAS_KEY == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+          (umask 077; base64 -d <<< "$ANDROID_KEYSTORE_BASE64" > "$ANDROID_KEYSTORE")
+          VER="${GITHUB_REF_NAME#v}"
+          scripts/sign-apk.sh unsigned/app-universal-release-unsigned.apk "$VER" "LifeSuvadi-$VER-arm64.apk"
+
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          name: android-apk
+          path: LifeSuvadi-*-arm64.apk
+          if-no-files-found: error
+
+      - name: Attach the APK to the GitHub Release
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" LifeSuvadi-*-arm64.apk --clobber
+
+  # ── Checksums ──
+  # sha256 of every published installer, so a download can be verified
+  # out-of-band. A failed Android build must not leave the .deb without one.
+  checksums:
+    needs: [build-linux, sign-android]
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    env:
+      # Presence flag for the release-signing secret: `secrets` cannot be
+      # referenced directly in a step `if:`, so map it to a plain env var here
+      # and let the signing steps below test env.HAS_GPG_KEY == 'true'.
+      HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: linux-packages, path: installers }
+
+      - uses: actions/download-artifact@v4
+        if: needs.sign-android.result == 'success'
+        # Absent when no signing key is configured.
+        continue-on-error: true
+        with: { name: android-apk, path: installers }
+
+      - name: Generate sha256 checksums
+        run: |
+          mkdir flat
+          find installers -type f \( -name '*.deb' -o -name '*.apk' \) -exec cp {} flat/ \;
+          (cd flat && sha256sum -- *) | tee checksums.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
           path: checksums.txt
 
       # ── Detached GPG signature for checksums.txt ──
@@ -163,7 +291,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: env.HAS_GPG_KEY == 'true'
         with:
-          name: linux-checksums-signature
+          name: checksums-signature
           path: checksums.txt.asc
 
       - name: Attach checksums.txt to the GitHub Release
@@ -178,11 +306,6 @@ jobs:
             checksums.txt.asc
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # NOT IMPLEMENTED (comment only): Docker image build + registry publish
-      # would go here — docker/build-push-action@v6 against ghcr.io/<owner>/
-      # lifelogr, tagged with the version and `latest`, pushing the same
-      # checksum treatment (cosign sign / digest export) for the image.
 
   # ── Install smoke (.deb) ──
   # A green build only proves the bundlers ran; this proves the artifacts a
