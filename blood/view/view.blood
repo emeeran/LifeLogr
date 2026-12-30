@@ -1,0 +1,386 @@
+namespace lifelogr.view
+
+/// Portal slot where each platform mounts its own multiline text editor.
+pub const BODY_SLOT: u32 = 1
+/// Below this width the list and the editor take turns filling the screen.
+const NARROW: f32 = 720.0
+
+pub enum Msg {
+    New, Open(i64), Back, Up, Save, Trash, ShowTrash, ShowJournal, ShowNotes(bool), Restore(i64), Dismiss
+    Query(str), Title(str), Mood(str)
+}
+
+/// Line pitch of the body text, shared by the page and the phone's own editor.
+pub const LINE: f32 = 24.0
+
+/// The four text inputs. Android overlays its own editor on whichever one has focus.
+@derive(Copy, Eq)
+pub enum Slot { Search, Title, Mood, Body }
+
+/// One core command for the platform shell to run. Replies come back with the same `tag`.
+pub struct Request { pub tag: u64, pub command: str, pub args: str }
+
+pub struct Row { pub id: i64, pub date: str, pub title: str, pub snippet: str }
+
+pub struct Draft { pub id: i64 = 0, pub date: str = "", pub title: str = "", pub body: str = "", pub mood: str = "" }
+
+@derive(Copy, Eq)
+pub enum Purpose { List, Open, Save, Remove, Restore }
+
+@derive(Copy)
+pub struct Pending { tag: u64, why: Purpose, edit: u64, doc: u64, id: i64 }
+
+pub struct Model {
+    /// True where the platform supplies the text editors (Android).
+    pub native: bool = false
+    pub insets: ui.Insets = ui.Insets.all(0.0)
+    pub caret: ui.doc.Selection = ui.doc.Selection {}
+    pub width: f32 = 0.0
+    pub today: str = ""
+    pub rows: Vec<Row> = []
+    pub total: i64 = 0
+    pub query: str = ""
+    pub trash: bool = false
+    /// Showing notes instead of the journal.
+    pub notes: bool = false
+    /// The note just moved to the trash, offered back with an Undo button.
+    pub undo: i64 = 0
+    pub draft: Option<Draft> = .None
+    pub dirty: bool = false
+    pub notice: str = ""
+    pub outbox: Vec<Request> = []
+    /// Rises when the shell must reload its editor from `draft.body`.
+    pub body_rev: u64 = 0
+    pending: Vec<Pending> = []
+    next_tag: u64 = 1
+    /// Rises with every edit, so a slow save cannot mark newer typing as saved.
+    edit: u64 = 0
+    /// Names the draft on screen, so a late answer cannot land in a different one.
+    doc: u64 = 0
+}
+
+/// Replaces what the editor shows.
+fn show(mut m: Model, move d: Option<Draft>) {
+    m.draft = move d
+    m.dirty = false
+    m.doc += 1
+    m.body_rev += 1
+}
+
+fn kind(m: Model) -> str { if m.notes { "notes" } else { "entries" } }
+
+fn ask(mut m: Model, why: Purpose, command: str, args: str, id: i64 = 0) {
+    let tag = m.next_tag
+    m.next_tag += 1
+    m.pending.push(Pending { tag, why, edit: m.edit, doc: m.doc, id })
+    m.outbox.push(Request { tag, command: command.clone(), args: args.clone() })
+}
+
+pub fn refresh(mut m: Model) {
+    if m.trash { ask(mut m, .List, "entries_trash", "{\"offset\":0,\"limit\":100}") }
+    else if m.query.trim().is_empty() { ask(mut m, .List, "${kind(m)}_list", "{\"offset\":0,\"limit\":100}") }
+    else {
+        let q = std.json.encode<str>(m.query)
+        ask(mut m, .List, "${kind(m)}_search", "{\"q\":$q,\"offset\":0,\"limit\":100}")
+    }
+}
+
+fn touch(mut m: Model) { m.dirty = true; m.edit += 1 }
+
+/// Called by the shell when the person types in the body editor.
+pub fn set_body(mut m: Model, text: str) {
+    let .Some(d) = m.draft.clone() else { return }
+    if d.body == text { return }
+    d.body = text.clone()
+    m.draft = .Some(move d)
+    touch(mut m)
+}
+
+fn save(mut m: Model) {
+    let .Some(d) = m.draft.clone() else { return }
+    if !m.dirty { return }
+    for p in m.pending { if p.why is .Save { return } }
+    let mood: Option<str> = if d.mood.trim().is_empty() { .None } else { .Some(d.mood.clone()) }
+    let title: Option<str> = if d.title.trim().is_empty() { .None } else { .Some(d.title.clone()) }
+    let fields = "\"title\":${std.json.encode<Option<str>>(title)},\"body\":${std.json.encode<str>(d.body)},\"mood\":${std.json.encode<Option<str>>(mood)}"
+    if m.notes {
+        let note = "\"title\":${std.json.encode<Option<str>>(title)},\"body\":${std.json.encode<str>(d.body)}"
+        if d.id == 0 { ask(mut m, .Save, "notes_create", "{\"payload\":{$note}}") }
+        else { ask(mut m, .Save, "notes_update", "{\"id\":${d.id},\"payload\":{$note}}") }
+    }
+    else if d.id == 0 { ask(mut m, .Save, "entries_create", "{\"payload\":{\"entry_date\":${std.json.encode<str>(d.date)},$fields}}") }
+    else { ask(mut m, .Save, "entries_update", "{\"id\":${d.id},\"payload\":{$fields}}") }
+}
+
+/// A note has no date of its own, so it shows the day it last changed.
+fn day_of(v: std.json.Value) -> str {
+    let at = if v.get_view("entry_date").is_some() { text_of(v, "entry_date") } else { text_of(v, "updated_at") }
+    if at.len() > 10 { at[0..10].clone() } else { at }
+}
+
+fn text_of(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+fn int_of(v: std.json.Value, key: str) -> i64 {
+    let .Some(x) = v.get_view(key) else { return 0 }
+    x.as_i64() ?? 0
+}
+
+/// Applies the answer to request `tag`. Unknown tags are ignored.
+pub fn reply(mut m: Model, tag: u64, ok: bool, body: str) {
+    let .Some(at) = m.pending.find_index({ p => p.tag == tag }) else { return }
+    let done = m.pending[at]
+    m.pending.retain({ p => p.tag != tag })
+    let readable = true
+    // A delete answers with no body. Anything else must be readable to count as done.
+    let v = std.json.Value.parse(body) catch { std.json.Bad => { readable = false; std.json.Value.from_i64(0) } }
+    if ok && (!readable && !(done.why is .Remove) || done.why is .Save && int_of(v, "id") <= 0) {
+        m.notice = "The answer could not be read. Your text is still here."
+        return
+    }
+    if !ok {
+        let why = text_of(v, "detail")
+        m.notice = if why.is_empty() { "That did not work. Your text is still here." } else { why }
+        return
+    }
+    match done.why {
+        .List => {
+            // Only the newest list request may paint; older answers arrive late while typing.
+            for p in m.pending { if p.why is .List { return } }
+            let rows: Vec<Row> = []
+            if v.get_view("items") is .Some(items) {
+                for i in 0..items.len() {
+                    if items.at_view(i) is .Some(e) {
+                        rows.push(Row { id: int_of(e, "id"), date: day_of(e), title: text_of(e, "title"), snippet: text_of(e, "body_snippet").replace("\n", " ") })
+                    }
+                }
+            }
+            m.rows = move rows
+            m.total = int_of(v, "total")
+        }
+        .Open => {
+            // Typing, or opening something else, since the click wins over this answer.
+            if m.dirty || m.doc != done.doc { return }
+            for p in m.pending { if p.why is .Open { return } }
+            show(mut m, .Some(Draft { id: int_of(v, "id"), date: day_of(v), title: text_of(v, "title"), body: text_of(v, "body"), mood: text_of(v, "mood") }))
+        }
+        .Save => {
+            m.notice = ""
+            if m.doc != done.doc { refresh(mut m); return }
+            if m.draft.clone() is .Some(d) {
+                if d.id == 0 { d.id = int_of(v, "id"); m.draft = .Some(move d) }
+            }
+            if m.edit == done.edit { m.dirty = false }
+            refresh(mut m)
+        }
+        .Remove => {
+            if m.doc == done.doc { show(mut m, .None) }
+            if m.notes { m.undo = done.id }
+            refresh(mut m)
+        }
+        .Restore => { m.undo = 0; refresh(mut m) }
+    }
+}
+
+/// Leaving an entry with unsaved text saves it first and stays put until that succeeds.
+fn leave(mut m: Model) -> bool {
+    if !m.dirty { return true }
+    save(mut m)
+    m.notice = "Saving first. Try again in a moment."
+    false
+}
+
+fn apply(mut m: Model, msg: Msg) {
+    match msg {
+        .New => if leave(mut m) {
+            show(mut m, .Some(Draft { date: m.today.clone() }))
+            m.notice = ""
+        }
+        .Open(id) => if leave(mut m) { m.notice = ""; ask(mut m, .Open, "${kind(m)}_get", "{\"id\":$id}") }
+        .Back => if leave(mut m) { show(mut m, .None); m.notice = "" }
+        // The phone's Back button: close the entry, then leave the trash.
+        .Up => if m.draft.is_some() { apply(mut m, .Back) } else if m.trash { apply(mut m, .ShowJournal) }
+        .Save => save(mut m)
+        .Trash => if m.draft.clone() is .Some(d) {
+            if d.id == 0 { show(mut m, .None) }
+            else if leave(mut m) { ask(mut m, .Remove, "${kind(m)}_delete", "{\"id\":${d.id}}", d.id) }
+        }
+        .ShowTrash => if leave(mut m) { m.trash = true; show(mut m, .None); refresh(mut m) }
+        .ShowNotes(on) => if m.notes != on && leave(mut m) {
+            m.notes = on; m.trash = false; m.query = ""; m.undo = 0; m.rows = []; m.total = 0
+            show(mut m, .None)
+            refresh(mut m)
+        }
+        .ShowJournal => { m.trash = false; refresh(mut m) }
+        .Restore(id) => ask(mut m, .Restore, "${kind(m)}_restore", "{\"id\":$id}")
+        .Dismiss => m.notice = ""
+        .Query(q) => { m.query = q.clone(); refresh(mut m) }
+        .Title(t) => if m.draft.clone() is .Some(d) { d.title = t.clone(); m.draft = .Some(move d); touch(mut m) }
+        .Mood(t) => if m.draft.clone() is .Some(d) { d.mood = t.clone(); m.draft = .Some(move d); touch(mut m) }
+    }
+}
+
+pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    apply(mut m, msg)
+    move cmds
+}
+
+impl ui.App<Msg> for Model {
+    fn draw(s: Model, mut v: ui.View<Msg>) { draw(s, mut v) }
+    fn on(mut s: Model, m: Msg, mut _cmds: ui.Cmds<Msg>) { apply(mut s, m) }
+}
+
+/// Where each input sits in the view tree.
+pub fn Slot.id(s: Slot) -> ui.Id {
+    let panes = ui.key("root").child("panes")
+    match s {
+        .Search => panes.child("list").child("search")
+        .Title => panes.child("editor").child("title")
+        .Mood => panes.child("editor").child("mood")
+        .Body => panes.child("editor").child("body")
+    }
+}
+
+pub fn value_of(m: Model, s: Slot) -> str {
+    if s is .Search { return m.query.clone() }
+    let .Some(d) = m.draft.clone() else { return "" }
+    match s {
+        .Title => d.title.clone()
+        .Mood => d.mood.clone()
+        _ => d.body.clone()
+    }
+}
+
+/// Takes a whole new value from the platform's editor.
+pub fn typed(mut m: Model, s: Slot, text: str) {
+    if value_of(m, s) == text { return }
+    match s {
+        .Search => apply(mut m, .Query(text.clone()))
+        .Title => apply(mut m, .Title(text.clone()))
+        .Mood => apply(mut m, .Mood(text.clone()))
+        .Body => set_body(mut m, text)
+    }
+}
+
+fn native_field(m: Model, mut v: ui.View<Msg>, s: Slot, key: str, label: str, h: ui.Sizing, filled: ui.StyleId) {
+    let text = value_of(m, s)
+    let hint = v.style(ui.Style { bg: ink(0xFFFFFF), color: ink(0x6B7280), radius: 8.0, border_w: 1.0, border: ink(0xC0C0C6), pad: if s is .Body { ui.Insets.all(12.0) } else { ui.Insets.xy(10.0, 0.0) } })
+    let style = if text.is_empty() { hint } else { filled }
+    v.platform_field_with_hint(key, label, label, text, m.caret, m.body_rev, s is .Body, ui.FieldSpec { h, style, font: .Some(ui.Font { size_pt: 16.0, line_height: if s is .Body { LINE } else { 0.0 } }) })
+}
+
+fn ink(hex: u32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(hex, 1.0)) }
+
+fn list_pane(m: Model, mut v: ui.View<Msg>, wide: bool) {
+    let side = v.style(ui.Style { bg: ink(0xE5E5E8), pad: ui.Insets.all(12.0) })
+    let quiet = v.style(ui.Style { color: ink(0x52525B), font: ui.Font { size_pt: 12.0 } })
+    let strong = v.style(ui.Style { color: ink(0x09090B), font: ui.Font { size_pt: 15.0 } })
+    let box = v.style(ui.Style { bg: ink(0xFFFFFF), color: ink(0x09090B), radius: 8.0, border_w: 1.0, border: ink(0xC0C0C6), pad: ui.Insets.xy(10.0, 0.0) })
+    let w: ui.Sizing = if wide { .Fixed { pt: 320.0 } } else { .Fill }
+    v.col("list", ui.Box { style: side, w, h: .Fill, gap: 10.0 }) { mut v =>
+        v.row("tabs", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "tab-journal", "Journal", ui.kit.ButtonStyle { kind: if m.notes { .Ghost } else { .Secondary } }, .Light, .ShowNotes(false))
+            ui.kit.button(mut v, "tab-notes", "Notes", ui.kit.ButtonStyle { kind: if m.notes { .Secondary } else { .Ghost } }, .Light, .ShowNotes(true))
+        }
+        v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if m.trash { ui.kit.button(mut v, "journal", "Back to journal", ui.kit.ButtonStyle {}, .Light, .ShowJournal) }
+            else {
+                primary(mut v, "new", if m.notes { "New note" } else { "New entry" }, .New)
+                if m.undo != 0 { ui.kit.button(mut v, "undo", "Undo delete", ui.kit.ButtonStyle {}, .Light, .Restore(m.undo)) }
+                if !m.notes { ui.kit.button(mut v, "trash", "Trash", ui.kit.ButtonStyle { kind: .Ghost }, .Light, .ShowTrash) }
+            }
+        }
+        if m.native && !m.trash { native_field(m, mut v, .Search, "search", if m.notes { "Search notes" } else { "Search entries" }, .Fixed { pt: 44.0 }, box) }
+        if !m.native && !m.trash { v.field("search", if m.notes { "Search notes" } else { "Search entries" }, m.query, ui.FieldSpec { style: box }, { move q => Msg.Query(q) }) }
+        let count = "${m.total} ${if m.notes { if m.total == 1 { "note" } else { "notes" } } else if m.total == 1 { "entry" } else { "entries" }}"
+        line_of(mut v, "count", if m.trash { "$count in trash" } else { count }, quiet)
+        v.scroll("rows", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+            if m.rows.is_empty() { line_of(mut v, "empty", if m.trash { "Trash is empty" } else if m.query.is_empty() { if m.notes { "Write your first note" } else { "Write your first entry" } } else { "No matches" }, quiet) }
+            let open = if m.draft.clone() is .Some(d) { d.id } else { 0 }
+            for i in 0..m.rows.len() {
+                let r = m.rows[i].id
+                let card = v.style(ui.Style { bg: ink(if r == open && open != 0 { 0xC7D2FE } else { 0xF4F4F5 }), hover_bg: ink(0xFFFFFF), radius: 8.0, pad: ui.Insets.all(10.0) })
+                v.col("row-$r", ui.Box { style: card, gap: 3.0 }) { mut v =>
+                    if !m.trash {
+                        v.on_click(Msg.Open(r))
+                        v.describe_label("Open ${named(m.rows[i].title)}, ${m.rows[i].date}")
+                    }
+                    line_of(mut v, "date", m.rows[i].date, quiet)
+                    line_of(mut v, "title", named(m.rows[i].title), strong)
+                    line_of(mut v, "snippet", snip(m.rows[i].snippet), quiet)
+                    if m.trash { ui.kit.button(mut v, "restore", "Restore", ui.kit.ButtonStyle {}, .Light, .Restore(r)) }
+                }
+            }
+        }
+    }
+}
+
+fn named(title: str) -> str { if title.is_empty() { "Untitled" } else { title.clone() } }
+
+/// Text as wide as its row: the browser's real font can be wider than the layout estimate.
+fn line_of(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId) { v.text_box(key, text, .Fill, .Hug, style) }
+
+fn primary(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style { bg: ink(0x4F46E5), hover_bg: ink(0x4338CA), pressed_bg: ink(0x3730A3), color: ink(0xFFFFFF), radius: 6.0, pad: ui.Insets.xy(14.0, 7.0), font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center) })
+    // Wider than the layout's own estimate, which can clip the last letter in the browser's font.
+    v.button_box(key, label, .Fixed { pt: 28.0 + 8.5 * label.len().to_f32() }, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+fn snip(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == 80 { out.push("…"); break }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}
+
+fn editor_pane(m: Model, mut v: ui.View<Msg>, wide: bool) {
+    let page = v.style(ui.Style { bg: ink(0xF4F4F5), pad: ui.Insets.all(16.0) })
+    let quiet = v.style(ui.Style { color: ink(0x52525B), font: ui.Font { size_pt: 13.0 } })
+    let line = v.style(ui.Style { bg: ink(0xFFFFFF), color: ink(0x09090B), radius: 8.0, border_w: 1.0, border: ink(0xC0C0C6), pad: ui.Insets.xy(10.0, 0.0) })
+    v.col("editor", ui.Box { style: page, h: .Fill, gap: 10.0 }) { mut v =>
+        if m.draft.clone() is .Some(d) {
+            v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if !wide { ui.kit.button(mut v, "back", "Back", ui.kit.ButtonStyle {}, .Light, .Back) }
+                if m.dirty { primary(mut v, "save", "Save", .Save) } else { ui.kit.button(mut v, "saved", "Saved", ui.kit.ButtonStyle { disabled: true }, .Light, .Save) }
+                ui.kit.button(mut v, "delete", "Move to trash", ui.kit.ButtonStyle { kind: .Ghost }, .Light, .Trash)
+                v.text("date", d.date, quiet)
+            }
+            if m.native {
+                let page = v.style(ui.Style { bg: ink(0xFFFFFF), color: ink(0x09090B), radius: 8.0, border_w: 1.0, border: ink(0xC0C0C6), pad: ui.Insets.all(12.0) })
+                native_field(m, mut v, .Title, "title", "Title", .Fixed { pt: 44.0 }, line)
+                if !m.notes { native_field(m, mut v, .Mood, "mood", "Mood", .Fixed { pt: 44.0 }, line) }
+                native_field(m, mut v, .Body, "body", "Write here", .Fill, page)
+            } else {
+                v.field("title", "Title", d.title, ui.FieldSpec { style: line }, { move t => Msg.Title(t) })
+                if !m.notes { v.field("mood", "Mood", d.mood, ui.FieldSpec { style: line }, { move t => Msg.Mood(t) }) }
+                v.surface("body", BODY_SLOT, .Fill, .Fill)
+            }
+        } else { line_of(mut v, "hint", if m.notes { "Pick a note, or start a new one." } else { "Pick an entry, or start a new one." }, quiet) }
+    }
+}
+
+pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    let wide = m.width >= NARROW
+    let warn = v.style(ui.Style { bg: ink(0xFEF3C7), pad: ui.Insets.all(10.0) })
+    let dark = v.style(ui.Style { color: ink(0x451A03), font: ui.Font { size_pt: 13.0 } })
+    let base = v.style(ui.Style { bg: ink(0xE5E5E8), pad: m.insets })
+    v.col("root", ui.Box { style: base, h: .Fill }) { mut v =>
+        if m.native && (m.draft.is_some() || m.trash) { v.key(.Escape, ui.Mods {}, .Up) }
+        if !m.notice.is_empty() {
+            v.row("notice", ui.Box { style: warn, gap: 10.0, align: .Center }) { mut v =>
+                line_of(mut v, "why", m.notice, dark)
+                ui.kit.button(mut v, "ok", "Dismiss", ui.kit.ButtonStyle {}, .Light, .Dismiss)
+            }
+        }
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            if wide || m.draft.is_none() { list_pane(m, mut v, wide) }
+            if wide || m.draft.is_some() { editor_pane(m, mut v, wide) }
+        }
+    }
+}

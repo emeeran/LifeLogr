@@ -1,0 +1,87 @@
+namespace lifelogr.core
+
+test "hashtags keep whole Tamil words and stop at punctuation" {
+    assert std.text.join(hashtags("#தமிழ் and #நாட்குறிப்பு, x#no #a-b. ## #café #a-b"), "|") == "தமிழ்|நாட்குறிப்பு|a-b|café"
+}
+
+test "tag names are unique whatever their case, in any script" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("tags_create", r#"{"payload":{"name":"Чай"}}"#)?
+        assert status_of("tags_create", r#"{"payload":{"name":"чай"}}"#) == 409
+        assert status_of("tags_create", r#"{"payload":{"name":""}}"#) == 422
+        assert status_of("tags_update", r#"{"id":1,"payload":{"name":"ЧАЙ"}}"#) == 200
+        assert status_of("tags_create", r#"{"payload":{"name":"x","parent_id":99}}"#) == 404
+    }
+}
+
+test "a note's tags follow its text and go when the tag goes" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("notes_create", r##"{"payload":{"title":"A","body":"#tea #Milk #TEA"}}"##)?
+        assert sql"SELECT COUNT(*) FROM note_tags".scalar<i64>()? == 2
+        let _ = call("notes_update", r##"{"id":1,"payload":{"body":"#milk only"}}"##)?
+        assert sql"SELECT group_concat(t.name) FROM note_tags n JOIN tags t ON t.id = n.tag_id".scalar<str>()? == "Milk"
+        let milk = sql"SELECT id FROM tags WHERE name = 'Milk'".scalar<i64>()?
+        let _ = call("tags_delete", "{\"id\":$milk}")?
+        assert sql"SELECT COUNT(*) FROM note_tags".scalar<i64>()? == 0
+        assert text_at(call("notes_get", r#"{"id":1}"#)?, "body") == "#milk only"
+    }
+}
+
+test "nothing is hidden when a notebook or a parent note is deleted" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("notes_folders_create", r#"{"payload":{"name":"Top"}}"#)?
+        let _ = call("notes_folders_create", r#"{"payload":{"name":"Mid","parent_id":1}}"#)?
+        let _ = call("notes_folders_create", r#"{"payload":{"name":"Low","parent_id":2}}"#)?
+        let _ = call("notes_create", r#"{"payload":{"title":"P","folder_id":2}}"#)?
+        let child = call("notes_create", r#"{"payload":{"title":"C","parent_note_id":1,"folder_id":1}}"#)?
+        assert text_at(child, "folder_id") == "2"
+        assert status_of("notes_folders_update", r#"{"id":1,"payload":{"parent_id":3}}"#) == 409
+        assert status_of("notes_update", r#"{"id":1,"payload":{"parent_note_id":2}}"#) == 409
+        let _ = call("notes_folders_delete", r#"{"id":2}"#)?
+        assert sql"SELECT parent_id FROM note_folders WHERE id = 3".scalar<i64>()? == 1
+        assert text_at(call("notes_list", r#"{"offset":0,"limit":20,"folderId":-1}"#)?, "total") == "2"
+        let _ = call("notes_delete", r#"{"id":1}"#)?
+        assert text_at(call("notes_get", r#"{"id":2}"#)?, "parent_note_id") == "<null>"
+        assert text_at(call("notes_restore", r#"{"id":1}"#)?, "title") == "P"
+    }
+}
+
+test "backlinks read bodies and pages, and treat wildcards literally" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("notes_create", r#"{"payload":{"title":"50%_x"}}"#)?
+        let _ = call("notes_create", r#"{"payload":{"title":"B","body":"see [[50%_x|half]]"}}"#)?
+        let _ = call("notes_create", r#"{"payload":{"title":"C","body":"see [[50 and x]]"}}"#)?
+        let _ = call("notes_create", r#"{"payload":{"title":"D"}}"#)?
+        let _ = call("notes_pages_create", r#"{"noteId":4,"payload":{"body":"[[50%_x]]"}}"#)?
+        assert call("notes_backlinks", r#"{"id":1}"#)?.len() == 2
+    }
+}
+
+test "a locked note refuses page changes" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("notes_create", r#"{"payload":{"title":"L"}}"#)?
+        let _ = call("notes_pages_create", r#"{"noteId":1,"payload":{"body":"p"}}"#)?
+        let _ = sql"UPDATE notes SET is_encrypted = 1 WHERE id = 1".exec()?
+        assert status_of("notes_pages_create", r#"{"noteId":1,"payload":{}}"#) == 409
+        assert status_of("notes_pages_update", r#"{"noteId":1,"pageId":1,"payload":{"body":"x"}}"#) == 409
+        assert status_of("notes_pages_update", r#"{"noteId":1,"pageId":1,"payload":{"title":"ok"}}"#) == 200
+        assert status_of("notes_pages_delete", r#"{"noteId":1,"pageId":1}"#) == 409
+    }
+}
+
+test "note search finds words, parts of words, and not trash" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("notes_create", r#"{"payload":{"title":"Masala","body":"chai recipe"}}"#)?
+        assert text_at(call("notes_search", r#"{"q":"chai","offset":0,"limit":20}"#)?, "total") == "1"
+        assert text_at(call("notes_search", r#"{"q":"cip","offset":0,"limit":20}"#)?, "total") == "1"
+        let _ = call("notes_delete", r#"{"id":1}"#)?
+        assert text_at(call("notes_search", r#"{"q":"chai","offset":0,"limit":20}"#)?, "total") == "0"
+        assert sql"SELECT COUNT(*) FROM sync_outbox WHERE entity = 'notes'".scalar<i64>()? == 2
+    }
+}

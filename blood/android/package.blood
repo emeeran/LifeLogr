@@ -1,0 +1,32 @@
+/// `lifelogr.android`: the phone app. Runs the core on the device; no server and no network.
+/// `host/` is copied from the locked `ui` package by scripts/build-apk.sh.
+Package {
+    name: "lifelogr.android"
+    version: "0.30.0"
+    deps: [
+        Dep { name: "lifelogr.core", caps: [.Clock] }
+        Dep { name: "lifelogr.view", caps: [] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.doc", source: .Blood }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "blood_android_editor", "JNI_OnLoad", "blood_android_register_view"]
+        common: Link {
+            c_sources: [
+                "translation.c"
+                "host/android/host/native_activity.c"
+                "host/android/host/vulkan_android.c"
+                "host/android/host/vulkan_text_android.c"
+                "host/android/host/text_android.c"
+                "host/android/host/text_atlas_android.c"
+            ]
+            include_dirs: ["host/android", "host"]
+            c_flags: ["-std=c23", "-D_GNU_SOURCE", "-DBLOOD_ANDROID_VIEW"]
+            libs: ["android", "log", "m", "dl"]
+        }
+    }
+}

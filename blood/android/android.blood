@@ -1,0 +1,145 @@
+/// Android exports over `ui.android`. One render thread calls all of these, so nothing here locks.
+namespace lifelogr.android
+
+/// Activity events: the private data folder, then the local date (again on each resume).
+const EV_DATA_DIR: i32 = 1
+const EV_TODAY: i32 = 2
+
+extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view" }
+
+struct State {
+    model: lifelogr.view.Model
+    surface: ui.android.Surface<lifelogr.view.Msg>
+    dir: str = ""
+    ready: bool = false
+    /// The last drawn frame left room for the platform editor. Asking for it sooner draws text twice.
+    typing: bool = false
+}
+
+@export("JNI_OnLoad")
+pub fn load(vm: u64, reserved: u64) -> i32 needs { Bridge } {
+    let _ = reserved
+    Bridge.register(vm)
+}
+
+@export("blood_android_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    let _ = snapshot
+    std.hot.box_new<State>(State {
+        model: lifelogr.view.Model { native: true }
+        surface: ui.android.Surface.new<lifelogr.view.Msg>(256, .Light)
+    })
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }
+
+/// Saved text lives in the database, so there is no view state to snapshot.
+@export("blood_android_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = handle
+    let _ = out.len()
+    0u64
+}
+
+fn focused_slot(s: State) -> Option<lifelogr.view.Slot> {
+    let id = s.surface.inner.window.focused()
+    if id.is_none() { return .None }
+    for slot in [lifelogr.view.Slot.Search, lifelogr.view.Slot.Title, lifelogr.view.Slot.Mood, lifelogr.view.Slot.Body] {
+        if slot.id() == id { return .Some(slot) }
+    }
+    .None
+}
+
+fn editor_for(m: lifelogr.view.Model, slot: lifelogr.view.Slot) -> ui.android.Editor {
+    let body = slot is .Body
+    ui.android.Editor {
+        value: lifelogr.view.value_of(m, slot), selection: m.caret, revision: m.body_rev, rgb: 0x09090B
+        keyboard: if body { .Message } else { .Text }, action: if body { .Newline } else { .Done }
+        caret_rgb: .Some(0x4F46E5), line_height: if body { lifelogr.view.LINE } else { 22.0 }, max_height: 100_000.0, follow_caret: body
+    }
+}
+
+@export("blood_android_editor")
+pub fn editor(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u64 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(slot) = focused_slot(s) else { return 0u64 }
+    let n = out.len()
+    editor_for(s.model, slot).write(s.surface, slot.id(), mut out[0u64..n])
+}
+
+/// Runs everything the UI asked for. The database is open only while there is work.
+fn drain(mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if s.dir.is_empty() || s.model.outbox.is_empty() { return }
+    let queue = std.mem.take(mut s.model.outbox)
+    let answers: Vec<(u64, bool, str)> = []
+    try {
+        provide { sql.sqlite.Open("${s.dir}/lifelogr.db", .{ trusted: true }) } {
+            if !s.ready { lifelogr.core.open_store()?; s.ready = true }
+            for q in queue {
+                let answer = try { (q.tag, true, lifelogr.core.dispatch(q.command, q.args)?) } catch { f => (q.tag, false, std.json.encode<lifelogr.core.Fault>(f)) }
+                answers.push(move answer)
+            }
+        }
+    } catch {
+        f => for q in queue {
+            let seen = false
+            for a in answers { if a.0 == q.tag { seen = true } }
+            if !seen { answers.push((q.tag, false, "{\"detail\":${std.json.encode<str>("Could not open your journal on this phone: $f")}}")) }
+        }
+    }
+    for a in answers { lifelogr.view.reply(mut s.model, a.0, a.1, a.2) }
+    s.surface.inner.window.invalidate()
+}
+
+@export("blood_android_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce: bool, text: [u8]) -> u32 {
+    let _ = reduce
+    provide { ui.WindowHost, ui.AndroidViewHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        handle_event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, text)
+    }
+}
+
+fn handle_event(handle: u64, ev: ui.engine.HostEvent, text: [u8]) -> u32 needs { ui.WindowHost, ui.AndroidViewHost, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kind = ev.kind
+    if kind == ui.android.EV_EXTERNAL {
+        let value = std.bytes.to_str(text) ?? ""
+        if ev.a == EV_DATA_DIR { s.dir = move value; lifelogr.view.refresh(mut s.model) }
+        else if ev.a == EV_TODAY { s.model.today = move value }
+    } else if kind == ui.android.EV_EDGES {
+        if ui.android.Edges.decode(text) is .Some(e) {
+            let i = e.combined()
+            s.model.insets = ui.Insets { left: i.left, top: i.top, right: i.right, bottom: i.bottom }
+            s.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EDIT {
+        if focused_slot(s) is .Some(slot) {
+            let e = editor_for(s.model, slot)
+            if e.receive(slot.id(), ev, text) {
+                s.model.caret = e.selection
+                lifelogr.view.typed(mut s.model, slot, e.value)
+                s.surface.inner.window.invalidate()
+            }
+        }
+    } else if kind == ui.engine.EV_TICK {
+        s.surface.step(s.model, handle)
+        s.typing = if focused_slot(s) is .Some(slot) { s.surface.overlay(slot.id()) } else { false }
+        s.surface.show(handle)
+    } else {
+        if kind == ui.engine.EV_RESIZE { s.model.width = ev.a.to_f32() / 16.0 }
+        let before = focused_slot(s)
+        ui.android.route(mut s.surface.inner.window, mut s.model, ev)
+        let after = focused_slot(s)
+        if after != before && after is .Some(slot) {
+            let end = lifelogr.view.value_of(s.model, slot).len()
+            s.model.caret = ui.doc.Selection { anchor: end, caret: end }
+        }
+    }
+    drain(mut s)
+    let typing: u32 = if s.typing && focused_slot(s).is_some() { 1 } else { 0 }
+    let back: u32 = if s.model.draft.is_some() || s.model.trash { ui.android.REQ_BACK } else { 0 }
+    s.surface.view_requests(handle, typing, false) | back
+}

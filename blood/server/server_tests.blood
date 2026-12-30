@@ -1,0 +1,14 @@
+namespace lifelogr.server
+
+test "only loopback hosts and same-origin pages are trusted" {
+    assert trusted(.Some("127.0.0.1:8790"), .None)
+    assert trusted(.Some("localhost:8790"), .Some("http://localhost:8790"))
+    assert trusted(.Some("[::1]:8790"), .None)
+    assert !trusted(.None, .None)
+    assert !trusted(.Some("evil.com"), .None)
+    assert !trusted(.Some("127.0.0.1.evil.com"), .None)
+    assert !trusted(.Some("localhost.evil.com:8790"), .None)
+    assert !trusted(.Some("127.0.0.1:8790"), .Some("http://evil.com"))
+    assert !trusted(.Some("127.0.0.1:8790"), .Some("null"))
+    assert !trusted(.Some("127.0.0.1:8790"), .Some("http://127.0.0.1:9999"))
+}
