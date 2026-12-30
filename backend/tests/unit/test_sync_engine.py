@@ -379,7 +379,7 @@ async def test_push_note_body_rederives_hashtags(db_session):
                 "op": "update",
                 "uuid": note.uuid,
                 "field_group": "content",
-                "base_updated_at": "2026-12-30 00:00:00",  # newer: no conflict
+                "base_updated_at": str(_later_dt(note.updated_at)),  # newer: no conflict
                 "data": {"body": "now with #sync"},
             }
         ],
@@ -412,7 +412,7 @@ async def test_push_note_delete_reparents_children(db_session):
                 "op": "update",
                 "uuid": parent.uuid,
                 "field_group": "flags",
-                "base_updated_at": "2026-12-30 00:00:00",  # newer: no conflict
+                "base_updated_at": str(_later_dt(parent.updated_at)),  # newer: no conflict
                 "data": {"is_deleted": True},
             }
         ],
