@@ -329,6 +329,7 @@ fn system_integrity(store: State<'_, Store>) -> R {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // The store lives in the app's private data directory (the
             // plan's §6 storage rule: app sandbox only). Android maps this

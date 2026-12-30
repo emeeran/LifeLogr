@@ -11,6 +11,17 @@ offline at any time.
 
 ## [Unreleased]
 
+### Fixed
+- **Check for updates works in the desktop and Android apps.** Both apps blocked
+  their own request to GitHub, so the check always said "Offline".
+- **Web links open on Android.** Tapping Download, GitHub or any other web link
+  in the phone app did nothing; it now opens in the phone's browser.
+- **Web links open once on the desktop.** Links in the About page opened two
+  browser tabs.
+
+### Changed
+- Links now point to the project's new address, `github.com/emeeran/life-suvadi`.
+
 ## [0.31.0] — 2026-12-30
 
 ### Changed

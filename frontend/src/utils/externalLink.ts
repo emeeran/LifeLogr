@@ -1,4 +1,5 @@
 import { isTauri } from '../api/client'
+import { isMobile } from './runtime'
 
 /**
  * True only for an ABSOLUTE http(s)/mailto/tel URL — i.e. one to hand to the OS
@@ -18,7 +19,8 @@ export function isExternalHref(href: string): boolean {
 
 /**
  * Open an external URL in the system default browser / mail / tel handler.
- * In Tauri this goes through the shell plugin; in a plain browser it opens a
+ * On the desktop this goes through the shell plugin, on Android through the
+ * opener plugin; in a plain browser it opens a
  * new tab. Only http(s)/mailto/tel are ever dispatched — anything else is a
  * no-op, so internal/relative links are never hijacked.
  *
@@ -30,8 +32,14 @@ export async function openExternal(href: string): Promise<void> {
   if (!isExternalHref(href)) return
   if (isTauri) {
     try {
-      const { open } = await import('@tauri-apps/plugin-shell')
-      await open(href)
+      if (isMobile) {
+        // The shell plugin's `open` runs a desktop command, so it fails on Android.
+        const { invoke } = await import('@tauri-apps/api/core')
+        await invoke('plugin:opener|open_url', { url: href })
+      } else {
+        const { open } = await import('@tauri-apps/plugin-shell')
+        await open(href)
+      }
     } catch (e) {
       console.error('[openExternal] shell open failed', e)
     }
@@ -53,6 +61,9 @@ export function installExternalLinkInterceptor(): () => void {
     const href = a.getAttribute('href') || ''
     if (!isExternalHref(href)) return
     e.preventDefault()
+    // Those plugins inject their own `a[target=_blank]` handler on the page;
+    // letting the click reach it would open every link twice.
+    e.stopPropagation()
     void openExternal(href)
   }
   // Capture phase so we intercept before default navigation / router handling.

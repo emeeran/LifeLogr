@@ -89,7 +89,7 @@ dev/web it uses relative URLs (served/proxied by the same origin).
 ## 3. Repository Layout
 
 ```
-lifelogr/                    # repo root (github.com/emeeran/LifeLogr)
+life-suvadi/                 # repo root (github.com/emeeran/life-suvadi)
 ├── backend/                 # FastAPI + SQLAlchemy + SQLite
 │   ├── app/
 │   │   ├── main.py          # App factory, lifespan, middleware, router mount

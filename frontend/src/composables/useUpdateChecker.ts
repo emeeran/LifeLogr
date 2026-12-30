@@ -21,8 +21,11 @@ import { APP_VERSION } from '../version'
 import { errorMessage } from '../utils/errorMessage'
 
 /** Canonical GitHub repo (no trailing slash). */
-export const REPO_URL = 'https://github.com/emeeran/LifeLogr'
-const RELEASES_API = `https://api.github.com/repos/emeeran/LifeLogr/releases/latest`
+export const REPO_URL = 'https://github.com/emeeran/life-suvadi'
+/** Its origin must be in `connect-src` in both tauri.conf.json files, or the
+ *  apps block the request and every check reads as "Offline". */
+export const RELEASES_API =
+  'https://api.github.com/repos/emeeran/life-suvadi/releases/latest'
 
 export type UpdateStatus =
   | { kind: 'idle' }

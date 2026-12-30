@@ -303,7 +303,7 @@ Further reading: [Architecture & Developer Guide](docs/ARCHITECTURE.md) ·
 
 ## 📝 Credits & License
 
-Built by Meeran. Source: [github.com/emeeran/LifeLogr](https://github.com/emeeran/LifeLogr).
+Built by Meeran. Source: [github.com/emeeran/life-suvadi](https://github.com/emeeran/life-suvadi).
 See **Settings → About** in the app for version and credits.
 
 **License: MIT** — see [LICENSE](LICENSE).
