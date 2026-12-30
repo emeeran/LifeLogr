@@ -35,7 +35,7 @@ class SyncStatus(TypedDict):
 
 def _build_app() -> FastAPI:
     """Minimal app: sync router only, no docs, no CORS loopback origins."""
-    app = FastAPI(title="LifeLogr Sync", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="LifeSuvadi Sync", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def _log_requests(

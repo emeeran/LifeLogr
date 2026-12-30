@@ -1,0 +1,13 @@
+/// `lifelogr.core`: storage and business rules. Needs only a `sql.Db`; opens no files or sockets.
+Package {
+    name: "lifelogr.core"
+    version: "0.30.0"
+    caps: [.Clock]
+    test_caps: [.Clock, .Fs, .Random, .Stdio]
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}

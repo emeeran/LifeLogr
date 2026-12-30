@@ -141,7 +141,7 @@ async def test_media_probe_fails_for_foreign_key(
         json={"kit": foreign["kit"], "passphrase": foreign["code"]},
     )
     assert r.status_code == 400
-    assert "different LifeLogr installation" in r.json()["detail"]
+    assert "different LifeSuvadi installation" in r.json()["detail"]
     # The first kit still works — the file was never touched.
     r = await client.post(
         "/api/v1/settings/recovery-kit/import",
@@ -172,7 +172,7 @@ async def test_damaged_kit_refused(client: AsyncClient, managed_run) -> None:
         json={"kit": kit, "passphrase": r.json()["code"]},
     )
     assert r.status_code == 400
-    assert "valid LifeLogr recovery kit" in r.json()["detail"]
+    assert "valid LifeSuvadi recovery kit" in r.json()["detail"]
 
 
 async def test_replace_requires_confirmation(client: AsyncClient, managed_run) -> None:

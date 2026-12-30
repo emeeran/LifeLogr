@@ -159,7 +159,7 @@ fn migrate(conn: &Connection) -> Result<(), WireError> {
             .map_err(WireError::from)?;
     }
     if version < 5 {
-        // v5: Calendar events + Tasks were removed from LifeLogr. Drop the
+        // v5: Calendar events + Tasks were removed from LifeSuvadi. Drop the
         // sync bookkeeping that still names them — queued pushes the
         // desktop now rejects (they would park forever), unresolvable
         // conflict markers, stale tombstones and pull cursors. Add-only

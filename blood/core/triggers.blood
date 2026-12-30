@@ -1,0 +1,38 @@
+/// Search triggers that Blood's SQLite can run.
+///
+/// It refuses `DELETE FROM <fts> WHERE rowid = ?` on external-content FTS5 tables, which the shared
+/// schema uses in four triggers. These replacements send FTS5's own 'delete' command with the old
+/// text, and only for rows that were indexed. They are ordinary SQLite, so the existing apps can
+/// open the same file.
+namespace lifelogr.core
+
+const FTS_TRIGGERS: str = r###"
+DROP TRIGGER IF EXISTS fts_entry_ad;
+CREATE TRIGGER fts_entry_ad AFTER DELETE ON entries
+WHEN OLD.is_deleted = 0 AND OLD.is_encrypted = 0
+BEGIN
+    INSERT INTO entries_fts(entries_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
+END;
+DROP TRIGGER IF EXISTS fts_entry_soft_del;
+CREATE TRIGGER fts_entry_soft_del AFTER UPDATE ON entries
+WHEN NEW.is_deleted = 1 AND OLD.is_deleted = 0 AND OLD.is_encrypted = 0
+BEGIN
+    INSERT INTO entries_fts(entries_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
+END;
+DROP TRIGGER IF EXISTS fts_note_ad;
+CREATE TRIGGER fts_note_ad AFTER DELETE ON notes
+WHEN OLD.is_deleted = 0 AND OLD.is_encrypted = 0
+BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
+END;
+DROP TRIGGER IF EXISTS fts_note_soft_del;
+CREATE TRIGGER fts_note_soft_del AFTER UPDATE ON notes
+WHEN NEW.is_deleted = 1 AND OLD.is_deleted = 0 AND OLD.is_encrypted = 0
+BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, title, body)
+    VALUES ('delete', OLD.id, COALESCE(OLD.title, ''), OLD.body);
+END;
+"###

@@ -1,6 +1,6 @@
-# LifeLogr — Deployment & Packaging Guide
+# LifeSuvadi — Deployment & Packaging Guide
 
-> How to build, deploy, and package LifeLogr for all platforms.
+> How to build, deploy, and package LifeSuvadi for all platforms.
 
 ---
 
@@ -196,7 +196,7 @@ Create a service file:
 
 ```ini
 [Unit]
-Description=LifeLogr Journal App
+Description=LifeSuvadi Journal App
 After=network.target
 
 [Service]
@@ -308,7 +308,7 @@ Output: `desktop/src-tauri/target/release/bundle/deb/` — the Debian package
 3. **Sidecar placement**: The launcher `desktop/scripts/lifelogr-backend.sh` is copied to
    `src-tauri/lifelogr-backend-x86_64-unknown-linux-gnu`; the backend tree is a Tauri
    resource (`bundle.resources` in `tauri.conf.json`) and ships under
-   `/usr/lib/LifeLogr/backend/`
+   `/usr/lib/LifeSuvadi/backend/`
 4. **Tauri build**: Rust compiles the native shell, bundles frontend + backend tree
 
 ### Data Directory
@@ -325,7 +325,7 @@ The backend is bundled using `desktop/scripts/pyinstaller.spec`:
 
 - Includes all required Python packages
 - Excludes heavy unused dependencies (torch, scipy, matplotlib, weasyprint, mega) for a smaller bundle
-- Pillow is dieted to the image formats LifeLogr accepts (PNG/JPEG/WebP/BMP/TIFF/GIF/MPO); `ImageCms`/`ImageFont` are excluded so freetype/littlecms leave the bundle
+- Pillow is dieted to the image formats LifeSuvadi accepts (PNG/JPEG/WebP/BMP/TIFF/GIF/MPO); `ImageCms`/`ImageFont` are excluded so freetype/littlecms leave the bundle
 - Produces a one-directory build with no Python installation required: nothing is
   unpacked into `/tmp` at start-up (the earlier single-file build unpacked 76–90 MB
   on every launch, which is RAM where `/tmp` is tmpfs)

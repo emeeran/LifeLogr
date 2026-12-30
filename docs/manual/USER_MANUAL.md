@@ -1,4 +1,4 @@
-# LifeLogr — User Manual
+# LifeSuvadi — User Manual
 
 > **Local-first journaling for Linux (Ubuntu 24.04).**
 > Your data stays on your machine. AI runs locally via Ollama by default; OCR via
@@ -48,10 +48,10 @@
 ### Install the desktop app (Tauri)
 A native window with everything bundled. **Required if you want screen-snipping.**
 ```bash
-sudo dpkg -i LifeLogr_0.30.0_amd64.deb
+sudo dpkg -i LifeSuvadi_0.30.0_amd64.deb
 sudo apt-get install -f
 ```
-Launch **LifeLogr** from your app menu.
+Launch **LifeSuvadi** from your app menu.
 
 ### Install the web app (browser)
 Lighter; the backend serves the app and you use it in a browser tab. The Python
@@ -60,7 +60,7 @@ virtualenv is built on your machine during install (needs network).
 sudo dpkg -i lifelogr-web_0.30.0_amd64.deb
 sudo apt-get install -f
 ```
-Launch **LifeLogr** from your app menu (or run `lifelogr`). It opens a browser tab on
+Launch **LifeSuvadi** from your app menu (or run `lifelogr`). It opens a browser tab on
 a free local port. Stop it with `lifelogr --stop`.
 
 > **Upgrading:** fully **quit** the running app before relaunching (closing the window
@@ -70,7 +70,7 @@ a free local port. Stop it with `lifelogr --stop`.
 1. The sidebar lists the main areas: **Journal, Timeline, Notes, Media, Trash**,
    plus **Search** and a **Scribble Pad** toggle.
 2. Open **Journal** to write a dated entry, or **Notes** for standalone notebooks.
-3. (Optional) Go to **Settings → AI** to enable AI features. By default LifeLogr uses
+3. (Optional) Go to **Settings → AI** to enable AI features. By default LifeSuvadi uses
    local **Ollama** — set a CPU-friendly model like `gemma3:4b`. You can instead
    connect a cloud provider (see [§14](#14-ai-writing-assistant)).
 
@@ -315,7 +315,7 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 
 ### Web-clip (both builds)
 - Click the **🌐 globe** button and enter a URL.
-- LifeLogr fetches the page **server-side** and inserts its main text as markdown.
+- LifeSuvadi fetches the page **server-side** and inserts its main text as markdown.
 - The fetch is **SSRF-hardened** (internal/loopback addresses are blocked on every
   hop, including redirects).
 - OCR applies to images you snip or upload, not to web-clipped text (it's already text).
@@ -337,7 +337,7 @@ Capture content into an entry or note, embed it as a picture, and read its text 
 - **Video notes** — attach short video clips to an entry (upload via the media/embed
   controls). They play inline like any embedded video.
 
-> **Note:** LifeLogr records audio and stores it as an attachment. **Speech-to-text
+> **Note:** LifeSuvadi records audio and stores it as an attachment. **Speech-to-text
 > transcription is not included** in this release.
 
 On Linux, recording needs GStreamer plugins (the desktop `.deb` depends on them).
@@ -391,7 +391,7 @@ Journal entries and notes share one set of tags, but you add them differently:
 
 ## 10. Markdown Reference
 
-LifeLogr renders **GitHub-Flavored Markdown** in the preview pane (sanitized via
+LifeSuvadi renders **GitHub-Flavored Markdown** in the preview pane (sanitized via
 DOMPurify).
 
 ```markdown
@@ -529,7 +529,7 @@ works.
 
 ## 15. Daily Writing Prompts
 
-LifeLogr offers a **writing prompt of the day** to help you start when you're stuck.
+LifeSuvadi offers a **writing prompt of the day** to help you start when you're stuck.
 Use it to seed a new entry or a scribble. The prompt rotates daily.
 
 ---
@@ -577,7 +577,7 @@ into `lifelogr-recovery.json`. Keep that file safe: it is as sensitive as
 the key itself.
 
 To recover on a new machine or after the key is lost: **Restore from
-recovery kit**, load the file, enter the passphrase or code. LifeLogr
+recovery kit**, load the file, enter the passphrase or code. LifeSuvadi
 verifies the key against your stored data before installing it, and asks
 for confirmation before replacing an existing key. A warning appears in
 this panel while encryption is in use without any kit having been

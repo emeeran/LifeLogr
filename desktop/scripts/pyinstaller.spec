@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-PyInstaller spec for the LifeLogr FastAPI backend.
+PyInstaller spec for the LifeSuvadi FastAPI backend.
 
 Build: cd desktop && make build-backend
 Output: dist/lifelogr-backend/ (one-directory build: a small launcher plus

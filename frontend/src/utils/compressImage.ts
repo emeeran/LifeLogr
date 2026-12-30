@@ -3,7 +3,7 @@
  *
  * Used by "Take photo" and "Insert image" in both editors. A phone camera
  * shot is 3–6 MB of JPEG; at 1600 px on the long edge and WebP quality 0.7
- * it is usually 150–400 KB and still sharp on any screen LifeLogr shows it
+ * it is usually 150–400 KB and still sharp on any screen LifeSuvadi shows it
  * on. Re-encoding also drops EXIF metadata (GPS location included).
  *
  * The phone stores uploads as-is, so this is the only compression a phone

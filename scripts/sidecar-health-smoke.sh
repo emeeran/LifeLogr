@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless smoke test for a *packaged* LifeLogr backend sidecar binary.
+# Headless smoke test for a *packaged* LifeSuvadi backend sidecar binary.
 #
 # Usage:
 #   scripts/sidecar-health-smoke.sh <path-to-lifelogr-backend> [port]
@@ -9,7 +9,7 @@
 #     lifelogr-backend --host 127.0.0.1 --port <port>
 # with DATA_DIR pointing at a throwaway directory and APP_ENV=production, then:
 #   1. polls http://127.0.0.1:<port>/health with bounded retries (no hang),
-#   2. asserts the LifeLogr /health contract — "status":"ok" (compact or
+#   2. asserts the LifeSuvadi /health contract — "status":"ok" (compact or
 #      spaced JSON, same contract as the shell's health_ok),
 #   3. stops it (SIGTERM, escalating to SIGKILL — the same ladder the shell's
 #      stop_backend uses), and
@@ -93,11 +93,11 @@ if ! curl -fsS --max-time 5 --retry 30 --retry-delay 1 --retry-connrefused \
   exit 1
 fi
 echo "smoke: /health -> $(cat "$DATA_DIR/health.json")"
-# The LifeLogr /health contract (desktop shell's health_ok): HTTP 200 plus
+# The LifeSuvadi /health contract (desktop shell's health_ok): HTTP 200 plus
 # "status":"ok". FastAPI emits compact JSON; allow the spaced form a proxy
 # could re-serialize to.
 grep -Eq '"status": ?"ok"' "$DATA_DIR/health.json" || {
-  echo "smoke: FAILED — /health body does not match the LifeLogr contract" >&2
+  echo "smoke: FAILED — /health body does not match the LifeSuvadi contract" >&2
   exit 1
 }
 

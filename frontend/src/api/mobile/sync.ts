@@ -113,7 +113,7 @@ export async function mediaSyncFiles(maxBytes?: number): Promise<MediaSyncResult
 }
 
 /** The viewer's Download on the phone: copy an attachment (pulling it from
- *  the desktop first if needed) into Download/LifeLogr. Returns the path. */
+ *  the desktop first if needed) into Download/LifeSuvadi. Returns the path. */
 export async function mediaSave(id: number): Promise<{ path: string }> {
   return invoke('sync_media_save', { id })
 }

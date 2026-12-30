@@ -1,7 +1,7 @@
 services:
   app:
     build: .
-    # Bind the published port to host loopback only. LifeLogr is a single-user,
+    # Bind the published port to host loopback only. LifeSuvadi is a single-user,
     # unauthenticated local app — exposing its API on all host interfaces would
     # let anything on the LAN read/overwrite the journal. For a networked/reverse-
     # proxy deploy, front this with an authenticated proxy instead of widening

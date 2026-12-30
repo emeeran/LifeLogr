@@ -16,7 +16,7 @@ self=$(readlink -f "$0")
 dir=$(dirname "$self")
 for candidate in \
     "${LIFELOGR_RESOURCE_DIR:+$LIFELOGR_RESOURCE_DIR/backend}/lifelogr-backend" \
-    "$dir/../lib/LifeLogr/backend/lifelogr-backend" \
+    "$dir/../lib/LifeSuvadi/backend/lifelogr-backend" \
     "$dir/backend/lifelogr-backend"
 do
     if [ -x "$candidate" ]; then

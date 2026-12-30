@@ -410,7 +410,7 @@ pub fn locate(
         .ok_or_else(|| WireError::internal("media pulled but not found on disk"))
 }
 
-/// Copy a media file into `destDir/LifeLogr/` under its original name (made
+/// Copy a media file into `destDir/LifeSuvadi/` under its original name (made
 /// unique), for the viewer's Download. Returns `{ path }`.
 pub fn save(
     store: &Store,
@@ -425,7 +425,7 @@ pub fn save(
         .ok_or_else(|| WireError::validation("destDir is required"))?;
     let found = locate(store, transport, media_dir, args)?;
     let src = std::path::PathBuf::from(found["path"].as_str().unwrap_or_default());
-    let dest_dir = std::path::Path::new(dest_root).join("LifeLogr");
+    let dest_dir = std::path::Path::new(dest_root).join("LifeSuvadi");
     std::fs::create_dir_all(&dest_dir)
         .map_err(|e| WireError::internal(format!("can't create {}: {e}", dest_dir.display())))?;
     let name = safe_file_name(found["filename"].as_str().unwrap_or(""), &src);

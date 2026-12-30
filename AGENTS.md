@@ -1,7 +1,7 @@
-# LifeLogr — Agent Context
+# LifeSuvadi — Agent Context
 
 ## Project Purpose
-> LifeLogr is a versatile, local-first **journaling + notes** app for Linux
+> LifeSuvadi is a versatile, local-first **journaling + notes** app for Linux
 > (Ubuntu 24.04). It provides a rich markdown writing experience with media
 > attachments and voice/video clips, on-device OCR (Tesseract), hybrid
 > full-text + semantic search, per-item AES-256-GCM encryption,
@@ -12,6 +12,10 @@
 > `127.0.0.1`, all data on disk.
 
 ## Conventions
+- **The app is called LifeSuvadi (renamed from LifeLogr, 2026-12), but identifiers
+  keep the old name.** Never rename `lifelogr` data dirs, DB and backup file names,
+  localStorage keys, `LIFELOGR_*` env vars, `com.lifelogr.*` app ids, or the cloud
+  folders `LifeLogr Backups` (Drive) / `LifeLogr` (Box): existing data is found by them.
 - All secrets go in `backend/.env` — never hardcode, never commit it.
 - Python packaging is `uv` only, never pip: `uv add <pkg>` to add dependencies; `uv run pytest` to run tests.
 - Each PR must include updated tests and passing lint.

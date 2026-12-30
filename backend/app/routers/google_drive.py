@@ -102,5 +102,5 @@ async def oauth_callback(
         # prompt=consent didn't fire / first-time sync — ask the user to retry.
         missing_refresh_message="No refresh token returned. Please disconnect and try again.",
         success_title="Google Drive Connected!",
-        success_message="LifeLogr is now connected to your Google Drive account.",
+        success_message="LifeSuvadi is now connected to your Google Drive account.",
     )

@@ -1,5 +1,5 @@
 /**
- * useUpdateChecker — checks GitHub Releases for a newer LifeLogr version.
+ * useUpdateChecker — checks GitHub Releases for a newer LifeSuvadi version.
  *
  * Offline-first philosophy: the app is fully usable without a network, so a
  * failed update check is the *normal* case and must never block or alarm the

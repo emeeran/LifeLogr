@@ -87,5 +87,5 @@ async def oauth_callback(
         default_expires_in=14400,  # 4 h, used when the response omits expires_in
         missing_refresh_message="No refresh token returned. Ensure the app uses long-lived access.",
         success_title="Dropbox Connected!",
-        success_message="LifeLogr is now connected to your Dropbox account.",
+        success_message="LifeSuvadi is now connected to your Dropbox account.",
     )

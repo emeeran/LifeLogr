@@ -1,6 +1,6 @@
-# LifeLogr — API Reference
+# LifeSuvadi — API Reference
 
-> REST API documentation for the LifeLogr backend (FastAPI).
+> REST API documentation for the LifeSuvadi backend (FastAPI).
 
 Base URL: `http://localhost:8000/api/v1`
 
@@ -40,7 +40,7 @@ Base URL: `http://localhost:8000/api/v1`
 
 ## Authentication & Limits
 
-LifeLogr runs locally as a **single-user** app and binds to `127.0.0.1` only — there
+LifeSuvadi runs locally as a **single-user** app and binds to `127.0.0.1` only — there
 is **no authentication by default**. Two hardening layers exist for non-default
 deployments:
 
@@ -79,7 +79,7 @@ destructive requests are rejected with `403`.
 | `POST` | `/entries/deduplicate` | Find & soft-delete duplicates (by date + title) |
 | `POST` | `/entries/merge` | Merge same-day entries into one (body: `{ "entry_ids": [1, 2] }` — ≥2 ids, all sharing the same `entry_date`) |
 | `GET` | `/entries/export/markdown` | Export as Markdown ZIP |
-| `GET` | `/entries/export/archive` | Export entries (with their weather events) + media + notes as the native LifeLogr archive ZIP v2 (re-importable, media links remapped) |
+| `GET` | `/entries/export/archive` | Export entries (with their weather events) + media + notes as the native LifeSuvadi archive ZIP v2 (re-importable, media links remapped) |
 | `GET` | `/entries/export/diarium` | Export as JSON array (tooling interchange; Diarium has no JSON import) |
 | `GET` | `/entries/export/json` | Export as JSON |
 | `GET` | `/entries/export/diarium-db` | Export as a Diarium-native `.diary` SQLite database (real 3.3.x schema, trackers + weather events) |
@@ -194,7 +194,7 @@ decides where to put the content.
 POST /notes/import/file     (multipart/form-data, field: file)
      ?as_job=true|false
 ```
-Accepts a LifeLogr notes `.json` export or a Markdown `.zip` (the formats
+Accepts a LifeSuvadi notes `.json` export or a Markdown `.zip` (the formats
 `GET /notes/export/json` and `/notes/export/markdown` produce). The upload is
 spooled to disk behind the shared import size cap (`MAX_IMPORT_SIZE_BYTES`) —
 an oversized file, or an oversized zip member (decompression bomb), is rejected

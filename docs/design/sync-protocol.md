@@ -1,4 +1,4 @@
-# LifeLogr Sync Protocol (v1 draft)
+# LifeSuvadi Sync Protocol (v1 draft)
 
 Status: v1 implemented desktop-side (PBKDF2-fallback pairing, as approved) ·
 2026-11-20 · PRD M2 contract (`docs/plans/PRD-mobile.md` §7.5–7.6). Phase A

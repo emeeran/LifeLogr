@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **LifeLogr** are documented here. The format follows
+All notable changes to **LifeSuvadi** (formerly LifeLogr) are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -10,6 +10,14 @@ offline at any time.
 ---
 
 ## [Unreleased]
+
+### Changed
+- **LifeLogr is now called LifeSuvadi.** Your journal, settings and backups stay
+  where they are, and existing cloud backup folders keep their old name so they
+  are still found. On the desktop the new package replaces the old one. Files
+  the phone saves to Downloads now go into `Download/LifeSuvadi`.
+- **New logo.** The palm-leaf manuscript mark replaces the hand and pen in the app,
+  the app menu, the browser tab and the Android launcher.
 
 ## [0.30.0] — 2026-12-18
 

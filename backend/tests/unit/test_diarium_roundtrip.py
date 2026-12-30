@@ -114,7 +114,7 @@ async def test_export_preserves_source_identity(db_session):
     """Exported DiaryEntryIds are the entries' original source ticks, so a
     re-import (merge mode) matches existing rows instead of duplicating them.
     Date-derived rekeys made every re-import append a full copy — a
-    LifeLogr→.diary→LifeLogr restore doubled the journal (found in the real
+    LifeSuvadi→.diary→LifeSuvadi restore doubled the journal (found in the real
     18-year-backup round trip)."""
     from sqlalchemy import func, select
 

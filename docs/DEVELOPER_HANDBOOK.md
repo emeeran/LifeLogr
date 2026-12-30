@@ -1,6 +1,6 @@
-# LifeLogr — Developer Handbook
+# LifeSuvadi — Developer Handbook
 
-> The comprehensive guide to working *in* the LifeLogr codebase. It covers
+> The comprehensive guide to working *in* the LifeSuvadi codebase. It covers
 > environment setup, the repository and module layout, the request/data flows you
 > will touch most, conventions, testing, build/release, and step-by-step recipes
 > for extending the app.
@@ -34,7 +34,7 @@
 
 ## 1. What you are working on
 
-LifeLogr is a **single-user, local-first journaling and notes app for Linux**. The
+LifeSuvadi is a **single-user, local-first journaling and notes app for Linux**. The
 backend is a FastAPI service bound to **loopback only**; all durable state lives in
 one data directory on disk. There are two shipping builds (Tauri desktop and a
 browser-served web app) that share the same backend and SPA, plus in-progress
@@ -403,7 +403,7 @@ PyInstaller-built **backend sidecar** (`lifelogr-backend`).
 ### Process lifecycle
 
 1. Resolve the app data dir and initialise file logging.
-2. Pick the backend port (prefers 18765); reclaim it from a stale LifeLogr sidecar
+2. Pick the backend port (prefers 18765); reclaim it from a stale LifeSuvadi sidecar
    if needed. A *foreign* listener is never killed — the app moves to a free port
    instead and the webview asks `get_backend_port` before its first request.
 3. Spawn the sidecar with `--host 127.0.0.1 --port <port>`, wait for `/health`.
@@ -412,7 +412,7 @@ PyInstaller-built **backend sidecar** (`lifelogr-backend`).
    verify no orphaned process/listener remains, and exit.
 
 `/health` is the shared contract: a compact or spaced JSON body whose `status` is
-`"ok"`. The shell only trusts a listener that identifies as LifeLogr.
+`"ok"`. The shell only trusts a listener that identifies as LifeSuvadi.
 
 ### Commands exposed to the webview
 

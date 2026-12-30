@@ -3,7 +3,7 @@ name = "lifelogr-mobile"
 version = "0.30.0"
 edition = "2021"
 license = "MIT"
-description = "LifeLogr Android shell (Tauri v2) — typed wrappers over the on-device core"
+description = "LifeSuvadi Android shell (Tauri v2) — typed wrappers over the on-device core"
 
 [lib]
 name = "lifelogr_mobile"

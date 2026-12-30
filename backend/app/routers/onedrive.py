@@ -88,5 +88,5 @@ async def oauth_callback(
         default_client_secret=settings.ONEDRIVE_CLIENT_SECRET,
         extra_exchange_data={"scope": SCOPES},
         success_title="OneDrive Connected!",
-        success_message="LifeLogr is now connected to your OneDrive account.",
+        success_message="LifeSuvadi is now connected to your OneDrive account.",
     )

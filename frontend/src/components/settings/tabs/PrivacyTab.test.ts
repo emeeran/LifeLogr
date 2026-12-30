@@ -32,7 +32,7 @@ vi.mock('../../../api/settings', () => ({
     map: { online_tiles: false },
     storage: {},
     version: 'test',
-    app_name: 'LifeLogr',
+    app_name: 'LifeSuvadi',
   })),
   updateSettings: (...args: unknown[]) => updateSettings(...(args as [])),
 }))

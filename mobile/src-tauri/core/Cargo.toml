@@ -2,7 +2,7 @@
 name = "lifelogr-mobile-core"
 version = "0.1.0"
 edition = "2021"
-description = "LifeLogr mobile on-device store + command surface (Tauri-independent, tested on host)"
+description = "LifeSuvadi mobile on-device store + command surface (Tauri-independent, tested on host)"
 
 [lib]
 name = "lifelogr_mobile_core"

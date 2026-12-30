@@ -482,14 +482,14 @@ fn port_is_listening(port: u16) -> bool {
 
 /// Reclaim the sidecar port if a stale backend holds it.
 ///
-/// A previous LifeLogr that crashed or was force-killed can leave its backend
+/// A previous LifeSuvadi that crashed or was force-killed can leave its backend
 /// sidecar running on our port. The new sidecar then fails to bind and exits —
 /// but `wait_for_sidecar` only TCP-probes the port, so it sees the *stale*
 /// process as healthy and the app silently talks to an outdated backend (the
 /// cause of "405 Method Not Allowed" on new endpoints). Single-instance is
 /// enforced, so anything on our port at startup is stale — kill it before
 /// spawning ours. Best-effort and no-op when the port is already free.
-/// True if an HTTP response speaks LifeLogr's /health contract: a 200 status
+/// True if an HTTP response speaks LifeSuvadi's /health contract: a 200 status
 /// line plus the body shape our /health emits — `"status":"ok"` in JSON
 /// (compact or spaced). Checking the body shape, not just substrings, is what
 /// keeps a foreign JSON API on the port (`{"ok": true}`, 200 text/html) from
@@ -503,11 +503,11 @@ fn health_ok(resp: &str) -> bool {
     status_ok && body_ok
 }
 
-/// True if whatever answers on `port` speaks LifeLogr's /health contract.
+/// True if whatever answers on `port` speaks LifeSuvadi's /health contract.
 ///
 /// `reclaim_port` kills the process holding our port, so it must never fire on
 /// a *foreign* listener (a user's unrelated service that happens to squat
-/// 18765). Only a LifeLogr sidecar answers /health with 200 + "ok".
+/// 18765). Only a LifeSuvadi sidecar answers /health with 200 + "ok".
 ///
 /// The probe retries a few times before answering "no": a backend that is
 /// mid-boot, dying, or momentarily starved (this app has seen memory-pressure
@@ -562,7 +562,7 @@ enum ReclaimStrategy {
     Psmisc(&'static str),
     /// psmisc is absent (or both tools failed) — kill the port owner by pid
     /// with plain signals, resolved via lsof. Safe: the /health gate in
-    /// `reclaim_port` has already proven the listener is a LifeLogr sidecar,
+    /// `reclaim_port` has already proven the listener is a LifeSuvadi sidecar,
     /// and `kill_port_owner` is the same SIGTERM→SIGKILL ladder the shutdown
     /// path uses.
     SignalOwner(u32),
@@ -611,7 +611,7 @@ fn reclaim_port(port: u16) {
     }
     if !port_is_lifelogr(port) {
         error!(
-            "Port {port} is held by a process that does not answer LifeLogr's \
+            "Port {port} is held by a process that does not answer LifeSuvadi's \
              /health — NOT killing it. Free the port manually or set DIARI_PORT."
         );
         return;
@@ -853,7 +853,7 @@ fn port_owner_pid(port: u16) -> Option<u32> {
 enum PortOwner {
     /// The pid we spawned, or its PyInstaller Python child (our own process).
     Ours,
-    /// A previous LifeLogr backend (cmdline-verified) that won the bind race —
+    /// A previous LifeSuvadi backend (cmdline-verified) that won the bind race —
     /// kill it and relaunch ours rather than silently talk to a stale version.
     StaleBackend(u32),
     /// A foreign process — refuse to send journal content to it.
@@ -1123,13 +1123,13 @@ fn verify_sidecar_owner(
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 app.dialog()
                     .message(format!(
-                        "LifeLogr cannot verify its own backend: another program \
+                        "LifeSuvadi cannot verify its own backend: another program \
                          (pid {other}) is listening on port {port}.\n\n\
-                         To protect your journal, LifeLogr will now quit. Free the \
+                         To protect your journal, LifeSuvadi will now quit. Free the \
                          port (or set DIARI_PORT to another one) and start \
-                         LifeLogr again."
+                         LifeSuvadi again."
                     ))
-                    .title("LifeLogr — backend verification failed")
+                    .title("LifeSuvadi — backend verification failed")
                     .kind(MessageDialogKind::Error)
                     .blocking_show();
                 stop_spawned_sidecar(app, port, expected_pid);
@@ -1411,7 +1411,7 @@ fn main() {
             init_logging(&data_dir);
 
             let mut port = backend_port();
-            info!("Starting LifeLogr desktop with backend port {port}");
+            info!("Starting LifeSuvadi desktop with backend port {port}");
 
             // Register the global snip hotkey. Non-fatal if the OS already
             // grabbed it — the toolbar button still works.
@@ -1424,7 +1424,7 @@ fn main() {
             reclaim_port(port);
 
             // A *foreign* program squatting the port can't be reclaimed
-            // (reclaim_port never kills non-LifeLogr listeners — that's the
+            // (reclaim_port never kills non-LifeSuvadi listeners — that's the
             // point). Instead of refusing to start, move the whole app to a
             // free port: the webview's bootstrap asks get_backend_port for the
             // real one before its first API request.

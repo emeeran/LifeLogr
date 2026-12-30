@@ -64,7 +64,7 @@ const current = computed(() => props.items[index.value])
 // ── Download on the phone ──
 // The Android webview has no download handler, so an <a download> to the
 // media:// protocol does nothing: the shell copies the file into
-// Download/LifeLogr instead.
+// Download/LifeSuvadi instead.
 const saving = ref(false)
 const mobileMediaId = computed<number | null>(() => {
   if (!props.single) return current.value?.id ?? null

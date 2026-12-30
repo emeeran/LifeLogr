@@ -1,0 +1,151 @@
+namespace lifelogr.core
+
+fn call(command: str, args: str) -> std.json.Value needs { sql.Db } fails { Fault, std.json.Bad } {
+    std.json.Value.parse(dispatch(command, args)?)?
+}
+
+fn status_of(command: str, args: str) -> u16 needs { sql.Db } {
+    let _ = dispatch(command, args) catch { Fault { status, .. } => return status }
+    200u16
+}
+
+fn text_at(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "<absent>" }
+    if x.is_null() { "<null>" } else { x.as_str() ?? x.encode() }
+}
+
+test "an entry round-trips with trimmed-free text and a canonical date" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let made = call("entries_create", r#"{"payload":{"entry_date":"2026-02-03","title":"Tea","body":"வணக்கம் \"chai\"\nline two","mood":"calm"}}"#)?
+        assert text_at(made, "body") == "வணக்கம் \"chai\"\nline two"
+        assert text_at(made, "entry_date") == "2026-02-03"
+        assert text_at(made, "summary") == "<null>"
+        assert text_at(made, "created_at").contains("T")
+        assert sql"SELECT word_count FROM entries".scalar<i64>()? == 4
+        let page = call("entries_list", r#"{"offset":0,"limit":20}"#)?
+        assert text_at(page, "total") == "1"
+    }
+}
+
+test "the schema can be applied to an existing store" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","body":"kept"}}"#)?
+        open_store()?
+        assert text_at(call("entries_get", r#"{"id":1}"#)?, "body") == "kept"
+    }
+}
+
+test "patch tells an omitted field from an explicit null" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","title":"Keep","body":"b","mood":"ok"}}"#)?
+        let a = call("entries_update", r#"{"id":1,"payload":{"mood":null}}"#)?
+        assert text_at(a, "title") == "Keep"
+        assert text_at(a, "mood") == "<null>"
+        assert status_of("entries_update", r#"{"id":1,"payload":{"body":null}}"#) == 422
+        assert text_at(call("entries_get", r#"{"id":1}"#)?, "body") == "b"
+    }
+}
+
+test "bad input is refused, never trapped" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        assert status_of("entries_create", r#"{"payload":{"entry_date":"2026-02-30","body":"x"}}"#) == 422
+        assert status_of("entries_create", r#"{"payload":{"entry_date":"","body":"x"}}"#) == 422
+        assert status_of("entries_create", r#"{"payload":{"body":"x"}}"#) == 422
+        assert status_of("entries_create", r#"{"payload":7}"#) == 422
+        assert status_of("entries_create", "{") == 422
+        assert status_of("entries_list", r#"{"offset":-1,"limit":20}"#) == 422
+        assert status_of("entries_list", r#"{"offset":0,"limit":101}"#) == 422
+        assert status_of("entries_search", r#"{"q":"  ","offset":0,"limit":20}"#) == 422
+        assert status_of("entries_get", r#"{"id":99}"#) == 404
+        assert status_of("nope", "{}") == 404
+    }
+}
+
+test "search follows edits, falls back to substrings and treats operators as text" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","body":"masala chai 100% real"}}"#)?
+        assert text_at(call("entries_search", r#"{"q":"chai","offset":0,"limit":20}"#)?, "total") == "1"
+        assert text_at(call("entries_search", r#"{"q":"cha","offset":0,"limit":20}"#)?, "total") == "1"
+        assert text_at(call("entries_search", r#"{"q":"0% r","offset":0,"limit":20}"#)?, "total") == "1"
+        assert text_at(call("entries_search", r#"{"q":"\" OR *","offset":0,"limit":20}"#)?, "total") == "0"
+        let _ = call("entries_update", r#"{"id":1,"payload":{"body":"filter coffee"}}"#)?
+        assert text_at(call("entries_search", r#"{"q":"chai","offset":0,"limit":20}"#)?, "total") == "0"
+        assert text_at(call("entries_search", r#"{"q":"coffee","offset":0,"limit":20}"#)?, "total") == "1"
+    }
+}
+
+test "trash restores losslessly and purge needs trash first" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","title":"T","body":"precious words"}}"#)?
+        assert status_of("entries_purge", r#"{"id":1}"#) == 404
+        assert dispatch("entries_delete", r#"{"id":1}"#)? == "null"
+        assert status_of("entries_get", r#"{"id":1}"#) == 404
+        assert text_at(call("entries_trash", r#"{"offset":0,"limit":50}"#)?, "total") == "1"
+        assert text_at(call("entries_search", r#"{"q":"precious","offset":0,"limit":20}"#)?, "total") == "0"
+        assert text_at(call("entries_restore", r#"{"id":1}"#)?, "body") == "precious words"
+        assert text_at(call("entries_search", r#"{"q":"precious","offset":0,"limit":20}"#)?, "total") == "1"
+        let _ = dispatch("entries_delete", r#"{"id":1}"#)?
+        assert dispatch("entries_purge", r#"{"id":1}"#)? == "null"
+        assert sql"SELECT COUNT(*) FROM entries".scalar<i64>()? == 0
+    }
+}
+
+test "every edit queues one op per field group and inherits the pending base" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","body":"a"}}"#)?
+        let _ = call("entries_update", r#"{"id":1,"payload":{"title":"T","body":"b"}}"#)?
+        assert sql"SELECT COUNT(*) FROM sync_outbox".scalar<i64>()? == 3
+        assert sql"SELECT COUNT(*) FROM sync_outbox WHERE base_updated_at IS NOT NULL".scalar<i64>()? == 0
+        let _ = sql"DELETE FROM sync_outbox".exec()?
+        let _ = call("entries_update", r#"{"id":1,"payload":{"mood":"glad"}}"#)?
+        assert sql"SELECT COUNT(*) FROM sync_outbox WHERE base_updated_at IS NOT NULL".scalar<i64>()? == 1
+        let raw = sql"SELECT payload FROM sync_outbox".scalar<str>()?
+        let op = std.json.Value.parse(raw)?
+        assert text_at(op, "field_group") == "content"
+        assert text_at(op, "data") == r#"{"mood":"glad"}"#
+        assert text_at(op, "uuid").len() == 32
+    }
+}
+
+test "a new entry never reuses a purged id" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","body":"a"}}"#)?
+        let _ = dispatch("entries_delete", r#"{"id":1}"#)?
+        let _ = dispatch("entries_purge", r#"{"id":1}"#)?
+        assert text_at(call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","body":"b"}}"#)?, "id") == "2"
+    }
+}
+
+test "trashing and purging an encrypted row leaves the search index intact" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-01","body":"secret plan"}}"#)?
+        let _ = call("entries_create", r#"{"payload":{"entry_date":"2026-01-02","body":"open plan"}}"#)?
+        let _ = sql"UPDATE entries SET is_encrypted = 1, body = 'AAAA' WHERE id = 1".exec()?
+        let _ = dispatch("entries_delete", r#"{"id":1}"#)?
+        let _ = dispatch("entries_purge", r#"{"id":1}"#)?
+        assert text_at(call("entries_search", r#"{"q":"plan","offset":0,"limit":20}"#)?, "total") == "1"
+        assert text_at(call("entries_search", r#"{"q":"secret","offset":0,"limit":20}"#)?, "total") == "0"
+    }
+}
+
+test "notes leave the search index when trashed or deleted" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        open_store()?
+        sql.exec_script("INSERT INTO notes(title, body) VALUES('a', 'mango'); INSERT INTO notes(title, body) VALUES('b', 'mango')")?
+        let _ = sql"UPDATE notes SET is_deleted = 1 WHERE id = 1".exec()?
+        let word = "mango"
+        assert sql"SELECT COUNT(*) FROM notes_fts WHERE notes_fts MATCH $word".scalar<i64>()? == 1
+        let _ = sql"DELETE FROM notes WHERE id = 1".exec()?
+        let _ = sql"DELETE FROM notes WHERE id = 2".exec()?
+        assert sql"SELECT COUNT(*) FROM notes_fts WHERE notes_fts MATCH $word".scalar<i64>()? == 0
+    }
+}

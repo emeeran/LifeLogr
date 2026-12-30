@@ -1,4 +1,4 @@
--- LifeLogr mobile store — canonical schema (single source of truth).
+-- LifeSuvadi mobile store — canonical schema (single source of truth).
 --
 -- Mirrors the desktop ORM models (backend/app/models/) column-for-column,
 -- with three mobile-only additions:

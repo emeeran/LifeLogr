@@ -1,7 +1,7 @@
-# LifeLogr — Architecture & Developer Guide
+# LifeSuvadi — Architecture & Developer Guide
 
 > A living, code-level companion to the [User Manual](manual/USER_MANUAL.md) and
-> [API Reference](manual/API_REFERENCE.md). This document explains **how LifeLogr is
+> [API Reference](manual/API_REFERENCE.md). This document explains **how LifeSuvadi is
 > built and how to work in it**, not how to use it. For setup, step-by-step recipes,
 > and debugging workflows, see the [Developer Handbook](DEVELOPER_HANDBOOK.md).
 >
@@ -21,7 +21,7 @@
 8. [Configuration, Secrets & Data Locations](#8-configuration-secrets--data-locations)
 9. [Build, Release & CI Pipeline](#9-build-release--ci-pipeline)
 10. [Testing Strategy](#10-testing-strategy)
-11. [Extending LifeLogr (How-To)](#11-extending-lifelogr-how-to)
+11. [Extending LifeSuvadi (How-To)](#11-extending-lifelogr-how-to)
 12. [Conventions & Gotchas](#12-conventions--gotchas)
 13. [Common Development Tasks](#13-common-development-tasks)
 
@@ -29,7 +29,7 @@
 
 ## 1. Design Principles
 
-LifeLogr is a **single-user, local-first journaling app for Linux**. Every architectural
+LifeSuvadi is a **single-user, local-first journaling app for Linux**. Every architectural
 decision flows from a small set of principles:
 
 | Principle | What it means in practice |
@@ -46,7 +46,7 @@ decision flows from a small set of principles:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│                         LifeLogr (one user)                          │
+│                         LifeSuvadi (one user)                          │
 │                                                                      │
 │   ┌────────────────────┐        HTTP (127.0.0.1 only)               │
 │   │  Frontend (Vue 3)  │ ───────────────────────────────┐            │
@@ -450,7 +450,7 @@ behind the `X-Sync-Session` header.
   `tests/integration/test_import_diarium_merge.py`.
 - **Day One writer** (`_build_dayone_zip_sync`): `Journal.json` + one
   `photos/<md5>.<ext>` member per attachment — the only import format Diarium
-  supports that carries media. Entries are stamped at noon UTC (LifeLogr stores
+  supports that carries media. Entries are stamped at noon UTC (LifeSuvadi stores
   a date, so noon cannot roll into an adjacent day on timezone conversion), and
   `scope=new` selects rows with no source identity on days Diarium does not
   already have. Encrypted entries are skipped and counted in the metadata.
@@ -610,7 +610,7 @@ declares the backend as an **external binary** `lifelogr-backend`.
 pytesseract, sounddevice, pysqlite3-binary) into a single `lifelogr-backend`
 binary (~45 MB), excluding heavy unused packages (torch, scipy, matplotlib)
 and the dev tooling the build venv carries (mypy, pytest, pygments,
-setuptools). Pillow is dieted: only the image format plugins LifeLogr accepts
+setuptools). Pillow is dieted: only the image format plugins LifeSuvadi accepts
 survive (PNG/JPEG/WebP/BMP/TIFF/GIF/MPO), and `ImageCms`/`ImageFont` are
 dropped so freetype/littlecms leave the bundle. **No numpy/soundfile:** voice
 notes are captured with sounddevice's raw stream, conditioned in pure Python
@@ -878,7 +878,7 @@ math. A security review is recommended before merging any new networked endpoint
 
 ---
 
-## 11. Extending LifeLogr (How-To)
+## 11. Extending LifeSuvadi (How-To)
 
 ### Add a database column or index
 
