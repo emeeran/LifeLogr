@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "lifelogr-mobile"
-version = "0.31.0"
+version = "0.31.1"
 dependencies = [
  "lifelogr-mobile-core",
  "reqwest 0.12.28",
