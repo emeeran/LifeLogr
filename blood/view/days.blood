@@ -1,0 +1,98 @@
+/// Calendar arithmetic on YYYY-MM-DD text, for the month grid.
+namespace lifelogr.view
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+@derive(Copy, Eq)
+pub struct Month { pub year: i64 = 2026, pub month: i64 = 1 }
+
+fn month_days(m: Month) -> i64 {
+    if m.month == 2 { return if m.year % 4 == 0 && (m.year % 100 != 0 || m.year % 400 == 0) { 29 } else { 28 } }
+    if m.month == 4 || m.month == 6 || m.month == 9 || m.month == 11 { 30 } else { 31 }
+}
+
+/// 0 for Monday to 6 for Sunday (Sakamoto's method).
+fn weekday(m: Month, day: i64) -> i64 {
+    let shift: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if m.month < 3 { m.year - 1 } else { m.year }
+    (y + y / 4 - y / 100 + y / 400 + shift[(m.month - 1).to_u64()] + day + 6) % 7
+}
+
+fn Month.step(m: Month, by: i64) -> Month {
+    let n = m.year * 12 + m.month - 1 + by
+    if n < 12 || n >= 119_988 { return m }
+    Month { year: n / 12, month: n % 12 + 1 }
+}
+
+/// Plain digits as a number, or 0.
+fn number(s: str) -> i64 {
+    let n: i64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 48 || c > 57 { return 0 }
+        n = n * 10 + (c - 48).to_i64()
+    }
+    n
+}
+
+fn month_of(date: str) -> Month {
+    if date.len() < 7 { return Month {} }
+    let y = number(date[0..4])
+    let n = number(date[5..7])
+    if y < 1 || n < 1 || n > 12 { Month {} } else { Month { year: y, month: n } }
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn day_text(m: Month, day: i64) -> str {
+    let y = "${m.year}"
+    while y.len() < 4 { y = "0$y" }
+    "$y-${two(m.month)}-${two(day)}"
+}
+
+fn Month.name(m: Month) -> str { "${MONTHS[(m.month - 1).to_u64()]} ${m.year}" }
+
+/// "Thu 31 December 2026".
+fn long_date(date: str) -> str {
+    if date.len() != 10 { return date.clone() }
+    let m = month_of(date)
+    let day = number(date[8..10])
+    if day < 1 || day > month_days(m) { return date.clone() }
+    "${WEEKDAYS[weekday(m, day).to_u64()]} $day ${m.name()}"
+}
+
+/// A real calendar day written as YYYY-MM-DD.
+fn is_day(date: str) -> bool {
+    if date.len() != 10 { return false }
+    let m = month_of(date)
+    let day = number(date[8..10])
+    day >= 1 && day <= month_days(m) && day_text(m, day) == date
+}
+
+/// `date` moved by whole days.
+fn day_after(date: str, by: i64) -> str {
+    if !is_day(date) { return date.clone() }
+    let m = month_of(date)
+    let day = number(date[8..10]) + by
+    while day < 1 { m = m.step(-1); day += month_days(m) }
+    while day > month_days(m) { day -= month_days(m); m = m.step(1) }
+    day_text(m, day)
+}
+
+/// "31-12-2026", the way dates are written in this app.
+fn spoken(date: str) -> str { if is_day(date) { "${date[8..10]}-${date[5..7]}-${date[0..4]}" } else { date.clone() } }
+
+/// Reads "31-12-2026" back, or an empty text when it is not a day.
+fn unspoken(text: str) -> str {
+    let t = text.trim().replace("/", "-").replace(".", "-")
+    let parts = t.split("-")
+    if parts.len() != 3 { return "" }
+    let out = if parts[0].len() == 4 { "${parts[0]}-${two(number(parts[1]))}-${two(number(parts[2]))}" } else { "${parts[2]}-${two(number(parts[1]))}-${two(number(parts[0]))}" }
+    if is_day(out) { out } else { "" }
+}
+
+const FULL_DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+fn week_index(date: str) -> i64 { if is_day(date) { weekday(month_of(date), number(date[8..10])) } else { 0 } }
+fn day_name(date: str) -> str { FULL_DAYS[week_index(date).to_u64()].clone() }
+fn day_no(date: str) -> i64 { if is_day(date) { number(date[8..10]) } else { 0 } }

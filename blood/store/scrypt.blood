@@ -1,0 +1,65 @@
+/// scrypt (RFC 7914) with r = 8, p = 1. Blood's crypto packages have none, and every locked item
+/// from the existing apps needs it. HMAC comes from AWS-LC; only the mixing is here.
+namespace lifelogr.store
+
+const LANE: u64 = 32
+
+@overflow(wrap)
+priv fn quarter(mut x: [u32; 16], a: u64, b: u64, c: u64, d: u64) {
+    x[b] = x[b] ^ std.u32.rotate_left(x[a] + x[d], 7)
+    x[c] = x[c] ^ std.u32.rotate_left(x[b] + x[a], 9)
+    x[d] = x[d] ^ std.u32.rotate_left(x[c] + x[b], 13)
+    x[a] = x[a] ^ std.u32.rotate_left(x[d] + x[c], 18)
+}
+
+@overflow(wrap)
+priv fn salsa8(mut b: [u32; 16]) {
+    let x = b
+    for _i in 0..4u64 {
+        quarter(mut x, 0, 4, 8, 12)
+        quarter(mut x, 5, 9, 13, 1)
+        quarter(mut x, 10, 14, 2, 6)
+        quarter(mut x, 15, 3, 7, 11)
+        quarter(mut x, 0, 1, 2, 3)
+        quarter(mut x, 5, 6, 7, 4)
+        quarter(mut x, 10, 11, 8, 9)
+        quarter(mut x, 15, 12, 13, 14)
+    }
+    for i in 0..16u64 { b[i] = b[i] + x[i] }
+}
+
+/// One BlockMix over 2r = 16 chunks of 16 words; even chunks land in the first half.
+priv fn block_mix(b: [u32], mut out: [u32]) {
+    let x: [u32; 16] = [0u32; 16]
+    for i in 0..16u64 { x[i] = b[240 + i] }
+    for k in 0..16u64 {
+        for i in 0..16u64 { x[i] = x[i] ^ b[k * 16 + i] }
+        salsa8(mut x)
+        let at = if k % 2 == 0 { k / 2 * 16 } else { (8 + k / 2) * 16 }
+        for i in 0..16u64 { out[at + i] = x[i] }
+    }
+}
+
+/// `n` must be a power of two. Uses n KiB of memory.
+fn scrypt(password: [u8], salt: [u8], n: u64, len: u64) -> Vec<u8> needs { crypto.Crypto } fails { crypto.Error } {
+    let words: u64 = 256
+    let first = crypto.pbkdf2.sha256(password, salt, 1, 1024)?
+    let x: Vec<u32> = Vec.filled<u32>(words, 0)
+    let y: Vec<u32> = Vec.filled<u32>(words, 0)
+    for i in 0..words { x[i] = std.bytes.load_u32_le(first, i * 4) }
+    let table: Vec<u32> = Vec.filled<u32>(n * words, 0)
+    for i in 0..n {
+        for j in 0..words { table[i * words + j] = x[j] }
+        block_mix(x, mut y)
+        std.mem.swap(mut x, mut y)
+    }
+    for _i in 0..n {
+        let at = (x[240].to_u64() & (n - 1)) * words
+        for j in 0..words { x[j] = x[j] ^ table[at + j] }
+        block_mix(x, mut y)
+        std.mem.swap(mut x, mut y)
+    }
+    let last: Vec<u8> = Vec.with_capacity<u8>(1024)
+    for w in x { for k in 0..4u32 { last.push(((w >> (k * 8)) & 255).to_u8()) } }
+    crypto.pbkdf2.sha256(password, last, 1, len)?
+}

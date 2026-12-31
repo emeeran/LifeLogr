@@ -1,0 +1,408 @@
+/// What opens over the page: search, dates, templates, menus, questions and messages.
+namespace lifelogr.view
+
+/// Dims the page. A click on it closes what is open.
+fn veil(k: Kit, mut v: ui.View<Msg>, dim: f32, move msg: Msg) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, dim)) })
+    v.stack("veil", ui.Box { style, w: .Fill, h: .Fill }) { mut v => v.on_click(msg.clone()); v.describe_label("Close") }
+    let _ = k
+}
+
+/// Tells the browser where a panel is, and (from 0 to 19) how round. See scripts/patch-host.py.
+pub const PANEL_SLOT: u32 = 100
+
+fn mark_panel(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    if k.native { return }
+    let (l, t) = (snap(x), snap(y))
+    at(mut v, l, t, snap(x + w) - l, snap(y + h) - t) { mut v => v.surface("panel", PANEL_SLOT + (l + t * 7.0).to_u32() % 45 * 20 + radius.to_u32(), .Fill, .Fill) }
+}
+
+/// The panel things open in. Its own clicks do nothing, so it does not close under the pointer.
+fn panel(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    plate(mut v, x, y, w, h, Skin { bg: k.surface, line: k.line, radius, shadow: if radius > 9.0 { 40.0 } else { 20.0 }, drop: if radius > 9.0 { 22.0 } else { 14.0 }, shade: if radius > 9.0 { 0.22 } else { 0.12 } })
+    // The round-cornered dialogs are see-through layers on the original page, where text has plain edges.
+    if radius < 10.0 { mark_panel(k, mut v, x, y, w, h, radius) }
+}
+
+fn overlays(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    if m.menu is .Some(what) {
+        match what {
+            .Search => { veil(k, mut v, 0.4, .Hide); search_box(m, k, mut v) }
+            .GoTo | .Years => { veil(k, mut v, 0.4, .Hide); go_to_box(m, k, mut v, what is .Years) }
+            .Templates => { veil(k, mut v, 0.4, .Hide); template_box(m, k, mut v) }
+            .Picture(id) => picture_box(m, k, mut v, id)
+            .Dates => { veil(k, mut v, 0.0, .Hide); date_box(m, k, mut v) }
+            .Day => { veil(k, mut v, 0.0, .Hide); day_box(m, k, mut v) }
+            .CalendarTags | .Filter if !desk(m) => { veil(k, mut v, 0.4, .Hide); sheet(m, k, mut v, what) }
+            .CalendarTags => { veil(k, mut v, 0.0, .Hide); names_box(k, mut v, side_width(m) + 12.0 + if m.scribble { 280.0 } else { 0.0 }, 86.0, 300.0, m.tags, true) }
+            .Filter => { veil(k, mut v, 0.0, .Hide); names_box(k, mut v, k.w - 156.0, 39.5, 140.0, m.tags, true) }
+            .ByTemplate => { veil(k, mut v, 0.0, .Hide); names_box(k, mut v, k.w - 16.0 - 201.0, 39.5, 140.0, m.templates, false) }
+            _ => if desk(m) { veil(k, mut v, 0.0, .Hide); note_menu(m, k, mut v, what) } else { veil(k, mut v, 0.4, .Hide); sheet(m, k, mut v, what) }
+        }
+    }
+    if m.kept.is_some() && m.menu.is_none() && m.prompt.is_none() {
+        veil(k, mut v, 0.5, .DropDraft)
+        ask_box(m, k, mut v, "Recover unsaved changes?", "An entry you were writing was not saved last time.", "Discard", .DropDraft, "Recover", .UseDraft, k.accent, false)
+    }
+    if m.conflict {
+        veil(k, mut v, 0.5, .Refresh)
+        clash_box(k, mut v)
+    }
+    if m.prompt is .Some(p) {
+        veil(k, mut v, 0.5, .PromptCancel)
+        let (title, text, yes, bad) = wording(m, p.what)
+        ask_box(m, k, mut v, title, text, "Cancel", .PromptCancel, yes, .PromptOk, if bad { k.danger } else { k.accent }, asks_text(p.what))
+    }
+    toasts(m, k, mut v)
+}
+
+fn clash_box(k: Kit, mut v: ui.View<Msg>) {
+    let w = std.num.min<f32>(420.0, k.w - 32.0)
+    let (x, y) = ((k.w - w) / 2.0, k.h / 2.0 - 80.0)
+    let t = ty(12.0, 16.0, MED, k.text)
+    let lines = lines_of(k, mut v, "Another window saved this while you were writing. Nothing is lost: choose which version to keep.", w - 34.0, t, 0)
+    let h = 88.0 + lines.len().to_f32() * 16.0 + 14.0
+    panel(k, mut v, x, y, w, h, 8.0)
+    say(k, mut v, x + 17.0, y + 17.0, 0.0, "This was changed somewhere else", ty(14.0, 20.0, SEMI, k.ink))
+    for i in 0..lines.len() { say(k, mut v, x + 17.0, y + 45.0 + i.to_f32() * 16.0, 0.0, lines[i], t) }
+    let by = y + h - 45.0
+    let plain = Skin { hover: k.hover, line: k.line, radius: 4.0 }
+    let third = (w - 34.0 - 16.0) / 3.0
+    word_btn(k, mut v, "use-other", "Use the other", x + 17.0, by, third, 28.0, t, plain, .UseOther)
+    word_btn(k, mut v, "overwrite", "Use mine", x + 25.0 + third, by, third, 28.0, t, plain, .Overwrite)
+    word_btn(k, mut v, "keep-both", "Keep both", x + 33.0 + third * 2.0, by, third, 28.0, ty(12.0, 16.0, MED, 0xFFFFFF), Skin { bg: k.accent, hover: k.accent_hover, radius: 4.0 }, .KeepBoth)
+}
+
+/// A question's title, what it means, the word on its button, and whether it destroys something.
+fn wording(m: Model, a: Ask) -> (str, str, str, bool) {
+    let what = if m.draft is .Some(d) { if d.note { "note" } else { "entry" } } else { "entry" }
+    match a {
+        .NewTag => ("New tag", "", "Create", false)
+        .RenameTag(_) => ("Rename tag", "", "Rename", false)
+        .DropTag(id) => ("Delete #${name_in(m.tags, id)}?", "Entries keep their text and lose this tag.", "Delete", true)
+        .NewFolder(up) => (if up > 0 { "New sub-notebook" } else { "New notebook" }, "", "Create", false)
+        .RenameFolder(_) => ("Rename notebook", "", "Rename", false)
+        .DropFolder(id) => ("Delete ${name_in(m.folders, id)}?", "Its notes are kept and move out of the notebook.", "Delete", true)
+        .DropPage => ("Delete this page?", "The page and its text will be removed for good.", "Delete", true)
+        .RenamePage => ("Rename page", "", "Rename", false)
+        .SaveTemplate => ("Save as a template", "", "Save", false)
+        .DropTemplate(id) => ("Delete ${name_in(m.templates, id)}?", "Entries written from it are not changed.", "Delete", true)
+        .Lock => ("Set encryption passphrase", "Encrypts the $what's text and mood only — attached media stays as-is on disk. A forgotten passphrase cannot be recovered.", "Encrypt", false)
+        .LockAgain => ("Type the passphrase again", "This makes sure it was typed as you meant.", "Encrypt", false)
+        .Read => ("Read this $what", "It stays locked on disk.", "Read", false)
+        .Unlock => ("Remove the lock", "The text is stored readable again.", "Decrypt", false)
+        .DropFile(_) => ("Remove this file?", "It will be deleted for good.", "Remove", true)
+        .Import => ("Import a journal", "The path of a backup or a journal folder on this computer.", "Import", false)
+        .Purge(_, note) => ("Delete forever?", "This ${if note { "note" } else { "entry" }} cannot be brought back.", "Delete", true)
+        .EmptyTrash => ("Empty the trash?", "Everything in it will be deleted for good.", "Empty trash", true)
+        .ClearPad => ("Clear scribble pad", "Clear everything on the scribble pad?", "Clear", true)
+        .Merge => ("Merge selected entries?", "Their text is joined into one entry. The others move to the trash.", "Merge", false)
+        .DropItem => (if what == "note" { "Delete this note?" } else { "Delete this entry?" }, "The $what and its media will be removed.", "Confirm", true)
+    }
+}
+
+fn ask_box(m: Model, k: Kit, mut v: ui.View<Msg>, title: str, text: str, no: str, move no_msg: Msg, yes: str, move yes_msg: Msg, color: u32, typing: bool) {
+    let w = std.num.min<f32>(320.0, k.w - 32.0)
+    let t = ty(12.0, 16.0, MED, k.text)
+    let head = ty(14.0, 20.0, SEMI, k.ink)
+    let titles = lines_of(k, mut v, title, w - 34.0, head, 2)
+    let lines: Vec<str> = if text.is_empty() { [] } else { lines_of(k, mut v, text, w - 34.0, t, 0) }
+    let h = 34.0 + titles.len().to_f32() * 20.0 + (if lines.is_empty() { 0.0 } else { 8.0 + lines.len().to_f32() * 16.0 }) + (if typing { 50.0 } else { 0.0 }) + 44.0
+    let (x, y) = ((k.w - w) / 2.0, if m.native && typing { k.h * 0.2 } else { (k.h - h) / 2.0 })
+    panel(k, mut v, x, y, w, h, 8.0)
+    let cy = y + 17.0
+    for i in 0..titles.len() { say(k, mut v, x + 17.0, cy, 0.0, titles[i], head); cy += 20.0 }
+    v.describe_heading()
+    if !lines.is_empty() { cy += 8.0; for i in 0..lines.len() { say(k, mut v, x + 17.0, cy, 0.0, lines[i], t); cy += 16.0 } }
+    if typing {
+        let box = Skin { bg: k.hover, line: k.line, radius: 4.0 }
+        if secret(m) && !m.native { at(mut v, x + 17.0, cy + 12.0, w - 34.0, 38.0) { mut v => v.surface("secret", SECRET_SLOT, .Fill, .Fill) } }
+        else { entry(m, k, mut v, .Prompt, title, if secret(m) { "Passphrase" } else { "" }, x + 17.0, cy + 12.0, w - 34.0, 38.0, ty(14.0, 20.0, MED, k.ink), box, 12.0) }
+    }
+    let white = ty(12.0, 16.0, MED, 0xFFFFFF)
+    let yw = 24.0 + wide(k, mut v, yes, white)
+    let nw = 24.0 + wide(k, mut v, no, white)
+    let by = y + h - 45.0
+    word_btn(k, mut v, "no", no, x + w - 17.0 - yw - 8.0 - nw, by, nw, 28.0, t, Skin { hover: k.hover, radius: 4.0 }, no_msg)
+    word_btn(k, mut v, "yes", yes, x + w - 17.0 - yw, by, yw, 28.0, white, Skin { bg: color, hover: mix(color, 0x000000, 0.12), radius: 4.0 }, yes_msg)
+}
+
+fn toasts(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let text = if !m.busy.is_empty() { m.busy.clone() } else if !m.notice.is_empty() { m.notice.clone() } else if m.undo != 0 { "Moved to the trash" } else { return }
+    let w = std.num.min<f32>(380.0, k.w - 32.0)
+    let t = ty(12.0, 18.0, MED, k.ink)
+    let undo = m.notice.is_empty() && m.busy.is_empty()
+    let lines = lines_of(k, mut v, text, w - 84.0 - if undo { 40.0 } else { 0.0 }, t, 4)
+    let h = lines.len().to_f32() * 18.0 + 14.0
+    let y = k.h - 16.0 - h - if desk(m) { 0.0 } else { 84.0 + m.insets.bottom }
+    plate(mut v, 16.0, y, w, h, Skin { bg: k.surface, line: k.line, radius: 6.0, shadow: 15.0, drop: 8.0, shade: 0.15 })
+    mark_panel(k, mut v, 16.0, y, w, h, 6.0)
+    pic(mut v, 29.0, y + h / 2.0 - 7.0, 14.0, I_INFO, k.ink)
+    for i in 0..lines.len() { say(k, mut v, 51.0, y + 7.0 + i.to_f32() * 18.0, 0.0, lines[i], t); v.describe_live_polite() }
+    if undo { word_btn(k, mut v, "undo", "Undo", 16.0 + w - 76.0, y + h / 2.0 - 11.0, 40.0, 22.0, ty(12.0, 16.0, SEMI, k.accent), Skin { hover: k.hover, radius: 4.0 }, .Restore(m.undo, m.undo_note)) }
+    if m.busy.is_empty() { icon_btn(k, mut v, "dismiss", "Dismiss notification", 16.0 + w - 32.0, y + h / 2.0 - 10.0, 20.0, 12.0, I_X, k.text, .Dismiss) }
+}
+
+fn search_box(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let small = !desk(m)
+    let w = if small { k.w } else { 560.0 }
+    let x = if small { 0.0 } else { (k.w - w) / 2.0 }
+    let y = snap(k.h * 0.15) + if small { 0.0 } else { 0.0 }
+    let empty = m.query.trim().is_empty()
+    let each: Vec<f32> = []
+    let all: f32 = 0.0
+    let t = ty(11.0, 17.875, MED, k.quiet)
+    let texts: Vec<Vec<str>> = []
+    for i in 0..m.found.len() {
+        let r = m.found[i]
+        let body = if r.locked { "Encrypted" } else { spaced_once(r.snippet) }
+        let lines: Vec<str> = if body.trim().is_empty() { [] } else { lines_of(k, mut v, body.trim(), w - 59.0 - if i == 0 { 24.0 } else { 0.0 }, t, 2) }
+        let h = 20.0 + 16.0 + 2.0 + lines.len().to_f32() * 17.875 + 4.0 + if r.note { 0.0 } else { 13.5 }
+        each.push(h)
+        all += h
+        texts.push(move lines)
+    }
+    let limit = k.h * 0.6 - 48.0 - 36.0
+    let mid = if empty || m.found.is_empty() { 64.0 } else { std.num.min<f32>(all, limit) }
+    let foot: f32 = if empty { 0.0 } else { 36.0 }
+    let h = 48.0 + mid + foot
+    panel(k, mut v, x, y, w, h, 12.0)
+    pic(mut v, x + 17.0, y + 14.5, 18.0, I_SEARCH, k.quiet)
+    let ex = if small { x + w - 17.0 } else { x + w - 49.0 }
+    if !small {
+        plate(mut v, ex, y + 13.0, 32.0, 21.0, Skin { bg: k.hover, line: k.line, radius: 4.0 })
+        word_btn(k, mut v, "search-close", "Esc", ex, y + 13.0, 32.0, 21.0, ty(10.0, 15.0, MONO5, k.quiet), Skin {}, .Hide)
+    }
+    let mx = ex - (if small { 0.0 } else { 8.0 }) - 76.7
+    plate(mut v, mx, y + 13.0, 76.7, 21.0, Skin { bg: k.hover, line: k.line, radius: 6.0 })
+    let q = ty(10.0, 15.0, MED, k.quiet)
+    word_btn(k, mut v, "by-words", "Aa", mx + 1.0, y + 14.0, 24.0, 19.0, q, Skin {}, .Refresh)
+    word_btn(k, mut v, "by-meaning", "AI", mx + 25.0, y + 14.0, 21.8, 19.0, q, Skin {}, .Later("Searching by meaning"))
+    word_btn(k, mut v, "by-both", "Mix", mx + 46.8, y + 14.0, 28.9, 19.0, ty(10.0, 15.0, MED, 0xFFFFFF), Skin { bg: k.accent, radii: .Some(ui.CornerRadii.new(0.0, 5.0, 5.0, 0.0)) }, .Refresh)
+    entry(m, k, mut v, .Search, "Search journals & notes", "Search journals & notes… (Ctrl+K)", x + 43.0, y + if small { 13.2 } else { 13.5 }, mx - x - 51.0, 20.0, ty(14.0, 20.0, MED, k.ink), Skin { bg: k.surface, radius: 4.0 }, 0.0)
+    fill(mut v, x + 1.0, y + 46.0, w - 2.0, 1.0, k.line)
+    if empty || m.found.is_empty() {
+        let text = if empty { "Type to search across journals & notes" } else if waiting(m, .Found) { "Searching…" } else { "No results for “${m.query.trim()}”" }
+        say(k, mut v, x, y + 71.0, w, text, ty(12.0, 16.0, MED, k.quiet).mid())
+    } else {
+        v.stack("found-at", place_box(x + 1.0, y + 47.0, w - 2.0, mid)) { mut v => v.scroll("found", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w - 2.0, all) { mut v =>
+            let ry: f32 = 0.0
+            for i in 0..m.found.len() {
+                let r = m.found[i]
+                tap(mut v, "hit-${r.note}-${r.id}", "${if r.note { "Note" } else { spoken(r.date) }} ${named(r.title)}", 0.0, ry, w - 2.0, each[i], Skin { bg: if i == 0 { mix(k.surface, k.accent, 0.1) } else { NONE }, hover: mix(k.surface, k.accent, 0.1) }, .Open(r.id, r.note)) { mut v =>
+                    pic(mut v, 16.0, 12.0, 13.0, if r.note { I_NOTEBOOK_PEN } else { I_CALENDAR }, k.quiet)
+                    let cx: f32 = 41.0
+                    let d = ty(12.0, 16.0, MED, k.ink)
+                    if !r.note { say(k, mut v, cx, 10.0, 0.0, spoken(r.date), d); cx += wide(k, mut v, spoken(r.date), d) + 8.0 }
+                    let name = cut(k, mut v, named(r.title), w - 40.0 - cx, d)
+                    say(k, mut v, cx, 10.0, 0.0, name, ty(12.0, 16.0, MED, if r.note { k.ink } else { k.text }))
+                    for n in 0..texts[i].len() { say(k, mut v, 41.0, 28.0 + n.to_f32() * 17.875, 0.0, texts[i][n], t) }
+                    if !r.note { say(k, mut v, 41.0, each[i] - 23.5, 0.0, plural(words_in(r.snippet), "word", "words"), ty(9.0, 13.5, MED, k.quiet)) }
+                    if i == 0 { pic(mut v, w - 30.0, 14.0, 12.0, I_ARROW_RIGHT, k.accent) }
+                }
+                ry += each[i]
+            }
+        } } }
+    }
+    if foot > 0.0 {
+        let fy = y + 47.0 + mid
+        fill(mut v, x + 1.0, fy, w - 2.0, 1.0, k.line)
+        say(k, mut v, x + 17.0, fy + 11.0, 0.0, plural(m.found_total, "result", "results"), q)
+        let open_w = wide(k, mut v, "open", q)
+        let nav_w = wide(k, mut v, "navigate", q)
+        let ox = x + w - 17.0 - open_w
+        say(k, mut v, ox, fy + 11.0, 0.0, "open", q)
+        plate(mut v, ox - 45.0, fy + 8.0, 41.0, 20.0, Skin { bg: k.hover, line: k.line, radius: 4.0 })
+        say(k, mut v, ox - 45.0, fy + 10.0, 41.0, "Enter", ty(10.0, 15.0, MONO5, k.quiet).mid())
+        say(k, mut v, ox - 57.0 - nav_w, fy + 11.0, 0.0, "navigate", q)
+        plate(mut v, ox - 83.0 - nav_w, fy + 8.0, 22.0, 20.0, Skin { bg: k.hover, line: k.line, radius: 4.0 })
+        say(k, mut v, ox - 83.0 - nav_w, fy + 10.0, 22.0, "↑↓", ty(10.0, 15.0, MONO5, k.quiet).mid())
+    }
+}
+
+const SHORT_MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+fn go_to_box(m: Model, k: Kit, mut v: ui.View<Msg>, years: bool) {
+    let (x, y) = ((k.w - 340.0) / 2.0, snap((k.h - 371.0) / 2.0))
+    panel(k, mut v, x, y, 340.0, 371.0, 12.0)
+    pic(mut v, x + 17.0, y + 16.0, 16.0, I_CALENDAR, k.accent)
+    say(k, mut v, x + 41.0, y + 14.0, 0.0, "Go to Date", ty(14.0, 20.0, SEMI, k.ink))
+    v.describe_heading()
+    icon_btn(k, mut v, "goto-close", "Close", x + 301.0, y + 13.0, 22.0, 14.0, I_X, k.quiet, .Hide)
+    fill(mut v, x + 1.0, y + 47.0, 338.0, 1.0, k.line)
+    let caps = ty(10.0, 15.0, BOLD_WIDE, k.quiet)
+    let box = Skin { bg: k.hover, line: k.line, radius: 8.0 }
+    say(k, mut v, x + 17.0, y + 64.0, 0.0, "YEAR", caps)
+    tap(mut v, "year", "Year ${m.pop.year}", x + 17.0, y + 83.0, 306.0, 39.0, box, .Show(if years { .GoTo } else { .Years })) { mut v =>
+        say(k, mut v, 17.0, 9.0, 0.0, "${m.pop.year}", ty(14.0, 21.0, MED, k.ink))
+        drop_arrow(mut v, 306.0, 19.5, k.ink)
+    }
+    if years {
+        panel(k, mut v, x + 17.0, y + 124.0, 306.0, 200.0, 8.0)
+        v.stack("years-at", place_box(x + 18.0, y + 125.0, 304.0, 198.0)) { mut v => v.scroll("years", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, 304.0, 51.0 * 28.0) { mut v =>
+            let top = month_of(m.today).year + 4
+            for i in 0..51u64 { let yr = top - i.to_i64(); tap(mut v, "year-$yr", "$yr", 0.0, i.to_f32() * 28.0, 304.0, 28.0, Skin { bg: if yr == m.pop.year { k.accent } else { k.surface }, hover: k.hover }, .Year(yr)) { mut v => say(k, mut v, 16.0, 4.0, 0.0, "$yr", ty(14.0, 20.0, MED, if yr == m.pop.year { 0xFFFFFF } else { k.ink })) } }
+        } } }
+        return
+    }
+    say(k, mut v, x + 17.0, y + 130.0, 0.0, "MONTH", caps)
+    for i in 0..12u64 {
+        let on = m.pop.month == i.to_i64() + 1
+        let (bx, by) = (x + 17.0 + (i % 4).to_f32() * 77.5, y + 149.0 + (i / 4).to_f32() * 32.0)
+        word_btn(k, mut v, "month-$i", SHORT_MONTHS[i], bx, by, 73.5, 28.0, ty(12.0, 16.0, MED, if on { 0xFFFFFF } else { k.text }), Skin { bg: if on { k.accent } else { k.hover }, radius: 4.0 }, .MonthNo(i.to_i64() + 1))
+    }
+    say(k, mut v, x + 17.0, y + 249.0, 0.0, "DAY (OPTIONAL)", caps)
+    entry(m, k, mut v, .DayNo, "Day of the month", "1", x + 17.0, y + 268.0, 306.0, 38.0, ty(14.0, 20.0, MED, k.ink), box, 12.0)
+    word_btn(k, mut v, "goto-cancel", "Cancel", x + 17.0, y + 322.0, 149.0, 32.0, ty(12.0, 16.0, MED, k.text), Skin { bg: k.hover, radius: 8.0 }, .Hide)
+    word_btn(k, mut v, "goto-go", "Go", x + 174.0, y + 322.0, 149.0, 32.0, ty(12.0, 16.0, MED, 0xFFFFFF), Skin { bg: k.accent, hover: k.accent_hover, radius: 8.0 }, .GoDate)
+}
+
+fn template_box(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let w = std.num.min<f32>(420.0, k.w - 32.0)
+    let templates = m.templates.clone()
+    templates.sort_by({ a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) })
+    let n = m.templates.len().to_f32()
+    let list = std.num.min<f32>(std.num.max<f32>(n * 53.0 + 14.0, 60.0), k.h * 0.7 - 50.0)
+    let h = 51.0 + list
+    let (x, y) = ((k.w - w) / 2.0, snap((k.h - h) / 2.0))
+    panel(k, mut v, x, y, w, h, 8.0)
+    say(k, mut v, x + 17.0, y + 15.0, 0.0, "Templates", ty(14.0, 20.0, SEMI, k.ink))
+    v.describe_heading()
+    tap(mut v, "template-new", "New template from this entry", x + w - 100.0, y + 13.0, 57.0, 24.0, Skin { bg: k.accent, hover: k.accent_hover, radius: 4.0 }, .Prompt(.SaveTemplate)) { mut v => pic(mut v, 8.0, 6.0, 12.0, I_PLUS, 0xFFFFFF); say(k, mut v, 24.0, 4.0, 0.0, "New", ty(12.0, 16.0, MED, 0xFFFFFF)) }
+    icon_btn(k, mut v, "template-close", "Close", x + w - 39.0, y + 14.0, 22.0, 14.0, I_X, k.text, .Hide)
+    fill(mut v, x + 1.0, y + 49.0, w - 2.0, 1.0, k.line)
+    if m.templates.is_empty() { say(k, mut v, x, y + 72.0, w, if waiting(m, .Templates) { "Loading…" } else { "No templates yet." }, ty(12.0, 16.0, MED, k.quiet).mid()) }
+    v.stack("templates-at", place_box(x + 9.0, y + 50.0, w - 18.0, list)) { mut v => v.scroll("templates", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w - 18.0, n * 53.0 + 16.0) { mut v =>
+        for i in 0..templates.len() {
+            let t = templates[i]
+            let ry = 8.0 + i.to_f32() * 53.0
+            tap(mut v, "template-${t.id}", "Use ${t.name}", 0.0, ry, w - 18.0, 51.0, Skin { hover: k.hover, radius: 4.0 }, .NewFrom(t.id)) { mut v =>
+                if t.fixed { pic(mut v, 12.0, 12.5, 11.0, I_LOCK, k.quiet) }
+                say(k, mut v, if t.fixed { 29.0 } else { 12.0 }, 8.0, 0.0, t.name, ty(14.0, 20.0, MED, k.ink))
+                let small = ty(10.0, 15.0, MED, k.quiet)
+                let line = spaced_once(t.text)
+                let s = cut(k, mut v, line, w - 42.0 - if t.fixed { 0.0 } else { 50.0 }, small)
+                say(k, mut v, 12.0, 28.0, 0.0, s, small)
+            }
+            if !t.fixed { icon_btn(k, mut v, "template-drop-${t.id}", "Delete ${t.name}", w - 50.0, ry + 15.5, 20.0, 12.0, I_TRASH_2, k.quiet, .Prompt(.DropTemplate(t.id))) }
+        }
+    } } }
+}
+
+/// The small month under the entry's date.
+fn date_box(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let small = !desk(m)
+    let ew = if m.full { k.w } else { snap(k.w * 0.45) }
+    let x = if small { (k.w - 224.0) / 2.0 } else { k.w - ew + 17.0 }
+    let y: f32 = if small { 56.0 + m.insets.top } else { 35.0 }
+    plate(mut v, x, y, 224.0, 224.0, Skin { bg: k.surface, line: k.line, radius: 8.0, shadow: 32.0, drop: 8.0, shade: 0.18 })
+    mark_panel(k, mut v, x, y, 224.0, 224.0, 8.0)
+    icon_btn(k, mut v, "pop-back", "Previous month", x + 9.0, y + 9.0, 22.0, 14.0, I_CHEVRON_LEFT, k.text, .PopMonth(-1))
+    say(k, mut v, x, y + 12.0, 224.0, m.pop.name(), ty(12.0, 16.0, SEMI, k.ink).mid())
+    icon_btn(k, mut v, "pop-next", "Next month", x + 193.0, y + 9.0, 22.0, 14.0, I_CHEVRON_RIGHT, k.text, .PopMonth(1))
+    let col: f32 = 29.715
+    for i in 0..7u64 { say(k, mut v, x + 9.0 + i.to_f32() * col, y + 37.0, 27.7, SHORT_DAYS[i], ty(10.0, 15.0, MED, k.quiet).mid()) }
+    let first = weekday(m.pop, 1)
+    let chosen = if m.draft is .Some(d) { d.date.clone() } else { m.day.clone() }
+    for i in 0..month_days(m.pop) {
+        let cell = first + i
+        let day = day_text(m.pop, i + 1)
+        let on = day == chosen
+        word_btn(k, mut v, "pop-$day", "${i + 1}", x + 9.0 + (cell % 7).to_f32() * col, y + 56.0 + (cell / 7).to_f32() * 26.5, 27.7, 24.5, ty(11.0, 16.5, MED, if on { 0xFFFFFF } else { k.ink }), Skin { bg: if on { k.accent } else { NONE }, hover: if on { k.accent } else { k.hover }, radius: 4.0 }, if m.draft.is_some() { .SetDate(day) } else { .Day(day) })
+    }
+    word_btn(k, mut v, "pop-today", "Today", x + 9.0, y + 190.5, 206.0, 24.5, ty(11.0, 16.5, MED, k.accent), Skin { hover: k.hover, radius: 4.0 }, .SetDate(m.today.clone()))
+}
+
+/// The entries of a day that has several, under its cell.
+fn day_box(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let held = on_day(m, m.day)
+    let open_all = m.checks.len() >= 2
+    let h = 74.0 + held.len().to_f32() * 28.0 + if open_all { 37.0 } else { 0.0 }
+    let left = side_width(m) + if m.scribble { 280.0 } else { 0.0 }
+    let w = (if m.draft.is_some() { k.w - snap(k.w * 0.45) - 6.0 } else { k.w }) - left - 24.0
+    let col = (w + 1.0) / 7.0
+    let from = grid_start(m.month)
+    let cell = day_gap(from, m.day)
+    let bottom: f32 = 121.5
+    let rows = cells_of(m, k, mut v, col - 1.0)
+    for i in 0..(cell / 7 + 1).to_u64() { if i < rows.len() { bottom += rows[i].1 + 1.0 } }
+    let x = std.num.max<f32>(left + 4.0, left + 11.0 + (cell % 7 + 1).to_f32() * col - 201.0)
+    let y = if bottom + h > k.h { k.h - h - 8.0 } else { bottom - 2.0 }
+    panel(k, mut v, x, y, 200.0, h, 8.0)
+    say(k, mut v, x + 13.0, y + 9.0, 0.0, spoken(m.day), ty(10.0, 15.0, SEMI, k.quiet))
+    let can: u64 = 0
+    for r in held { if !r.locked { can += 1 } }
+    for i in 0..held.len() {
+        let r = held[i]
+        let ry = y + 28.0 + i.to_f32() * 28.0
+        tap(mut v, "held-${r.id}", "Open ${named(r.title)}", x + 9.0, ry, 182.0, 28.0, Skin { hover: k.hover, radius: 4.0 }, .Open(r.id, false)) { mut v =>
+            pic(mut v, 29.0, 8.0, 11.0, if r.locked { I_LOCK } else { I_PENCIL }, k.accent)
+            let t = ty(12.0, 16.0, MED, k.ink)
+            let s = cut(k, mut v, named(r.title), 126.0, t)
+            say(k, mut v, 48.0, 6.0, 0.0, s, t)
+        }
+        if !r.locked && can > 1 { tap(mut v, "check-${r.id}", "Select ${named(r.title)} for merge", x + 13.0, ry + 4.0, 20.0, 20.0, Skin {}, .Check(r.id)) { mut v => tick(k, mut v, 4.0, 4.0, 13.0, m.checks.contains(r.id)) } }
+    }
+    let by = y + 32.0 + held.len().to_f32() * 28.0
+    fill(mut v, x + 9.0, by, 182.0, 1.0, k.line)
+    if open_all {
+        tap(mut v, "merge", "Merge selected (${m.checks.len()})", x + 9.0, by + 5.0, 182.0, 28.0, Skin { hover: k.hover, radius: 4.0 }, .Prompt(.Merge)) { mut v => pic(mut v, 8.0, 8.5, 11.0, I_MERGE, k.accent); say(k, mut v, 27.0, 6.0, 0.0, "Merge selected (${m.checks.len()})", ty(12.0, 16.0, MED, k.accent)) }
+        by += 37.0
+        fill(mut v, x + 9.0, by, 182.0, 1.0, k.line)
+    }
+    tap(mut v, "held-new", "New entry", x + 9.0, by + 5.0, 182.0, 28.0, Skin { hover: k.hover, radius: 4.0 }, .NewOn(m.day.clone())) { mut v => pic(mut v, 8.0, 8.5, 11.0, I_PLUS, k.accent); say(k, mut v, 27.0, 6.0, 0.0, "New entry", ty(12.0, 16.0, MED, k.accent)) }
+}
+
+/// A list of tags or templates to filter by.
+fn names_box(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, list: Vec<Named>, tags: bool) {
+    let n = std.num.min<u64>(list.len(), 14)
+    let h = 41.5 + n.to_f32() * 26.5
+    panel(k, mut v, x, y, w, h, 8.0)
+    let t = ty(11.0, 16.5, MED, k.text)
+    v.stack("names-at", place_box(x + 1.0, y + 5.0, w - 2.0, n.to_f32() * 26.5)) { mut v => v.scroll("names", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w - 2.0, list.len().to_f32() * 26.5) { mut v =>
+        for i in 0..list.len() {
+            let name = if tags { "#${list[i].name}" } else { list[i].name.clone() }
+            let shown = cut(k, mut v, name, w - 26.0, t)
+            tap(mut v, "name-${list[i].id}", name, 0.0, 2.0 + i.to_f32() * 26.5, w - 2.0, 24.5, Skin { hover: k.hover }, if tags { .FilterTag(list[i].id, list[i].name.clone()) } else { .ByTemplate(list[i].id) }) { mut v => say(k, mut v, 12.0, 4.0, 0.0, shown, t) }
+        }
+    } } }
+    fill(mut v, x + 1.0, y + h - 34.5, w - 2.0, 1.0, k.line)
+    tap(mut v, "name-all", "Show all", x + 1.0, y + h - 29.5, w - 2.0, 24.5, Skin { hover: k.hover }, .ClearFilter) { mut v => say(k, mut v, 12.0, 4.0, 0.0, "Show all", ty(11.0, 16.5, MED, k.quiet)) }
+}
+
+/// One picture as large as the window allows.
+fn picture_box(m: Model, k: Kit, mut v: ui.View<Msg>, id: i64) {
+    veil(k, mut v, 0.92, .Hide)
+    let (name, size, note) = ("", 0i64, false)
+    for s in m.media { if s.id == id { name = s.name.clone(); size = s.size } }
+    if m.draft is .Some(d) { for f in d.files { if f.id == id { name = f.name.clone(); size = f.size; note = d.note } } }
+    let u = m.insets.top
+    say(k, mut v, 16.0, u + 21.4, 0.0, name, ty(12.0, 18.0, MED, 0xCCCCCC))
+    let grey = Skin { bg: 0x1A1A1A, hover: 0x333333, radius: 8.0 }
+    // The picture's place among those of its entry.
+    let (entry_id, at_no, of) = (0i64, 1i64, 1i64)
+    for s in m.media { if s.id == id { entry_id = s.entry } }
+    if entry_id != 0 { of = 0; for s in m.media { if s.entry == entry_id && s.kind == "image" { of += 1; if s.id == id { at_no = of } } } }
+    icon_tap(mut v, "zoom-out", "Zoom out", k.w - 213.9, u + 16.0, 28.8, 16.0, I_ZOOM_OUT, 0xFFFFFF, grey, .Later("Zooming"))
+    tap(mut v, "zoom", "Reset zoom", k.w - 179.1, u + 12.0, 56.8, 36.8, grey, .Later("Zooming")) { mut v => say(k, mut v, 0.0, 6.4, 56.8, "100%", ty(16.0, 24.0, MED, 0xFFFFFF).mid()) }
+    icon_tap(mut v, "zoom-in", "Zoom in", k.w - 116.3, u + 16.0, 28.8, 16.0, I_ZOOM_IN, 0xFFFFFF, grey, .Later("Zooming"))
+    icon_tap(mut v, "picture-open", "Download", k.w - 81.6, u + 16.0, 28.8, 16.0, I_DOWNLOAD, 0xFFFFFF, grey, .OpenFile(id))
+    icon_tap(mut v, "picture-close", "Close viewer", k.w - 46.8, u + 15.0, 30.8, 18.0, I_X, 0xFFFFFF, grey, .Hide)
+    let (w, h) = (std.num.min<f32>(k.w - 32.0, 900.0), k.h - 140.0)
+    let slot = FILE_SLOT + id.to_u32() * 2 + if note { 1 } else { 0 }
+    let side = std.num.min<f32>(w, h)
+    if m.native {
+        if m.pictures.lookup(LARGE_SLOT + slot) is .Some(image) && m.large_w > 0.0 {
+            let fit = std.num.min<f32>(k.w / m.large_w, (k.h - 140.0 - u) / m.large_h)
+            let (pw, ph) = (m.large_w * fit, m.large_h * fit)
+            at(mut v, (k.w - pw) / 2.0, u + 70.0 + (k.h - 140.0 - u - ph) / 2.0, pw, ph) { mut v => v.image("large", ui.Size { w: pw, h: ph }, image) }
+        } else { picture(m, k, mut v, id, note, (k.w - side) / 2.0, (k.h - side) / 2.0, side, side, 0.0) }
+    }
+    else { at(mut v, (k.w - w) / 2.0, 70.0, w, h) { mut v => v.surface("large", LARGE_SLOT + slot, .Fill, .Fill) } }
+    let dim = ty(11.0, 16.5, MED, 0x999999)
+    let bits: [(str, Type); 5] = [("$at_no / $of", ty(11.0, 16.5, MED, 0xCCCCCC)), ("·", dim), ("Image", dim), ("·", dim), (size_text(size), dim)]
+    let all: f32 = 32.0
+    for b in bits { all += wide(k, mut v, b.0, b.1) }
+    let bx = (k.w - all) / 2.0
+    for b in bits { say(k, mut v, bx, k.h - 28.5, 0.0, b.0, b.1); bx += wide(k, mut v, b.0, b.1) + 8.0 }
+}

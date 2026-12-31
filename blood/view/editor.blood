@@ -1,0 +1,213 @@
+/// The entry editor: its date and title, the formatting bar, the text, tags, and the row of tools.
+namespace lifelogr.view
+
+const TOOLS: [(str, Icon, f32, Option<Mark>); 21] = [
+    ("Undo", I_UNDO_2, 173.0, .Some(.Undo)), ("Redo", I_REDO_2, 196.0, .Some(.Redo)), ("Bold", I_BOLD, 226.0, .Some(.Bold)), ("Italic", I_ITALIC, 249.0, .Some(.Italic)), ("Strikethrough", I_STRIKETHROUGH, 272.0, .Some(.Strike))
+    ("Inline code", I_CODE, 295.0, .Some(.Code)), ("Code block", I_TYPE, 318.0, .Some(.Block)), ("Link", I_LINK, 348.0, .Some(.Link)), ("Image", I_IMAGE, 371.0, .None), ("Insert Emoji", I_SMILE, 401.0, .None), ("Focus Mode", I_FOCUS, 424.0, .None), ("Typewriter Mode", I_PANELS_TOP_LEFT, 447.0, .None)
+    ("Heading 1", I_HEADING_1, 6.0, .Some(.H1)), ("Heading 2", I_HEADING_2, 29.0, .Some(.H2)), ("Heading 3", I_HEADING_3, 52.0, .Some(.H3))
+    ("Bullet list", I_LIST, 128.0, .Some(.Bullet)), ("Numbered list", I_LIST_ORDERED, 151.0, .Some(.Numbers)), ("Checklist", I_SQUARE_CHECK_BIG, 174.0, .Some(.Check)), ("Blockquote", I_QUOTE, 197.0, .Some(.Quote)), ("Highlight", I_HIGHLIGHTER, 220.0, .Some(.Highlight)), ("Horizontal rule", I_PILCROW, 98.0, .Some(.Rule))
+]
+
+fn words_in(s: str) -> i64 { let n: i64 = 0; for w in s.replace("\n", " ").split(" ") { if !w.trim().is_empty() { n += 1 } }; n }
+
+/// The formatting bar. Returns its height.
+fn toolbar(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32) -> f32 {
+    let quiet = ty(10.0, 15.0, MED, k.quiet)
+    tap(mut v, "tools", "Formatting", x, y, w, 19.0, Skin { hover: k.hover }, .Tools) { mut v =>
+        pic(mut v, 8.0, 4.5, 10.0, if m.tools { I_CHEVRON_UP } else { I_CHEVRON_DOWN }, k.quiet)
+        say(k, mut v, 22.0, 2.0, 0.0, "Formatting", quiet)
+    }
+    if !m.tools { return 19.0 }
+    select(k, mut v, "font-family", "Font family: system", x + 6.0, y + 21.0, 101.0, 23.0, 11.0, "System", .Later("Choosing another font"))
+    select(k, mut v, "font-size", "Font size: ${m.font}px", x + 109.0, y + 21.0, 55.0, 23.0, 11.0, "${m.font}px", .Set("font_size", "${if m.font >= 24 { 12 } else { m.font + 1 }}"))
+    for bar in [168.0f32, 221.0f32, 343.0f32, 396.0f32] { fill(mut v, x + bar, y + 24.5, 1.0, 16.0, k.line) }
+    fill(mut v, x + 123.0, y + 50.5, 1.0, 16.0, k.line)
+    for i in 0..TOOLS.len() {
+        let (name, icon, dx, mark) = TOOLS[i]
+        let row: f32 = if i < 12 { 22.0 } else { 48.0 }
+        let off = i == 0 && m.past.is_empty() || i == 1 && m.ahead.is_empty()
+        let msg: Msg = if mark is .Some(what) { .Format(what) } else { .Later(name.clone()) }
+        icon_btn(k, mut v, "tool-$i", name, x + dx, y + row, 21.0, 13.0, icon, if off { mix(k.editor, k.text, 0.3) } else { k.text }, msg)
+    }
+    icon_btn(k, mut v, "tool-find", "Find and replace", x + w - 27.0, y + 22.0, 21.0, 13.0, I_SEARCH, k.text, .Later("Find and replace"))
+    71.0
+}
+
+/// A drop-down box, drawn like the browser's own.
+fn select(k: Kit, mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, w: f32, h: f32, size: f32, value: str, move msg: Msg) {
+    tap(mut v, key, label, x, y, w, h, Skin { bg: k.surface, line: k.line, radius: 4.0 }, msg) { mut v =>
+        let shown = cut(k, mut v, value, w - 26.0, ty(size, size * 1.5, MED, k.ink))
+        say(k, mut v, 8.0, (h - size * 1.5) / 2.0, 0.0, shown, ty(size, size * 1.5, MED, k.ink))
+        drop_arrow(mut v, w, h / 2.0, k.ink)
+    }
+}
+
+/// Pictures and papers on an item, in a strip `w` wide. Returns its height.
+fn files_strip(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft, x: f32, y: f32, w: f32, back: u32) -> f32 {
+    if d.files.is_empty() { return 0.0 }
+    let docs: Vec<FileRow> = []
+    let pics: Vec<FileRow> = []
+    for f in d.files { if f.kind == "image" || f.kind == "video" || f.kind == "audio" || is_picture(f.name) { pics.push(f.clone()) } else { docs.push(f.clone()) } }
+    let top = y
+    if !docs.is_empty() {
+        for i in 0..docs.len() { icon_tap(mut v, "file-${docs[i].id}", docs[i].name, x + i.to_f32() * 42.0, top, 36.0, 18.0, I_FILE_TEXT, mix(k.hover, k.accent, 0.7), Skin { bg: k.hover, line: mix(back, k.line, 0.6), radius: 8.0 }, .OpenFile(docs[i].id)) }
+        top += 36.0 + if pics.is_empty() { 0.0 } else { 6.0 }
+    }
+    if !pics.is_empty() {
+        let cols: u64 = if desk(m) { 4 } else { 3 }
+        let side = (w - 6.0 * (cols - 1).to_f32()) / cols.to_f32()
+        for i in 0..pics.len() {
+            let f = pics[i]
+            let (px, py) = (x + (i % cols).to_f32() * (side + 6.0), top + (i / cols).to_f32() * (side + 6.0))
+            tap(mut v, "file-${f.id}", f.name, px, py, side, side, Skin { bg: k.hover, line: mix(back, k.line, 0.6), radius: 8.0, clip: true }, .Show(.Picture(f.id))) { mut v =>
+                if f.kind == "image" || is_picture(f.name) { picture(m, k, mut v, f.id, d.note, 1.0, 1.0, side - 2.0, side - 2.0, 7.0) } else { pic(mut v, side / 2.0 - 8.0, side / 2.0 - 8.0, 16.0, if f.kind == "audio" { I_MIC } else { I_PLAY }, k.accent) }
+            }
+            icon_tap(mut v, "drop-${f.id}", "Remove ${f.name}", px + side - 24.0, py + 4.0, 20.0, 12.0, I_TRASH_2, 0xFFFFFF, Skin { bg: 0x303030, hover: k.danger, radius: 10.0 }, .Prompt(.DropFile(f.id)))
+        }
+        let rows = (pics.len() + cols - 1) / cols
+        top += rows.to_f32() * (side + 6.0) - 6.0
+    }
+    top - y
+}
+
+/// One stored picture. The browser lays a real image over the box; a phone paints it.
+fn picture(m: Model, k: Kit, mut v: ui.View<Msg>, id: i64, note: bool, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    let slot = FILE_SLOT + id.to_u32() * 2 + if note { 1 } else { 0 }
+    let style = v.style(ui.Style { radius, clip_children: true })
+    at(mut v, x, y, w, h) { mut v =>
+        if m.native { if m.pictures.lookup(slot + if radius > w * 0.45 { CIRCLE_SLOT } else if radius > w * 0.12 { CARD_SLOT } else { 0 }) is .Some(image) { v.image_styled("picture", ui.Size { w, h }, image, style) } }
+        else { v.surface_styled("picture-$slot", slot, .Fill, .Fill, style) }
+    }
+    let _ = k
+}
+
+/// Colours for a shell's own text boxes.
+pub fn text_rgb(m: Model) -> u32 { if dark(m) { 0xF4F4F5 } else { 0x09090B } }
+pub fn caret_rgb(_m: Model) -> u32 { 0x6366F1 }
+
+pub fn is_picture(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    for end in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"] { if low.ends_with(end) { return true } }
+    false
+}
+
+/// The chips of the entry's tags and the box for another. Returns where the row ends.
+fn tag_row(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft, x: f32, y: f32, w: f32, back: u32) {
+    let cx = x
+    let t = ty(11.0, 16.5, MED, k.accent)
+    for g in d.tags {
+        let n = wide(k, mut v, "#${g.name}", t)
+        if cx + n + 30.0 > x + w - 100.0 { break }
+        plate(mut v, cx, y, n + 30.0, 20.5, Skin { bg: mix(back, k.accent, 0.15), radius: 10.0 })
+        tap(mut v, "tagged-${g.id}", "Show entries tagged ${g.name}", cx, y, n + 12.0, 20.5, Skin {}, .FilterTag(g.id, g.name.clone())) { mut v => say(k, mut v, 8.0, 2.0, 0.0, "#${g.name}", t) }
+        tap(mut v, "untag-${g.id}", "Remove tag ${g.name}", cx + n + 11.0, y, 16.0, 20.5, Skin {}, .Tag(g.id, g.name.clone())) { mut v => pic(mut v, 1.0, 5.25, 10.0, I_X, k.accent) }
+        cx += n + 36.0
+    }
+    entry(m, k, mut v, .Tag, "Add tag", "+ tag", cx, y, 96.0, 20.5, ty(11.0, 16.5, MED, k.ink), Skin { bg: k.hover, radius: 10.0 }, 8.0)
+}
+
+fn entry_editor(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft, x: f32, w: f32) {
+    fill(mut v, x, 0.0, w, k.h, k.editor)
+    fill(mut v, x, 0.0, 1.0, k.h, k.line)
+    let (l, r) = (x + 1.0, x + w)
+    let quiet = ty(12.0, 16.0, MED, k.quiet)
+    icon_btn(k, mut v, "pick-date", "Pick a date", l + 16.0, 8.0, 23.0, 15.0, I_CALENDAR_DAYS, k.text, .Show(.Dates))
+    entry(m, k, mut v, .Date, "Entry date", "dd-mm-yyyy", l + 43.0, 8.5, 92.0, 22.0, ty(12.0, 16.0, SEMI, k.ink), Skin { bg: k.editor, radius: 4.0 }, 7.0)
+    say(k, mut v, l + 139.0, 11.5, 0.0, day_name(d.date), quiet)
+    let bx = r - 39.0
+    icon_btn(k, mut v, "close", "Close editor", bx, 8.0, 23.0, 15.0, I_X, k.text, .Back)
+    icon_btn(k, mut v, "full", if m.full { "Leave fullscreen" } else { "Fullscreen" }, bx - 29.0, 8.0, 23.0, 15.0, if m.full { I_MINIMIZE_2 } else { I_MAXIMIZE_2 }, k.text, .Full)
+    if d.id != 0 { icon_btn(k, mut v, "delete", "Delete entry", bx - 58.0, 8.0, 23.0, 15.0, I_TRASH_2, k.text, .Prompt(.DropItem)) }
+    icon_btn(k, mut v, "new", "New entry", bx - if d.id != 0 { 87.0 } else { 58.0 }, 8.0, 23.0, 15.0, I_PLUS, k.accent, .New)
+    entry(m, k, mut v, .Title, "Entry title", "Untitled", l + 16.0, 33.0, w - 33.0, 28.0, ty(20.0, 28.0, SEMI, k.ink), Skin { bg: k.editor }, 0.0)
+    let head: f32 = 70.0
+    if d.id == 0 && d.body.trim().is_empty() && !d.locked {
+        head = 97.25
+        let t = ty(11.0, 16.5, MED, k.text)
+        tap(mut v, "from-template", "Start from a template", l + 16.0, 65.0, 34.0 + wide(k, mut v, "Start from a template", t), 22.5, Skin { line: k.line, hover: k.hover, radius: 11.0 }, .Show(.Templates)) { mut v =>
+            pic(mut v, 9.0, 5.25, 12.0, I_LAYOUT_TEMPLATE, k.text)
+            say(k, mut v, 25.0, 3.0, 0.0, "Start from a template", t)
+        }
+    }
+    fill(mut v, l, head - 1.0, w - 1.0, 1.0, k.line)
+    let bar = if d.locked || m.preview { 0.0 } else { toolbar(m, k, mut v, l, head, w - 1.0) + 1.0 }
+    if bar > 0.0 { fill(mut v, l, head + bar - 1.0, w - 1.0, 1.0, k.line) }
+    let top = head + bar
+    let saved = !m.dirty && d.id != 0
+    // The rows at the bottom, measured up from the edge of the window.
+    let row: f32 = if d.id != 0 && !d.locked { 60.0 } else { 53.0 }
+    let foot = k.h - row
+    let tag_h: f32 = if d.locked { 0.0 } else { 29.5 }
+    let strip = if d.locked || d.files.is_empty() { 0.0 } else { strip_height(m, d, w - 25.0) + 9.0 }
+    let end = foot - tag_h - strip
+    if strip > 0.0 {
+        fill(mut v, l, end, w - 1.0, 1.0, k.line)
+        let _ = files_strip(m, k, mut v, d, l + 12.0, end + 9.0, w - 25.0, k.editor)
+    }
+    if !d.locked {
+        fill(mut v, l, foot - tag_h, w - 1.0, 1.0, k.line)
+        tag_row(m, k, mut v, d, l + 12.0, foot - tag_h + 9.0, w - 25.0, k.editor)
+    }
+    if d.locked { locked_page(k, mut v, d, l, top, w - 1.0, end - top, m.font.to_f32()) }
+    else if m.preview { reading(k, mut v, d.body, l, top, w - 1.0, end - top, 16.0, 16.0, m.font.to_f32()) }
+    else { at(mut v, l, top, w - 1.0, end - top) { mut v => v.surface("body", BODY_SLOT, .Fill, .Fill) } }
+    // Words written, and whether they are safe.
+    fill(mut v, l, foot, w - 1.0, 1.0, k.line)
+    let small = ty(10.0, 15.0, MED, k.quiet)
+    let n = words_in(d.body)
+    pic(mut v, l + 12.0, foot + 5.5, 10.0, I_TEXT_ALIGN_START, k.quiet)
+    say(k, mut v, l + 24.0, foot + 3.0, 0.0, plural(n, "word", "words"), small)
+    let (state, mark) = if m.dirty && waiting(m, .Save) { ("Saving…", I_PENCIL) } else if saved { ("All changes saved", I_CHECK) } else if d.id == 0 { ("Unsaved draft", I_PENCIL) } else { ("Unsaved changes", I_PENCIL) }
+    let faded = ty(10.0, 15.0, MED, mix(k.editor, k.quiet, 0.7))
+    let sw = wide(k, mut v, state, faded)
+    pic(mut v, r - 12.0 - sw - 14.0, foot + 5.5, 10.0, mark, faded.color)
+    say(k, mut v, r - 12.0 - sw, foot + 3.0, 0.0, state, faded)
+    v.describe_live_polite()
+    let ty0 = if d.id != 0 && !d.locked { foot + 29.5 } else { foot + 26.0 }
+    let lit = mix(k.editor, k.accent, 0.2)
+    let on = Skin { bg: lit, radius: 4.0 }
+    let off = Skin { hover: k.hover, radius: 4.0 }
+    let cx = l + 12.0
+    if !d.locked {
+        tap(mut v, "write", "Edit mode", cx, ty0, 29.0, 21.0, if m.preview { off } else { on }, .Reading) { mut v => pic(mut v, 8.0, 4.0, 13.0, I_PEN_LINE, if m.preview { k.text } else { k.accent }) }
+        tap(mut v, "preview", "Preview mode", cx + 35.0, ty0, 29.0, 21.0, if m.preview { on } else { off }, .Preview) { mut v => pic(mut v, 8.0, 4.0, 13.0, I_EYE, if m.preview { k.accent } else { k.text }) }
+        let count = d.tags.len()
+        let tw = if count > 0 { 33.0 + wide(k, mut v, "$count", ty(9.0, 13.5, MED, k.accent)) } else { 29.0 }
+        tap(mut v, "tags", "Tags, $count on this entry", cx + 70.0, ty0, tw, 21.0, if count > 0 { on } else { off }, .Later("Suggesting tags")) { mut v =>
+            pic(mut v, 8.0, 4.0, 13.0, I_TAG, if count > 0 { k.accent } else { k.text })
+            if count > 0 { say(k, mut v, 25.0, 3.75, 0.0, "$count", ty(9.0, 13.5, MED, k.accent)) }
+        }
+        cx += 76.0 + tw
+        icon_btn(k, mut v, "template", "Use template", cx, ty0, 21.0, 13.0, I_LAYOUT_TEMPLATE, k.text, .Show(.Templates))
+        fill(mut v, cx + 29.0, ty0 + 2.5, 1.0, 16.0, k.line)
+        icon_btn(k, mut v, "ai", "AI Smart Actions", cx + 38.0, ty0, 21.0, 13.0, I_SPARKLES, k.text, .Later("The writing assistant"))
+        icon_btn(k, mut v, "attach", "Attach files", cx + 65.0, ty0, 21.0, 13.0, I_PAPERCLIP, k.text, .AddFile)
+        icon_btn(k, mut v, "photo", "Take photo", cx + 92.0, ty0, 21.0, 13.0, I_CAMERA, k.text, .Later("Taking a photo"))
+        cx += 119.0
+    }
+    if d.id != 0 {
+        icon_btn(k, mut v, "lock", if d.locked { "Decrypt entry" } else { "Encrypt entry" }, cx, ty0 - 3.5, 28.0, 16.0, if d.locked { I_LOCK } else { I_LOCK_OPEN }, k.text, .Prompt(if d.locked { .Unlock } else { .Lock }))
+        cx += 34.0
+    }
+    if !d.locked { icon_btn(k, mut v, "voice", "Record voice memo", cx, ty0, 21.0, 13.0, I_MIC, if d.id == 0 { mix(k.editor, k.text, 0.5) } else { k.text }, .Later("Recording a voice memo")) }
+}
+
+fn strip_height(m: Model, d: Draft, w: f32) -> f32 {
+    let (docs, pics) = (0u64, 0u64)
+    for f in d.files { if f.kind == "image" || f.kind == "video" || f.kind == "audio" || is_picture(f.name) { pics += 1 } else { docs += 1 } }
+    let cols: u64 = if desk(m) { 4 } else { 3 }
+    let side = (w - 6.0 * (cols - 1).to_f32()) / cols.to_f32()
+    let h: f32 = if docs > 0 { 36.0 } else { 0.0 }
+    if pics > 0 { h += (if docs > 0 { 6.0 } else { 0.0 }) + ((pics + cols - 1) / cols).to_f32() * (side + 6.0) - 6.0 }
+    h
+}
+
+/// What a locked item shows instead of its text.
+fn locked_page(k: Kit, mut v: ui.View<Msg>, d: Draft, x: f32, y: f32, w: f32, h: f32, size: f32) {
+    if d.peek is .Some(text) { reading(k, mut v, text, x, y, w, h, 16.0, 16.0, size); return }
+    let mid = y + h / 2.0 - 60.0
+    pic(mut v, x + w / 2.0 - 14.0, mid, 28.0, I_LOCK, k.quiet)
+    say(k, mut v, x, mid + 40.0, w, "This text is locked", ty(14.0, 20.0, SEMI, k.ink).mid())
+    say(k, mut v, x, mid + 64.0, w, "Type its passphrase to read it.", ty(12.0, 16.0, MED, k.quiet).mid())
+    word_btn(k, mut v, "read-locked", "Read it", x + w / 2.0 - 40.0, mid + 92.0, 80.0, 28.0, ty(12.0, 16.0, MED, 0xFFFFFF), Skin { bg: k.accent, hover: k.accent_hover, radius: 6.0 }, .Prompt(.Read))
+}

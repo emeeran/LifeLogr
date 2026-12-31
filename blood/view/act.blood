@@ -1,0 +1,701 @@
+/// What every button does and what every answer changes.
+namespace lifelogr.view
+
+fn save(mut m: Model) {
+    let .Some(d) = m.draft.clone() else { return }
+    if !m.dirty || m.conflict || waiting(m, .Save) { return }
+    let base = if d.version.is_empty() { "" } else { ",\"base_version\":${js(d.version)}" }
+    // Locked text cannot be edited, so it is not sent.
+    let text = if d.locked { "" } else { ",\"body\":${js(d.body)}" }
+    let _ = if d.page != 0 {
+        ask(mut m, .Save, "notes_pages_update", "{\"noteId\":${d.id},\"pageId\":${d.page},\"payload\":{\"title\":${js_opt(d.title)}$text$base}}")
+    } else if d.note {
+        let home = if d.folder > 0 { ",\"folder_id\":${d.folder}" } else if d.id != 0 { ",\"clear_folder\":true" } else { "" }
+        let fields = "\"title\":${js_opt(d.title)}$text$home,\"is_pinned\":${d.pinned},\"color\":${js_opt(d.color)}"
+        if d.id == 0 { ask(mut m, .Save, "notes_create", "{\"payload\":{$fields,\"key\":${js(d.key)}}}") }
+        else { ask(mut m, .Save, "notes_update", "{\"id\":${d.id},\"payload\":{$fields$base}}") }
+    } else {
+        let mood = if d.locked { "" } else { ",\"mood\":${js_opt(d.mood)}" }
+        let ids = std.text.join(d.tags.map({ t => "${t.id}" }), ",")
+        let fields = "\"entry_date\":${js(d.date)},\"title\":${js_opt(d.title)}$text$mood,\"tag_ids\":[$ids]"
+        if d.id == 0 {
+            let from = if d.template != 0 { ",\"template_id\":${d.template}" } else { "" }
+            ask(mut m, .Save, "entries_create", "{\"payload\":{$fields$from,\"key\":${js(d.key)}}}")
+        } else { ask(mut m, .Save, "entries_update", "{\"id\":${d.id},\"payload\":{$fields$base}}") }
+    }
+}
+
+/// Keeps an unfinished new entry in case the window closes before it is saved.
+fn keep_draft(mut m: Model) {
+    let .Some(d) = m.draft.clone() else { return }
+    if d.id != 0 || d.note || m.kept_edit == m.edit { return }
+    m.kept_edit = m.edit
+    let _ = ask(mut m, .Quiet, "drafts_save", "{\"payload\":{\"title\":${js_opt(d.title)},\"body\":${js(d.body)}}}")
+}
+
+fn forget_draft(mut m: Model) { let _ = ask(mut m, .Quiet, "drafts_save", "{\"payload\":{\"title\":null,\"body\":\"\"}}") }
+
+/// The shell calls this after a pause in typing, and with `leaving` when the app goes to the background.
+pub fn idle(mut m: Model, leaving: bool) {
+    let .Some(d) = m.draft.clone() else { return }
+    if leaving && d.peek.is_some() { apply(mut m, .HideText) }
+    if !m.dirty { return }
+    if m.past.is_empty() || m.past[m.past.len() - 1] != d.body { m.past.push(d.body.clone()); if m.past.len() > 60 { try { let _ = m.past.remove(0)? } catch { std.NotFound { .. } => m.past = [] } } }
+    // An empty new page is not worth an entry.
+    if d.id == 0 && d.title.trim().is_empty() && d.body.trim().is_empty() { return }
+    save(mut m)
+}
+
+/// Reads an item's files and, for a note, what links to it.
+fn load_extras(mut m: Model) {
+    let .Some(d) = m.draft.clone() else { return }
+    if d.id == 0 { return }
+    let _ = ask(mut m, .Files, "${kind(d.note)}_files", "{\"id\":${d.id}}", d.id)
+    if d.note { let _ = ask(mut m, .Links, "notes_backlinks", "{\"id\":${d.id}}", d.id) }
+}
+
+/// Fetches the open item again, at note page `page`.
+fn reopen(mut m: Model, page: i64) {
+    let .Some(d) = m.draft.clone() else { return }
+    let _ = ask(mut m, .Reload, "${kind(d.note)}_get", "{\"id\":${d.id}}", page)
+}
+
+/// Shows page `page` of a note from its full record.
+fn turn_to(mut d: Draft, v: std.json.Value, page: i64) {
+    let .Some(list) = v.get_view("pages") else { return }
+    for i in 0..list.len() {
+        let .Some(p) = list.at_view(i) else { continue }
+        if int_of(p, "id") == page {
+            d.page = page
+            d.title = text_of(p, "title")
+            d.body = text_of(p, "body")
+            d.version = text_of(p, "version")
+        }
+    }
+}
+
+fn failed(mut m: Model, done: Pending, v: std.json.Value) {
+    let why = text_of(v, "detail")
+    if done.why is .Import | .Peek | .Relock | .Attach { m.busy = "" }
+    if done.why is .Save {
+        m.after = .None
+        if m.doc == done.doc { keep_draft(mut m) }
+        if m.doc == done.doc && int_of(v, "status") == 412 { m.conflict = true; m.notice = ""; return }
+    }
+    if done.why is .Links | .Quiet { if why.is_empty() { return } }
+    m.notice = if why.is_empty() { "That did not work. Your text is still here." } else { why }
+}
+
+fn plural(n: i64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+fn imported(v: std.json.Value) -> str {
+    let parts: Vec<str> = []
+    for (key, one, many) in [("entries", "entry", "entries"), ("notes", "note", "notes"), ("notebooks", "notebook", "notebooks"), ("tags", "tag", "tags"), ("templates", "template", "templates"), ("files", "file", "files")] {
+        let n = int_of(v, key)
+        if n > 0 { parts.push(plural(n, one, many)) }
+    }
+    let out = if parts.is_empty() { "Nothing new to import." } else { "Imported ${std.text.join(parts, ", ")}." }
+    let here = int_of(v, "already_here")
+    if here > 0 { out = "$out ${plural(here, "item was", "items were")} already here and left as they are." }
+    let gone = int_of(v, "missing_files")
+    if gone > 0 { out = "$out ${plural(gone, "attached file was", "attached files were")} missing from the old journal." }
+    out
+}
+
+/// Applies the answer to request `tag`. Unknown tags are ignored.
+pub fn reply(mut m: Model, tag: u64, ok: bool, body: str) {
+    let .Some(at) = m.pending.find_index({ p => p.tag == tag }) else { return }
+    let done = m.pending[at]
+    m.pending.retain({ p => p.tag != tag })
+    let readable = true
+    // A delete answers with no body. Anything else must be readable to count as done.
+    let v = std.json.Value.parse(body) catch { std.json.Bad => { readable = false; std.json.Value.from_i64(0) } }
+    let bare = done.why is .Remove | .Quiet | .Turn | .Refresh | .Relock | .Reload
+    if ok && (!readable && !bare || done.why is .Save && int_of(v, "id") <= 0) {
+        m.busy = ""
+        m.after = .None
+        m.notice = "The answer could not be read. Your text is still here."
+        return
+    }
+    if !ok { failed(mut m, done, v); return }
+    let same = m.doc == done.doc
+    match done.why {
+        .List => {
+            // Only the newest list request may paint; older answers arrive late while typing.
+            if done.tag != m.list_tag { return }
+            let .Some(items) = v.get_view("items") else { return }
+            let rows = row_list(items, listing_notes(m))
+            let grown = !rows.is_empty()
+            if done.id == 0 || m.place is .Timeline && desk(m) { m.rows = move rows } else { for r in rows { m.rows.push(r.clone()) } }
+            m.total = int_of(v, "total")
+            m.loaded = true
+            // The desktop opens the first note, so the page is never empty.
+            if m.place is .Notes && desk(m) && m.draft.is_none() && !m.rows.is_empty() && m.find.is_empty() && !m.greeted {
+                m.greeted = true
+                let first = sorted_notes(m)[0].id
+                apply(mut m, .Open(first, true))
+            }
+            // The notebook tree shows every note.
+            if m.place is .Notes && m.find.is_empty() && grown && m.rows.len().to_i64() < m.total { let n = m.rows.len().to_i64(); fetch(mut m, n) }
+        }
+        .Found => {
+            if done.tag != m.found_tag { return }
+            let .Some(items) = v.get_view("items") else { return }
+            m.found = row_list(items, false)
+            m.found_total = int_of(v, "total")
+        }
+        .Media => {
+            let .Some(items) = v.get_view("items") else { return }
+            m.media = []
+            for i in 0..items.len() { if items.at_view(i) is .Some(f) {
+                m.media.push(Shot { id: int_of(f, "id"), entry: int_of(f, "entry_id"), date: text_of(f, "entry_date"), title: text_of(f, "entry_title"), name: text_of(f, "filename"), kind: text_of(f, "media_type"), size: int_of(f, "file_size") })
+            } }
+        }
+        .Gone => {
+            let .Some(items) = v.get_view("items") else { return }
+            let note = done.id == 1
+            m.gone.retain({ x => x.note != note })
+            for x in row_list(items, note) { m.gone.push(x.clone()) }
+        }
+        .Open => {
+            // Typing, or opening something else, since the click wins over this answer.
+            if m.dirty || !same || waiting(m, .Open) { return }
+            let fresh = draft_of(v, done.id == 1)
+            if m.place is .Journal && desk(m) && month_of(fresh.date) != m.month { m.month = month_of(fresh.date); let w = m.month; month_wanted(mut m, w) }
+            show(mut m, .Some(move fresh))
+            // A phone opens an entry to read; the pencil turns it into an editor.
+            m.look = !desk(m) && done.id != 1
+            load_extras(mut m)
+        }
+        .Reload => {
+            if !same || m.dirty { return }
+            let .Some(d) = m.draft.clone() else { return }
+            let fresh = draft_of(v, d.note)
+            turn_to(mut fresh, v, done.id)
+            let (preview, full) = (m.preview, m.full)
+            show(mut m, .Some(move fresh))
+            m.preview = preview
+            m.full = full
+            load_extras(mut m)
+        }
+        .Save => saved(mut m, done, v)
+        .Remove => {
+            if same { show(mut m, .None) }
+            m.undo = done.id.abs()
+            m.undo_note = done.id < 0
+            refresh(mut m)
+        }
+        .Restore => { m.undo = 0; refresh(mut m) }
+        .Calendar => {
+            let w = Month { year: (done.id - 1) / 12, month: (done.id - 1) % 12 + 1 }
+            m.days.retain({ x => month_of(x.date) != w })
+            for x in row_list(v, false) { m.days.push(x.clone()) }
+        }
+        .Memories => m.memories = row_list(v, false)
+        .Tags => { m.tags = named_list(v, "name", "note_count", "entry_count", "") }
+        .Folders => m.folders = named_list(v, "name", "parent_id", "note_count", "")
+        .Templates => m.templates = named_list(v, "name", "", "", "body")
+        .Settings => { m.theme = text_of(v, "theme"); m.font = std.num.max<i64>(number(text_of(v, "font_size")), 10); m.week_start = text_of(v, "week_start"); m.thin = text_of(v, "sidebar") == "closed" }
+        .Draft => {
+            let (title, text) = (text_of(v, "title"), text_of(v, "body"))
+            let idle_page = if m.draft is .Some(d) { d.id == 0 && !m.dirty } else { true }
+            if idle_page && !(title.trim().is_empty() && text.trim().is_empty()) { m.kept = .Some(Draft { title, body: text }) }
+        }
+        .Files => if same { if m.draft.clone() is .Some(d) {
+            d.files = []
+            for i in 0..v.len() { if v.at_view(i) is .Some(f) { d.files.push(FileRow { id: int_of(f, "id"), name: text_of(f, "filename"), kind: text_of(f, "media_type"), size: int_of(f, "file_size") }) } }
+            m.draft = .Some(move d)
+        } }
+        .Links => if same { if m.draft.clone() is .Some(d) { d.links = row_list(v, true); m.draft = .Some(move d) } }
+        .Attach => { m.busy = ""; if same { load_extras(mut m) } }
+        .Peek => {
+            m.busy = ""
+            if !same { return }
+            if m.draft.clone() is .Some(d) {
+                let out = text_of(v, "body")
+                for p in part(v, "pages", "", "", "body") { out = "$out\n\n${p.text}" }
+                d.peek = .Some(out)
+                d.mood = text_of(v, "mood")
+                m.draft = .Some(move d)
+            }
+        }
+        .Relock => { m.busy = ""; if same { reopen(mut m, 0) }; refresh(mut m) }
+        .Import => { m.busy = ""; m.notice = imported(v); refresh(mut m) }
+        .Picked => {
+            let path = v.as_str() ?? ""
+            if !path.is_empty() { bring_in(mut m, path) }
+        }
+        .Health => {
+            let bad = v.get_view("summary") is .Some(s) && int_of(s, "error") + int_of(s, "warn") > 0
+            m.health = if bad { "The check found a problem in your journal. Keep a copy of your data before changing anything." } else { "Your journal is healthy." }
+            m.checks_run = if v.get_view("checks") is .Some(list) { named_list(list, "label", "", "", "detail") } else { [] }
+            if v.get_view("checks") is .Some(list) { for i in 0..m.checks_run.len() { if list.at_view(i) is .Some(c) { m.checks_run[i].color = text_of(c, "status") } } }
+            m.db_size = int_of(v, "db_size")
+            m.db_file = text_of(v, "file")
+            m.count = int_of(v, "entries")
+        }
+        .Merge => { show(mut m, .Some(draft_of(v, false))); load_extras(mut m); refresh(mut m) }
+        .Tagged => {
+            // A tag made from the entry's own screen goes straight onto it.
+            if same { apply(mut m, .Tag(int_of(v, "id"), text_of(v, "name"))) }
+            let _ = ask(mut m, .Tags, "tags_list", "{}")
+        }
+        // A page was added (its id comes back) or deleted (nothing does).
+        .Turn => if same { reopen(mut m, int_of(v, "id")) }
+        .Refresh => refresh(mut m)
+        .Quiet => ()
+    }
+}
+
+fn saved(mut m: Model, done: Pending, v: std.json.Value) {
+    m.notice = ""
+    if m.doc != done.doc { refresh(mut m); return }
+    if m.draft.clone() is .Some(d) {
+        if d.id == 0 {
+            d.id = int_of(v, "id")
+            if !d.note && m.kept_edit != 0 { m.kept_edit = 0; forget_draft(mut m) }
+        }
+        d.version = text_of(v, "version")
+        // A note's tags come from the text itself.
+        if d.note && d.page == 0 { d.tags = part(v, "tags", "name", "", "") }
+        if d.page != 0 { for p in mut d.pages { if p.id == d.page { p.name = d.title.clone() } } }
+        m.draft = .Some(move d)
+    }
+    if m.edit == done.edit { m.dirty = false }
+    refresh(mut m)
+    let next = std.mem.take(mut m.after)
+    if next is .Some(msg) { if m.dirty { m.after = .Some(msg); save(mut m) } else { apply(mut m, msg) } }
+}
+
+/// Things that would take the editor away, or need the text stored first.
+fn needs_saved(m: Model, msg: Msg) -> bool {
+    let (new, empty) = if m.draft is .Some(d) { (d.id == 0, d.title.trim().is_empty() && d.body.trim().is_empty() && d.tags.is_empty()) } else { (false, true) }
+    // A new page with nothing on it is dropped, not stored.
+    if new && empty { return false }
+    match msg {
+        .New | .NewOn(_) | .Open(_, _) | .Back | .Go(_) | .UseDraft | .Page(_) | .AddPage => true
+        .Trash => !new
+        .AddFile => true
+        .Prompt(a) => a is .Lock | .Merge | .DropPage | .Import
+        _ => false
+    }
+}
+
+fn blank(mut m: Model, note: bool, date: str) -> Draft {
+    let n = m.next_key
+    m.next_key += 1
+    let tail = "$n"
+    while tail.len() < 8 { tail = "0$tail" }
+    Draft { note, date: date.clone(), key: "${m.seed}$tail", folder: if note && m.filter > 0 { m.filter } else { 0 } }
+}
+
+fn change(mut m: Model, move d: Draft) { m.draft = .Some(move d); touch(mut m) }
+
+fn go(mut m: Model, to: Place) {
+    m.greeted = false
+    m.passed = 0
+    m.place = to
+    m.find = ""
+    m.filter = 0
+    m.filter_name = ""
+    m.template = 0
+    m.when = .None
+    m.page_no = 0
+    m.menu = .None
+    m.undo = 0
+    m.rows = []
+    m.total = 0
+    m.list_tag = 0
+    m.health = ""
+    if m.day.is_empty() { m.day = m.today.clone(); m.month = month_of(m.today) }
+    show(mut m, .None)
+    write_today(mut m)
+    refresh(mut m)
+}
+
+fn bring_in(mut m: Model, path: str) {
+    m.busy = "Importing your journal. This can take a minute."
+    let _ = ask(mut m, .Import, "import_journal", "{\"payload\":{\"path\":${js(path)}}}")
+}
+
+fn apply(mut m: Model, msg: Msg) {
+    if m.dirty && needs_saved(m, msg) {
+        if m.conflict { m.notice = "First choose which version to keep."; return }
+        m.after = .Some(msg.clone())
+        save(mut m)
+        return
+    }
+    let d = m.draft.clone() ?? Draft {}
+    let open = m.draft.is_some()
+    match msg {
+        .Go(to) => { m.notice = ""; m.prompt = .None; go(mut m, to) }
+        .New => {
+            m.notice = ""
+            m.menu = .None
+            let note = listing_notes(m)
+            let day = if m.place is .Today | .Journal && !desk(m) && !m.day.is_empty() { m.day.clone() } else { m.today.clone() }
+            if desk(m) && !note && !(m.place is .Journal) { go(mut m, .Journal) }
+            let fresh = blank(mut m, note, day)
+            show(mut m, .Some(move fresh))
+        }
+        .NewOn(day) => { m.notice = ""; m.menu = .None; let fresh = blank(mut m, false, day); show(mut m, .Some(move fresh)) }
+        .NewFrom(id) => {
+            m.menu = .None
+            for t in m.templates { if t.id == id {
+                let text = t.text.clone()
+                if open && !d.note {
+                    d.body = if d.body.trim().is_empty() { text } else { "${d.body}\n\n$text" }
+                    d.template = id
+                    change(mut m, move d)
+                } else {
+                    let day = m.today.clone()
+                    let fresh = blank(mut m, false, day)
+                    fresh.body = text
+                    fresh.template = id
+                    show(mut m, .Some(move fresh))
+                    touch(mut m)
+                }
+                m.body_rev += 1
+                return
+            } }
+        }
+        .Open(id, note) => {
+            m.notice = ""
+            m.menu = .None
+            if desk(m) && (note && !(m.place is .Notes) || !note && !(m.place is .Journal)) { go(mut m, if note { .Notes } else { .Journal }) }
+            let _ = ask(mut m, .Open, "${kind(note)}_get", "{\"id\":$id}", if note { 1 } else { 0 })
+        }
+        .Back => { show(mut m, .None); m.notice = "" }
+        // The phone's Back button undoes one step at a time.
+        .Up => if m.prompt.is_some() { apply(mut m, .PromptCancel) } else if m.menu.is_some() { apply(mut m, .Hide) } else if m.full { m.full = false } else if open { apply(mut m, .Back) }
+            else if m.place is .Media | .Trash | .Settings { apply(mut m, .Go(.More)) } else if !(m.place is .Today) { apply(mut m, .Go(.Today)) }
+        .Save => save(mut m)
+        .Trash => if open {
+            m.menu = .None
+            if d.id == 0 { if m.kept_edit != 0 { m.kept_edit = 0; forget_draft(mut m) }; show(mut m, .None) }
+            else { let _ = ask(mut m, .Remove, "${kind(d.note)}_delete", "{\"id\":${d.id}}", if d.note { 0 - d.id } else { d.id }) }
+        }
+        .Restore(id, note) => { let _ = ask(mut m, .Restore, "${kind(note)}_restore", "{\"id\":$id}") }
+        .Dismiss => { m.notice = ""; m.undo = 0 }
+        .More => if m.rows.len().to_i64() < m.total && !waiting(m, .List) { let n = m.rows.len().to_i64(); fetch(mut m, n) }
+        .Refresh => refresh(mut m)
+        .Write(slot, t) => match slot {
+            .Search => { m.query = t.clone(); look_up(mut m) }
+            .Find => { m.find = t.clone(); fetch(mut m, 0) }
+            .Title => if open && d.title != t { d.title = t.clone(); change(mut m, move d) }
+            .Date => m.date_text = t.clone()
+            .Tag => m.tag_text = t.clone()
+            .DayNo => m.pop_day = t.clone()
+            .Prompt => if std.mem.take(mut m.prompt) is .Some(p) { p.text = t.clone(); m.prompt = .Some(move p) }
+            .Body => set_body(mut m, t)
+        }
+        .Enter(slot) => match slot {
+            .Search => if !m.found.is_empty() { let (id, note) = (m.found[0].id, m.found[0].note); apply(mut m, .Open(id, note)) }
+            .Date => {
+                let day = unspoken(m.date_text)
+                if day.is_empty() { m.notice = "Write the date as day-month-year, for example ${spoken(m.today)}."; m.date_text = spoken(d.date) } else { apply(mut m, .SetDate(day)) }
+            }
+            .Tag => add_tag(mut m, d)
+            .DayNo => apply(mut m, .GoDate)
+            .Prompt => apply(mut m, .PromptOk)
+            _ => ()
+        }
+        .Prompt(what) => {
+            let text = match what {
+                .RenameTag(id) => name_in(m.tags, id)
+                .RenameFolder(id) => name_in(m.folders, id)
+                .SaveTemplate | .RenamePage => d.title.clone()
+                _ => ""
+            }
+            m.notice = ""
+            m.menu = .None
+            m.prompt = .Some(Prompt { what, text })
+            m.body_rev += 1
+        }
+        .PromptCancel => { m.prompt = .None; m.body_rev += 1 }
+        .PromptOk => answer(mut m, d)
+        .KeepBoth => if open {
+            let n = blank(mut m, d.note, d.date)
+            d.key = n.key.clone()
+            d.id = 0
+            d.page = 0
+            d.pages = []
+            d.files = []
+            d.version = ""
+            d.title = if d.title.is_empty() { "My version" } else { "${d.title} (my version)" }
+            m.conflict = false
+            m.doc += 1
+            m.body_rev += 1
+            change(mut m, move d)
+            save(mut m)
+        }
+        .UseOther => { m.dirty = false; m.conflict = false; reopen(mut m, d.page) }
+        .Overwrite => { d.version = ""; m.conflict = false; change(mut m, move d); save(mut m) }
+        .UseDraft => if std.mem.take(mut m.kept) is .Some(old) {
+            let day = m.today.clone()
+            let fresh = blank(mut m, false, day)
+            fresh.title = old.title.clone()
+            fresh.body = old.body.clone()
+            if desk(m) && !(m.place is .Journal) { go(mut m, .Journal) }
+            show(mut m, .Some(move fresh))
+            touch(mut m)
+            m.kept_edit = m.edit
+        }
+        .DropDraft => { m.kept = .None; forget_draft(mut m) }
+        .Page(id) => reopen(mut m, id)
+        .AddPage => if d.id != 0 { let _ = ask(mut m, .Turn, "notes_pages_create", "{\"noteId\":${d.id},\"payload\":{\"title\":\"Page ${d.pages.len() + 2}\",\"body\":\"\"}}") }
+        .Pin => { m.menu = .None; d.pinned = !d.pinned; change(mut m, move d); save(mut m) }
+        .Folder(id) => { m.filter = id; m.menu = .None }
+        .Split => { m.split = !m.split; m.preview = false }
+        .NewIn(id) => { apply(mut m, .New); if m.draft.clone() is .Some(n) { n.folder = id; m.draft = .Some(move n) }; if !m.open.contains(id) { m.open.push(id) } }
+        .MoveBook(id) => { m.moving = id; m.menu = .Some(.Move) }
+        .Colour(folder, color) => {
+            m.menu = .None
+            if folder != 0 { let _ = ask(mut m, .Refresh, "notes_folders_update", "{\"id\":$folder,\"payload\":{\"color\":${js_opt(color)}}}") }
+            else if open && d.page != 0 { let _ = ask(mut m, .Refresh, "notes_update", "{\"id\":${d.id},\"payload\":{\"color\":${js_opt(color)}}}") }
+            else if open { d.color = color.clone(); change(mut m, move d); save(mut m) }
+        }
+        .PickNotebook(id) => {
+            m.menu = .None
+            let book = std.mem.take(mut m.moving)
+            if book != 0 { let _ = ask(mut m, .Refresh, "notes_folders_update", "{\"id\":$book,\"payload\":{\"parent_id\":${if id == 0 { "null" } else { "$id" }}}}"); return }
+            if open && d.folder != id { d.folder = id; change(mut m, move d); save(mut m) }
+        }
+        .Tag(id, name) => if open && !d.note {
+            let n = d.tags.len()
+            d.tags.retain({ t => t.id != id })
+            if d.tags.len() == n { d.tags.push(Named { id, name: name.clone() }) }
+            change(mut m, move d)
+        }
+        .FilterTag(id, name) => {
+            if !(m.place is .Timeline) { go(mut m, .Timeline) }
+            m.menu = .None
+            m.page_no = 0
+            m.filter = id
+            m.filter_name = "#$name"
+            fetch(mut m, 0)
+        }
+        .ByTemplate(id) => { m.menu = .None; m.page_no = 0; m.template = id; fetch(mut m, 0) }
+        .ClearFilter => { m.menu = .None; m.filter = 0; m.filter_name = ""; m.template = 0; m.when = .None; m.page_no = 0; fetch(mut m, 0) }
+        .AddFile => if d.id == 0 { m.notice = "Write something first, then add files." }
+            else { let _ = ask(mut m, .Attach, "app_pick_file", "{\"id\":${d.id},\"note\":${d.note}}") }
+        .OpenFile(id) => { let _ = ask(mut m, .Quiet, "app_open_file", "{\"id\":$id,\"note\":${open && d.note}}") }
+        .PickJournal => { let _ = ask(mut m, .Picked, "app_pick_journal", "{}") }
+        .Month(by) => { m.month = m.month.step(by); m.menu = .None; let w = m.month; month_wanted(mut m, w) }
+        .Leap(to) => { m.menu = .None; m.month = to; month_wanted(mut m, to) }
+        .ShowToday => { m.month = month_of(m.today); m.day = m.today.clone(); m.menu = .None; refresh(mut m) }
+        .Day(day) => {
+            m.day = day.clone()
+            if m.place is .Today { refresh(mut m) } else if !desk(m) { m.month = month_of(day) }
+        }
+        .Tapped(day) => {
+            m.day = day.clone()
+            m.checks = []
+            let here: Vec<i64> = []
+            for x in m.days { if x.date == day { here.push(x.id) } }
+            if here.is_empty() { apply(mut m, .NewOn(day.clone())) } else if here.len() == 1 { let id = here[0]; apply(mut m, .Open(id, false)) } else { m.menu = .Some(.Day) }
+        }
+        .Check(id) => { let n = m.checks.len(); m.checks.retain({ c => c != id }); if m.checks.len() == n { m.checks.push(id) } }
+        .Set(key, value) => { let _ = ask(mut m, .Settings, "settings_set", "{\"payload\":{${js(key)}:${js(value)}}}") }
+        .Health => { m.health = "Checking"; let _ = ask(mut m, .Health, "system_integrity", "{}") }
+        .HideText => if open { d.peek = .None; d.mood = ""; m.draft = .Some(move d) }
+        .Show(what) => {
+            if what is .Leaf(id) { if !open || d.id != id { apply(mut m, .Open(id, true)) } }
+            if !(what is .Move) || d.note { m.moving = 0 }
+            m.menu = if m.menu == .Some(what) { .None } else { .Some(what) }
+            m.pop = if what is .Dates && open { month_of(d.date) } else if m.place is .Today { month_of(m.day) } else { m.month }
+            m.pop_day = if what is .GoTo && m.pop == month_of(m.today) { "${day_no(m.today)}" } else { "" }
+            m.body_rev += 1
+            if what is .Search { m.query = ""; m.found = []; m.found_total = 0 }
+            if what is .Templates | .ByTemplate { let _ = ask(mut m, .Templates, "templates_list", "{}") }
+            if what is .CalendarTags | .Filter { let _ = ask(mut m, .Tags, "tags_list", "{}") }
+        }
+        .Hide => m.menu = .None
+        .Side => { let to = if m.thin { "open" } else { "closed" }; m.thin = !m.thin; apply(mut m, .Set("sidebar", to)) }
+        .Full => m.full = !m.full
+        .Tools => m.tools = !m.tools
+        .Preview => m.preview = !m.preview
+        .Reading => { m.preview = false; m.look = false; m.body_rev += 1 }
+        .Pass(by) => m.passed = std.num.max<i64>(m.passed + by, 0)
+        .ShowDay => { let day = m.day.clone(); go(mut m, .Today); m.day = day; refresh(mut m) }
+        .Dots => m.menu = .Some(if d.note { .Note } else { .EntryActions })
+        .Links => m.links_open = !m.links_open
+        .Pick(tab) => { m.tab = tab; if tab is .Tags { let _ = ask(mut m, .Tags, "tags_list", "{}") } }
+        .PickData(n) => {
+            m.data_tab = n
+            if n == 5 || n == 6 { apply(mut m, .Health) }
+            if n == 7 { let _ = ask(mut m, .Tags, "tags_list", "{}") }
+            if n == 6 { let _ = ask(mut m, .Media, "media_all", "{\"offset\":0,\"limit\":500}") }
+        }
+        .Visit(url) => { let _ = ask(mut m, .Quiet, "app_open_link", "{\"url\":${js(url)}}") }
+        .Listed(on) => m.listed = on
+        .Sorted(n) => { m.sort = n; m.menu = .None }
+        .Fold(id) => { let n = m.open.len(); m.open.retain({ x => x != id }); if m.open.len() == n { m.open.push(id) } }
+        .Turn(by) => { m.page_no = std.num.max<i64>(m.page_no + by, 0); refresh(mut m) }
+        .PopMonth(by) => m.pop = m.pop.step(by)
+        .Year(y) => { m.pop = Month { year: y, month: m.pop.month }; m.menu = .Some(.GoTo) }
+        .MonthNo(n) => m.pop = Month { year: m.pop.year, month: n }
+        .GoDate => {
+            let n = number(m.pop_day.trim())
+            let to = m.pop
+            m.menu = .None
+            if m.place is .Timeline { m.when = .Some(to); m.page_no = 0; fetch(mut m, 0); return }
+            m.month = to
+            month_wanted(mut m, to)
+            if n >= 1 && n <= month_days(to) { let day = day_text(to, n); if desk(m) { apply(mut m, .Tapped(day)) } else { apply(mut m, .Day(day)) } }
+        }
+        .SetDate(day) => {
+            m.menu = .None
+            if open && d.date != day { d.date = day.clone(); m.date_text = spoken(day); change(mut m, move d) } else { m.date_text = spoken(day) }
+        }
+        .Kind(n) => m.kind = n
+        .Scribble => m.scribble = !m.scribble
+        .Format(mark) => format(mut m, mark)
+        .Later(what) => { if !(m.menu is .Some(.Picture(_))) { m.menu = .None }; m.notice = "$what is not in this version yet." }
+    }
+}
+
+/// Puts what is typed in the tag box on the entry, making the tag when it is new.
+fn add_tag(mut m: Model, d: Draft) {
+    let text = m.tag_text.trim().clone()
+    while text.starts_with("#") { text = text[1..text.len()].clone() }
+    if text.is_empty() || m.draft.is_none() { return }
+    m.tag_text = ""
+    for t in d.tags { if std.text.eq_fold(t.name, text) { return } }
+    let .Some(open) = m.draft.clone() else { return }
+    for t in m.tags.clone() { if std.text.eq_fold(t.name, text) { open.tags.push(t.clone()); change(mut m, move open); return } }
+    let _ = ask(mut m, .Tagged, "tags_create", "{\"payload\":{\"name\":${js(text)}}}")
+}
+
+fn name_in(list: Vec<Named>, id: i64) -> str {
+    for x in list { if x.id == id { return x.name.clone() } }
+    ""
+}
+
+fn answer(mut m: Model, d: Draft) {
+    let .Some(p) = std.mem.take(mut m.prompt) else { return }
+    m.body_rev += 1
+    let text = p.text.trim().clone()
+    let named = p.what is .RenamePage | .NewTag | .RenameTag(_) | .NewFolder(_) | .RenameFolder(_) | .SaveTemplate | .Import
+    if named && text.is_empty() || secret_ask(p.what) && p.text.is_empty() { m.prompt = .Some(move p); return }
+    let item = "\"id\":${d.id}"
+    let pass = "{$item,\"payload\":{\"passphrase\":${js(p.text)}}}"
+    let what = kind(d.note)
+    let _ = match p.what {
+        .NewTag => ask(mut m, .Refresh, "tags_create", "{\"payload\":{\"name\":${js(text)}}}")
+        .RenameTag(id) => ask(mut m, .Refresh, "tags_update", "{\"id\":$id,\"payload\":{\"name\":${js(text)}}}")
+        .DropTag(id) => ask(mut m, .Refresh, "tags_delete", "{\"id\":$id}")
+        .NewFolder(up) => ask(mut m, .Refresh, "notes_folders_create", if up > 0 { "{\"payload\":{\"name\":${js(text)},\"parent_id\":$up}}" } else { "{\"payload\":{\"name\":${js(text)}}}" })
+        .RenameFolder(id) => { ask(mut m, .Refresh, "notes_folders_update", "{\"id\":$id,\"payload\":{\"name\":${js(text)}}}") }
+        .DropFolder(id) => { m.filter = 0; ask(mut m, .Refresh, "notes_folders_delete", "{\"id\":$id}") }
+        .DropPage => ask(mut m, .Turn, "notes_pages_delete", "{\"noteId\":${d.id},\"pageId\":${d.page}}")
+        .RenamePage => { let c = d.clone(); c.title = text; change(mut m, move c); save(mut m); 0u64 }
+        .DropItem => { apply(mut m, .Trash); 0u64 }
+        .DropTemplate(id) => { m.menu = .Some(.Templates); m.templates.retain({ t => t.id != id }); ask(mut m, .Quiet, "templates_delete", "{\"id\":$id}") }
+        .SaveTemplate => { m.notice = "Saved as a template."; ask(mut m, .Quiet, "templates_create", "{\"payload\":{\"name\":${js(text)},\"body\":${js(d.body)}}}") }
+        // A mistyped passphrase would lose the text for good, so it is asked for twice.
+        .Lock => { m.prompt = .Some(Prompt { what: .LockAgain, first: p.text.clone() }); return }
+        .LockAgain => {
+            if p.first != p.text { m.notice = "Those two passphrases differ. Nothing was locked."; return }
+            m.busy = "Locking"
+            ask(mut m, .Relock, "${what}_lock", pass)
+        }
+        .Unlock => { m.busy = "Unlocking"; ask(mut m, .Relock, "${what}_unlock", pass) }
+        .Read => { m.busy = "Opening"; ask(mut m, .Peek, "${what}_read", pass) }
+        .DropFile(id) => ask(mut m, .Attach, "${what}_file_delete", "{\"id\":$id}")
+        .Import => { bring_in(mut m, text); 0u64 }
+        .Purge(id, note) => ask(mut m, .Refresh, "${kind(note)}_purge", "{\"id\":$id}")
+        .ClearPad => { m.pad_cleared += 1; 0u64 }
+        .EmptyTrash => { let _ = ask(mut m, .Quiet, "entries_trash_empty", "{}"); ask(mut m, .Refresh, "notes_trash_empty", "{}") }
+        .Merge => ask(mut m, .Merge, "entries_merge", "{\"entry_ids\":[${std.text.join(m.checks.map({ id => "$id" }), ",")}]}")
+    }
+}
+
+/// Whether the phone's Back button has something to undo.
+pub fn can_go_up(m: Model) -> bool { m.prompt.is_some() || m.menu.is_some() || m.draft.is_some() || !(m.place is .Today) }
+
+/// Where the shell says the text is selected.
+pub fn place_caret(mut m: Model, anchor: u64, caret: u64) { m.caret = ui.doc.Selection { anchor, caret } }
+
+/// Applies a formatting button to the text at the caret.
+fn format(mut m: Model, mark: Mark) {
+    let .Some(d) = m.draft.clone() else { return }
+    if d.locked { return }
+    let body = d.body.clone()
+    if mark is .Undo | .Redo {
+        let from = if mark is .Undo { std.mem.take(mut m.past) } else { std.mem.take(mut m.ahead) }
+        while !from.is_empty() && from[from.len() - 1] == body { from.truncate(from.len() - 1) }
+        let next: Option<str> = if from.is_empty() { .None } else { .Some(from[from.len() - 1].clone()) }
+        if !from.is_empty() { from.truncate(from.len() - 1) }
+        if mark is .Undo { m.past = move from; if next.is_some() { m.ahead.push(body) } } else { m.ahead = move from; if next.is_some() { m.past.push(body) } }
+        if next is .Some(old) { d.body = old; m.caret = ui.doc.Selection { anchor: d.body.len(), caret: d.body.len() }; m.body_rev += 1; change(mut m, move d) }
+        return
+    }
+    m.past.push(body.clone())
+    m.ahead = []
+    let (a, b) = (std.num.min<u64>(m.caret.anchor, m.caret.caret), std.num.max<u64>(m.caret.anchor, m.caret.caret))
+    if b > body.len() { a = body.len(); b = body.len() }
+    let (pre, post, whole) = match mark {
+        .Bold => ("**", "**", false), .Italic => ("*", "*", false), .Strike => ("~~", "~~", false), .Code => ("`", "`", false), .Highlight => ("==", "==", false), .Link => ("[", "](https://)", false)
+        .Block => ("```\n", "\n```", false), .Rule => ("\n---\n", "", false), .Table => ("\n| Column | Column |\n| --- | --- |\n| ", " |  |\n", false)
+        .H1 => ("# ", "", true), .H2 => ("## ", "", true), .H3 => ("### ", "", true), .Bullet => ("- ", "", true), .Numbers => ("1. ", "", true), .Check => ("- [ ] ", "", true), .Quote => ("> ", "", true)
+        .Undo | .Redo => ("", "", false)
+    }
+    if whole { while a > 0 && body.byte(a - 1) != 10 { a -= 1 } }
+    let chosen = if whole { body[a..b].clone().replace("\n", "\n$pre").clone() } else { body[a..b].clone() }
+    d.body = "${body[0..a]}$pre$chosen$post${body[b..body.len()]}"
+    let end = a + pre.len() + chosen.len()
+    m.caret = ui.doc.Selection { anchor: if a == b || whole { end } else { a + pre.len() }, caret: end }
+    m.body_rev += 1
+    change(mut m, move d)
+}
+
+fn secret_ask(a: Ask) -> bool { a is .Lock | .LockAgain | .Read | .Unlock }
+
+pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // Search and a question answered by typing take the keyboard straight away.
+    let (find, asks) = (msg is .Show(.Search), msg is .Prompt(_) | .PromptOk)
+    apply(mut m, msg)
+    let c = move cmds
+    if find { c.focus(Slot.Search.id()) }
+    // The browser has its own box for a passphrase, and looks after it itself.
+    if asks { if m.prompt is .Some(p) { if asks_text(p.what) && (m.native || !secret_ask(p.what)) { c.focus(Slot.Prompt.id()) } } }
+    move c
+}
+
+/// Sends the prompt, as its OK button does.
+pub fn submit(mut m: Model) { if m.prompt.is_some() { apply(mut m, .PromptOk) } }
+/// Runs the browser's Ctrl shortcut `code` (numbered in window.js), unless something covers the page.
+pub fn shortcut(mut m: Model, code: u32) -> bool {
+    if covers(m) { return false }
+    let msg: Msg = match code {
+        1 => .Save
+        2 => .Show(.Search)
+        3 => .New
+        4 => { apply(mut m, .Go(.Notes)); .New }
+        5 => .Go(.Settings)
+        6 => .Format(.Bold)
+        7 => .Format(.Italic)
+        8 => .Format(.Strike)
+        9 => .Format(.Code)
+        _ => return false
+    }
+    apply(mut m, msg)
+    true
+}
+
+pub fn dismiss(mut m: Model) { if m.prompt.is_some() { apply(mut m, .Up) } }
+
+impl ui.App<Msg> for Model {
+    fn draw(s: Model, mut v: ui.View<Msg>) { draw(s, mut v) }
+    fn on(mut s: Model, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        let find = m is .Show(.Search)
+        let asks = m is .Prompt(_) | .PromptOk
+        apply(mut s, m)
+        if find { cmds.focus(Slot.Search.id()) }
+        if asks { if s.prompt is .Some(p) { if asks_text(p.what) { cmds.focus(Slot.Prompt.id()) } } }
+    }
+}
+
+/// Whether a question is answered by typing.
+fn asks_text(a: Ask) -> bool { secret_ask(a) || a is .NewTag | .RenameTag(_) | .NewFolder(_) | .RenameFolder(_) | .RenamePage | .SaveTemplate | .Import }

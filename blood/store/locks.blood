@@ -1,0 +1,97 @@
+/// Locking one entry or note with a passphrase, exactly as the existing apps do: AES-256-GCM over
+/// the text with a key from scrypt. The title, date, tags and attached files stay readable.
+namespace lifelogr.store
+
+const COST: u64 = 32_768
+const NONCE: u64 = 12
+
+fn locked_out() -> lifelogr.core.Fault { lifelogr.core.Fault { status: 400, detail: "That passphrase does not open it." } }
+
+fn unbase(s: str) -> Vec<u8> fails { lifelogr.core.Fault } { std.enc.base64_decode_vec(s, .Standard) catch { _ => fail locked_out() } }
+
+/// The stored salt says how its key was made; older kinds must keep opening.
+fn key_for(passphrase: str, salt: Option<str>) -> Vec<u8> needs { crypto.Crypto } fails { lifelogr.core.Fault, crypto.Error } {
+    let text = salt ?? ""
+    if text.starts_with("v2:") { return scrypt(passphrase, unbase(text[3..text.len()])?, COST, 32)? }
+    if !text.is_empty() { return crypto.pbkdf2.sha256(passphrase, unbase(text)?, 600_000, 32)? }
+    let old: Vec<u8> = Vec.filled<u8>(32, 0u8)
+    let raw: [u8] = passphrase
+    for i in 0..std.num.min<u64>(raw.len(), 32) { old[i] = raw[i] }
+    crypto.pbkdf2.sha256(passphrase, old, 600_000, 32)?
+}
+
+fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { lifelogr.core.Fault } {
+    std.sys.Random.bytes(n) catch { _ => fail lifelogr.core.Fault { status: 500, detail: "This device gave no random numbers, so nothing was locked." } }
+}
+
+fn nonce_of(raw: [u8]) -> [u8; 12] {
+    let n: [u8; 12] = [0u8; 12]
+    for i in 0..NONCE { n[i] = raw[i] }
+    n
+}
+
+fn close_text(plain: str, key: [u8]) -> str needs { crypto.Crypto, std.sys.Random } fails { lifelogr.core.Fault, crypto.Error } {
+    let out = random(NONCE)?
+    let nonce = nonce_of(out)
+    crypto.Crypto.aes_gcm_seal_into(key, nonce, [], plain, mut out)?
+    std.enc.base64_str(out, .Standard)
+}
+
+fn open_text(token: str, key: [u8]) -> str needs { crypto.Crypto } fails { lifelogr.core.Fault } {
+    let raw = unbase(token)?
+    if raw.len() < NONCE + 16 { fail locked_out() }
+    let out: Vec<u8> = []
+    let view = raw.view_of()
+    crypto.Crypto.aes_gcm_open_into(key, nonce_of(view), [], view[NONCE..raw.len()], mut out) catch { _ => fail locked_out() }
+    std.text.from_utf8(out) catch { _ => fail locked_out() }
+}
+
+/// Text that was stored before pages were locked too. A damaged token does not pass for it.
+fn never_locked(body: str) -> bool {
+    let raw = std.enc.base64_decode_vec(body, .Standard) catch { std.Malformed => return true }
+    raw.len() < NONCE + 16
+}
+
+fn opened(s: lifelogr.core.Sealed, passphrase: str) -> lifelogr.core.Sealed needs { crypto.Crypto } fails { lifelogr.core.Fault, crypto.Error } {
+    if !s.locked { fail lifelogr.core.conflict("This is not locked.") }
+    let key = key_for(passphrase, s.salt.clone())?
+    let body = open_text(s.body, key)?
+    let mood: Option<str> = if s.mood.clone() is .Some(m) { .Some(open_text(m, key)?) } else { .None }
+    let pages: Vec<lifelogr.core.PageText> = []
+    for p in s.pages {
+        if never_locked(p.body) { pages.push(lifelogr.core.PageText { id: p.id, body: p.body.clone() }); continue }
+        let text = open_text(p.body, key) catch { _ => fail lifelogr.core.Fault { status: 400, detail: "One of its pages is damaged, so it stays locked." } }
+        pages.push(lifelogr.core.PageText { id: p.id, body: text })
+    }
+    lifelogr.core.Sealed { body, mood, salt: .None, pages: move pages, locked: false }
+}
+
+fn lock(note: bool, id: i64, passphrase: str) needs { sql.Db, crypto.Crypto, std.sys.Random } fails { lifelogr.core.Fault, sql.Error, crypto.Error } {
+    let s = lifelogr.core.sealed_get(note, id)?
+    if s.locked { fail lifelogr.core.conflict("This is already locked.") }
+    let salt = "v2:${std.enc.base64_str(random(16)?, .Standard)}"
+    let key = key_for(passphrase, .Some(salt.clone()))?
+    let pages: Vec<lifelogr.core.PageText> = []
+    for p in s.pages { pages.push(lifelogr.core.PageText { id: p.id, body: close_text(p.body, key)? }) }
+    let mood: Option<str> = if s.mood.clone() is .Some(m) { .Some(close_text(m, key)?) } else { .None }
+    let out = lifelogr.core.Sealed { body: close_text(s.body, key)?, mood, salt: .Some(salt), pages: move pages, locked: true }
+    // Prove it opens again before the readable text is replaced.
+    if opened(out, passphrase)?.body != s.body { fail lifelogr.core.Fault { status: 500, detail: "Locking failed its own check, so nothing was changed." } }
+    lifelogr.core.sealed_set(note, id, out)?
+    lifelogr.core.scrub(note) catch { _ => fail lifelogr.core.Fault { status: 500, detail: "It is locked, but an old readable copy may still be inside the database file. Lock something again later to clear it." } }
+}
+
+fn unlock(note: bool, id: i64, passphrase: str) needs { sql.Db, crypto.Crypto } fails { lifelogr.core.Fault, sql.Error, crypto.Error } {
+    lifelogr.core.sealed_set(note, id, opened(lifelogr.core.sealed_get(note, id)?, passphrase)?)?
+}
+
+@derive(std.Json)
+struct ReadPage { id: i64, body: str }
+@derive(std.Json)
+struct ReadText { id: i64, body: str, mood: Option<str>, pages: Vec<ReadPage> }
+
+/// The readable text, for looking at only. What is stored stays locked.
+fn read(note: bool, id: i64, passphrase: str) -> str needs { sql.Db, crypto.Crypto } fails { lifelogr.core.Fault, sql.Error, crypto.Error } {
+    let s = opened(lifelogr.core.sealed_get(note, id)?, passphrase)?
+    std.json.encode<ReadText>(ReadText { id, body: s.body.clone(), mood: s.mood.clone(), pages: s.pages.map({ p => ReadPage { id: p.id, body: p.body.clone() } }) })
+}

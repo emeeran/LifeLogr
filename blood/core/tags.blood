@@ -14,6 +14,7 @@ pub struct Tag {
     pub parent_id: Option<i64>
     pub children: Vec<TagName>
     pub entry_count: i64
+    pub note_count: i64
     pub is_tracker: bool
 }
 
@@ -23,6 +24,7 @@ fn tag_of(r: TagRow) -> Tag needs { sql.Db } fails { sql.Error } {
         id, name: r.name.clone(), parent_id: r.parent_id, is_tracker: r.is_tracker
         children: sql"SELECT id, name FROM tags WHERE parent_id = $id ORDER BY name".query_as<TagName>()?
         entry_count: sql"SELECT COUNT(*) FROM entry_tags et JOIN entries e ON e.id = et.entry_id WHERE et.tag_id = $id AND e.is_deleted = 0".scalar<i64>()?
+        note_count: sql"SELECT COUNT(*) FROM note_tags nt JOIN notes n ON n.id = nt.note_id WHERE nt.tag_id = $id AND n.is_deleted = 0".scalar<i64>()?
     }
 }
 
@@ -96,4 +98,11 @@ pub fn template_create(p: std.json.Value) -> Template needs { sql.Db } fails { F
         tx.returning_one<Template>(sql"INSERT INTO templates (uuid, name, body, is_builtin) VALUES (lower(hex(randomblob(16))), $name, $body, 0) RETURNING id, name, body, is_builtin, created_at, updated_at")?
     })?
     template_out(move t)
+}
+
+/// Built-in templates stay: only ones the user saved can go.
+pub fn template_delete(id: i64) needs { sql.Db } fails { Fault, sql.Error } {
+    let .Some(builtin) = sql"SELECT is_builtin FROM templates WHERE id = $id".scalar_opt<i64>()? else { fail missing("Template not found") }
+    if builtin != 0 { fail invalid("Built-in templates cannot be deleted") }
+    let _ = sql"DELETE FROM templates WHERE id = $id".exec()?
 }

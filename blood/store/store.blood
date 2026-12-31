@@ -1,0 +1,51 @@
+/// The one entry point for the server and the phone. `dir` is the data folder.
+namespace lifelogr.store
+
+fn flag(args: std.json.Value, key: str) -> bool {
+    let .Some(v) = args.get_view(key) else { return false }
+    v.as_bool() ?? false
+}
+
+fn passphrase(args: std.json.Value) -> str fails { lifelogr.core.Fault } {
+    let .Some(p) = args.get_view("payload") else { fail lifelogr.core.invalid("missing argument: payload") }
+    let word = lifelogr.core.arg_str(p, "passphrase")?
+    if word.is_empty() || word.len() > 1000 { fail lifelogr.core.invalid("Type a passphrase.") }
+    word
+}
+
+fn local(dir: str, command: str, args: std.json.Value) -> Option<str> needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto } fails { lifelogr.core.Fault, sql.Error, crypto.Error } {
+    let note = command.starts_with("notes_")
+    match command {
+        "entries_lock" | "notes_lock" => { lock(note, lifelogr.core.arg_i64(args, "id")?, passphrase(args)?)?; .Some("null") }
+        "entries_unlock" | "notes_unlock" => { unlock(note, lifelogr.core.arg_i64(args, "id")?, passphrase(args)?)?; .Some("null") }
+        "entries_read" | "notes_read" => .Some(read(note, lifelogr.core.arg_i64(args, "id")?, passphrase(args)?)?)
+        "entries_file_delete" | "notes_file_delete" => {
+            let id = lifelogr.core.arg_i64(args, "id")?
+            let row = lifelogr.core.file_get(note, id)?
+            lifelogr.core.file_forget(note, id)?
+            drop_unused(dir, [row.storage_path.clone()])?
+            .Some("null")
+        }
+        "entries_purge" | "notes_purge" | "entries_trash_empty" | "notes_trash_empty" => {
+            let id: i64 = if command.ends_with("_purge") { lifelogr.core.arg_i64(args, "id")? } else { 0 }
+            let paths = lifelogr.core.doomed_files(note, id)?
+            let out = lifelogr.core.dispatch(command, args.encode())?
+            drop_unused(dir, paths)?
+            .Some(out)
+        }
+        "import_journal" => {
+            let .Some(p) = args.get_view("payload") else { fail lifelogr.core.invalid("missing argument: payload") }
+            .Some(import_journal(dir, lifelogr.core.arg_str(p, "path")?)?)
+        }
+        _ => .None
+    }
+}
+
+pub fn run(dir: str, command: str, args: str) -> str needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto } fails { lifelogr.core.Fault } {
+    let v = std.json.Value.parse(args) catch { _ => fail lifelogr.core.invalid("arguments must be valid JSON") }
+    let mine = local(dir, command, v) catch {
+        lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }
+        _ => fail lifelogr.core.Fault { status: 500, detail: "The database or the encryption library refused that, so nothing was changed." }
+    }
+    if mine is .Some(out) { out } else { lifelogr.core.dispatch(command, args)? }
+}

@@ -1,0 +1,12 @@
+/// `lifelogr.store`: everything the core cannot do with SQL alone. Attached files, locking and
+/// importing. The server and the phone both call `run`, which passes the rest on to the core.
+Package {
+    name: "lifelogr.store"
+    version: "0.30.0"
+    deps: [
+        Dep { name: "lifelogr.core", caps: [.Clock] }
+        Dep { name: "crypto", source: .Blood }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}

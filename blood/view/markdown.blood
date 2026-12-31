@@ -1,0 +1,277 @@
+/// Reads the small part of Markdown people write, and lays it out as the main app's preview does.
+namespace lifelogr.view
+
+/// One piece of text on one line, already placed.
+struct Piece { x: f32, y: f32, w: f32, text: str, t: Type, back: u32 = NONE, under: bool = false, through: bool = false }
+/// A bar, box or bullet, painted under the text.
+@derive(Copy)
+struct Block { x: f32, y: f32, w: f32, h: f32, s: Skin }
+/// A page laid out: `h` is how tall it is.
+struct Laid { pieces: Vec<Piece> = [], blocks: Vec<Block> = [], ticks: Vec<(f32, f32, bool)> = [], h: f32 = 0.0 }
+
+struct Bit { text: str, face: u8, color: u32, code: bool = false, link: bool = false, gone: bool = false }
+
+fn starts_at(s: str, i: u64, what: str) -> bool { i + what.len() <= s.len() && s[i..i + what.len()] == what }
+
+/// Whether a character starts (or the text ends) at byte `i`.
+fn whole_at(s: str, i: u64) -> bool { i >= s.len() || s.byte(i) & 0xC0 != 0x80 }
+
+fn find_from(s: str, from: u64, what: str) -> Option<u64> {
+    let i = from
+    while i + what.len() <= s.len() {
+        if whole_at(s, i) && whole_at(s, i + what.len()) && s[i..i + what.len()] == what { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Splits one line into runs of the same look.
+fn bits_of(k: Kit, s: str, face: u8, color: u32, depth: u64) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    let plain = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if !whole_at(s, i) { i += 1; continue }
+        let c = s.byte(i)
+        let took: u64 = 0
+        let add: Vec<Bit> = []
+        if c == 96 {
+            if find_from(s, i + 1, "`") is .Some(end) { if end > i + 1 { add = [Bit { text: s[i + 1..end].clone(), face: MONO5, color: k.accent, code: true }]; took = end + 1 - i } }
+        } else if depth < 4 && c == 91 {
+            if starts_at(s, i, "[[") {
+                if find_from(s, i + 2, "]]") is .Some(end) {
+                    let inner = s[i + 2..end].clone()
+                    let label = if find_from(inner, 0, "|") is .Some(bar) { inner[bar + 1..inner.len()].clone() } else { inner }
+                    add = [Bit { text: label, face, color: k.accent, link: true }]
+                    took = end + 2 - i
+                }
+            } else if find_from(s, i + 1, "](") is .Some(mid) {
+                if find_from(s, mid + 2, ")") is .Some(end) { add = [Bit { text: s[i + 1..mid].clone(), face, color: k.accent, link: true }]; took = end + 1 - i }
+            }
+        } else if depth < 4 && (c == 42 || c == 95 || c == 126 || c == 61) {
+            let mark = if starts_at(s, i, "**") { "**" } else if starts_at(s, i, "__") { "__" } else if starts_at(s, i, "~~") { "~~" } else if starts_at(s, i, "==") { "==" } else if c == 42 { "*" } else if c == 95 { "_" } else { "" }
+            // Underscores inside a word are part of the word.
+            let inside = c == 95 && i > 0 && s.byte(i - 1) != 32
+            if !mark.is_empty() && !inside && i + mark.len() < s.len() && s.byte(i + mark.len()) != 32 {
+                if find_from(s, i + mark.len(), mark) is .Some(end) {
+                    if end > i + mark.len() {
+                        let to = if mark == "**" || mark == "__" { BOLD } else if mark == "*" || mark == "_" { SLANT } else { face }
+                        add = bits_of(k, s[i + mark.len()..end], to, color, depth + 1)
+                        if mark == "~~" { for b in mut add { b.gone = true; b.color = mix(k.surface, color, 0.6) } }
+                        took = end + mark.len() - i
+                    }
+                }
+            }
+        }
+        if took > 0 {
+            if !plain.is_empty() { out.push(Bit { text: plain, face, color }); plain = "" }
+            for b in add { out.push(b.clone()) }
+            i += took
+        } else {
+            let to = i + 1
+            while to < s.len() && !whole_at(s, to) { to += 1 }
+            plain.push(s[i..to])
+            i = to
+        }
+    }
+    if !plain.is_empty() { out.push(Bit { text: plain, face, color }) }
+    out
+}
+
+/// Sets `bits` in lines no wider than `w`, starting at (x, y). Returns the height used.
+fn flow_bits(k: Kit, mut v: ui.View<Msg>, mut o: Laid, bits: Vec<Bit>, x: f32, y: f32, w: f32, size: f32, lh: f32) -> f32 {
+    let (cx, cy) = (x, y)
+    for b in bits {
+        let small = if b.code { size * 0.88 } else { size }
+        let t = ty(small, lh, b.face, b.color)
+        let pad = if b.code { small * 0.4 } else { 0.0 }
+        let line = ""
+        let start = cx + pad
+        let words = b.text.split(" ")
+        for i in 0..words.len() {
+            let next = if i == 0 { words[i].clone() } else { "$line ${words[i]}" }
+            if start + wide(k, mut v, next, t) + pad > x + w + 0.5 && (!line.is_empty() || start > x + pad) {
+                if !line.is_empty() { let n = wide(k, mut v, line, t); o.pieces.push(Piece { x: start, y: cy, w: n, text: line, t, back: if b.code { k.hover } else { NONE }, under: b.link, through: b.gone }) }
+                cx = x
+                cy += lh
+                start = x + pad
+                line = words[i].clone()
+            } else { line = next }
+        }
+        if !line.is_empty() {
+            let n = wide(k, mut v, line, t)
+            o.pieces.push(Piece { x: start, y: cy, w: n, text: line, t, back: if b.code { k.hover } else { NONE }, under: b.link, through: b.gone })
+            cx = start + n + pad
+        }
+    }
+    cy + lh - y
+}
+
+/// How far a list line is indented, what marks it, and its text.
+fn item_of(line: str) -> Option<(u64, str, str)> {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == 32 { i += 1 }
+    let rest = line[i..line.len()]
+    if rest.len() >= 2 && (rest.byte(0) == 45 || rest.byte(0) == 42 || rest.byte(0) == 43) && rest.byte(1) == 32 { return .Some((i / 2, "•", rest[2..rest.len()].clone())) }
+    let n: u64 = 0
+    while n < rest.len() && rest.byte(n) >= 48 && rest.byte(n) <= 57 { n += 1 }
+    if n > 0 && n < 6 && starts_at(rest, n, ". ") { return .Some((i / 2, rest[0..n + 1].clone(), rest[n + 2..rest.len()].clone())) }
+    .None
+}
+
+fn heading_of(line: str) -> u64 { let n: u64 = 0; while n < line.len() && line.byte(n) == 35 { n += 1 }; if n >= 1 && n <= 6 && starts_at(line, n, " ") { n } else { 0 } }
+fn is_rule(line: str) -> bool { let t = line.trim(); t == "---" || t == "***" || t == "___" }
+
+/// Lays `text` out in a column `w` wide, starting at (x, y).
+fn laid(k: Kit, mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, size: f32) -> Laid {
+    let o = Laid {}
+    let lh = size * 1.7
+    let at_y = y
+    // Margins between blocks do not add up: the larger one counts.
+    let gap: f32 = 0.0
+    // A finger needs a bigger box to tick, and the phone keeps the dot beside it.
+    let small = k.w < 760.0
+    let lines = text.split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if line.trim().is_empty() { i += 1; continue }
+        let head = heading_of(line)
+        if line.trim().starts_with("```") {
+            let code: Vec<str> = []
+            i += 1
+            while i < lines.len() && !lines[i].trim().starts_with("```") { code.push(lines[i].clone()); i += 1 }
+            i += 1
+            at_y += std.num.max<f32>(gap, size * 0.7)
+            let t = ty(size * 0.85, size * 0.85 * 1.7, MONO5, k.ink)
+            let h = std.num.max<f32>(code.len().to_f32(), 1.0) * t.lh + size * 1.6 + 2.0
+            o.blocks.push(Block { x, y: at_y, w, h, s: Skin { bg: k.editor, line: k.line, radius: 6.0 } })
+            for n in 0..code.len() { let shown = cut(k, mut v, code[n], w - size * 2.0 - 2.0, t); o.pieces.push(Piece { x: x + size + 1.0, y: at_y + size * 0.8 + 1.0 + n.to_f32() * t.lh, w: 0.0, text: shown, t }) }
+            at_y += h
+            gap = size * 0.7
+        } else if head > 0 {
+            let (em, face, before, after) = match head { 1 => (1.75f32, BOLD, 1.0f32, 0.5f32), 2 => (1.4f32, SEMI, 0.9f32, 0.4f32), 3 => (1.15f32, SEMI, 0.8f32, 0.35f32), _ => (1.0f32, SEMI, 0.7f32, 0.3f32) }
+            let hs = size * em
+            at_y += std.num.max<f32>(gap, hs * before)
+            let bits = bits_of(k, line[head + 1..line.len()].trim(), face, if head > 3 { k.text } else { k.ink }, 0)
+            at_y += flow_bits(k, mut v, mut o, bits, x, at_y, w, hs, hs * 1.7)
+            if head == 2 { at_y += hs * 0.25; o.blocks.push(Block { x, y: at_y, w, h: 1.0, s: Skin { bg: k.line } }); at_y += 1.0 }
+            gap = hs * after
+            i += 1
+        } else if is_rule(line) {
+            at_y += std.num.max<f32>(gap, size * 1.5)
+            o.blocks.push(Block { x, y: at_y, w, h: 2.0, s: Skin { bg: k.line } })
+            at_y += 2.0
+            gap = size * 1.5
+            i += 1
+        } else if line.starts_with(">") {
+            at_y += std.num.max<f32>(gap, size * 0.7)
+            let top = at_y
+            let slot = o.blocks.len()
+            o.blocks.push(Block { x, y: top, w, h: 0.0, s: Skin { bg: k.hover, radii: .Some(ui.CornerRadii.new(0.0, 4.0, 4.0, 0.0)) } })
+            at_y += size * 0.65
+            while i < lines.len() && lines[i].starts_with(">") {
+                let inner = lines[i][1..lines[i].len()].trim().clone()
+                let bits = bits_of(k, inner, MED, k.text, 0)
+                at_y += if bits.is_empty() { size * 0.5 } else { flow_bits(k, mut v, mut o, bits, x + 3.0 + size * 0.8, at_y, w - 3.0 - size * 1.6, size, lh) }
+                i += 1
+            }
+            at_y += size * 0.65
+            o.blocks[slot].h = at_y - top
+            o.blocks.push(Block { x, y: top, w: 3.0, h: at_y - top, s: Skin { bg: k.accent } })
+            gap = size * 0.7
+        } else if item_of(line).is_some() {
+            at_y += std.num.max<f32>(gap, size * 0.6)
+            let first = true
+            while i < lines.len() {
+                let .Some(it) = item_of(lines[i]) else { break }
+                if !first { at_y += size * 0.2 }
+                first = false
+                let ix = x + size * 1.5 * (it.0 + 1).to_f32()
+                let body = it.2.clone()
+                let task = body.starts_with("[ ] ") || body.starts_with("[x] ") || body.starts_with("[X] ")
+                let tx = ix
+                if task {
+                    if small { o.ticks.push((ix - 0.9, at_y + 3.6, !body.starts_with("[ ]"))) } else { o.ticks.push((ix - 0.6, at_y + 6.1, !body.starts_with("[ ]"))) }
+                    body = body[4..body.len()].clone()
+                    tx = ix + if small { 29.0 } else { 18.6 }
+                }
+                if task && !small { } else if it.1 == "•" { o.blocks.push(Block { x: ix - size * 0.36 - 12.0, y: at_y + lh / 2.0 - size * 0.14 - (size - 7.0) * 0.15, w: size * 0.36, h: size * 0.36, s: Skin { bg: k.ink, radius: size * 0.18 } }) }
+                else { let t = ty(size, lh, MED, k.ink); let n = wide(k, mut v, it.1, t); o.pieces.push(Piece { x: ix - n - size * 0.35, y: at_y, w: n, text: it.1.clone(), t }) }
+                let bits = bits_of(k, body, MED, k.ink, 0)
+                at_y += flow_bits(k, mut v, mut o, bits, tx, at_y, w - (tx - x), size, lh)
+                i += 1
+            }
+            gap = size * 0.6
+        } else if line.trim().starts_with("|") {
+            let rows: Vec<Vec<str>> = []
+            while i < lines.len() && lines[i].trim().starts_with("|") {
+                let cells = lines[i].trim().split("|")
+                let row: Vec<str> = []
+                for c in 1..cells.len() { if c + 1 < cells.len() || !cells[c].trim().is_empty() { row.push(cells[c].trim().clone()) } }
+                let bar = row.len() > 0
+                for c in row { if !c.replace("-", "").replace(":", "").trim().is_empty() || !c.contains("-") { bar = false } }
+                if !bar { rows.push(move row) }
+                i += 1
+            }
+            at_y += std.num.max<f32>(gap, size * 0.7)
+            let small = size * 0.92
+            for r in 0..rows.len() {
+                let cols = std.num.max<u64>(rows[0].len(), 1).to_f32()
+                let h = small * 1.7 + small * (if r == 0 { 0.8 } else { 0.7 }) + 1.0
+                for c in 0..rows[r].len() {
+                    let (bx, bw) = (x + w / cols * c.to_f32(), w / cols)
+                    if bx + 1.0 > x + w { break }
+                    o.blocks.push(Block { x: bx, y: at_y, w: bw + 1.0, h: h + 1.0, s: Skin { bg: if r == 0 { k.hover } else { NONE }, line: k.line } })
+                    let t = ty(small, small * 1.7, if r == 0 { SEMI } else { MED }, k.ink)
+                    let shown = cut(k, mut v, rows[r][c], bw - small * 1.4, t)
+                    o.pieces.push(Piece { x: bx + small * 0.7, y: at_y + small * 0.37, w: 0.0, text: shown, t })
+                }
+                at_y += h
+            }
+            gap = size * 0.7
+        } else {
+            at_y += std.num.max<f32>(gap, size * 0.6)
+            // Every line of a paragraph starts a new line, as it was written.
+            while i < lines.len() {
+                let next = lines[i].clone()
+                if next.trim().is_empty() || heading_of(next) > 0 || is_rule(next) || next.starts_with(">") || item_of(next).is_some() || next.trim().starts_with("```") || next.trim().starts_with("|") { break }
+                let bits = bits_of(k, next.trim(), MED, k.ink, 0)
+                at_y += flow_bits(k, mut v, mut o, bits, x, at_y, w, size, lh)
+                i += 1
+            }
+            gap = size * 0.6
+        }
+    }
+    o.h = at_y + gap - y
+    o
+}
+
+/// The browser's own checkbox, which the main app shows for tasks and choices.
+fn tick(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, side: f32, on: bool) {
+    if on {
+        plate(mut v, x, y, side, side, Skin { bg: k.accent, radius: 2.5 })
+        at(mut v, snap(x), snap(y), side, side) { mut v => v.canvas_static("tick", ui.Size { w: side, h: side }) { mut c =>
+            let pen = ui.canvas.StrokeStyle { width: side * 0.13, ink: ui.Color.from_rgb(0xFFFFFF, 1.0) }
+            c.line(pt(side * 0.2, side * 0.52), pt(side * 0.42, side * 0.74), pen)
+            c.line(pt(side * 0.39, side * 0.74), pt(side * 0.82, side * 0.26), pen)
+        } }
+    } else { plate(mut v, x, y, side, side, Skin { bg: if k.dark { 0x3B3B3B } else { 0xFFFFFF }, line: if k.dark { 0x858585 } else { 0x767676 }, radius: 2.5 }) }
+}
+
+fn paint(k: Kit, mut v: ui.View<Msg>, o: Laid) {
+    for b in o.blocks { plate(mut v, b.x, b.y, b.w, b.h, b.s) }
+    for c in o.ticks { tick(k, mut v, c.0, c.1, if k.w < 760.0 { 19.8 } else { 14.0 }, c.2) }
+    for p in o.pieces {
+        if p.back != NONE { plate(mut v, p.x - p.t.size * 0.4, p.y + p.t.lh / 2.0 - p.t.size * 0.78, p.w + p.t.size * 0.8, p.t.size * 1.5, Skin { bg: p.back, radius: 3.0 }) }
+        say(k, mut v, p.x, p.y, 0.0, p.text, p.t)
+        if p.under { fill(mut v, p.x, p.y + p.t.lh / 2.0 + p.t.size * 0.56, p.w, 1.0, p.t.color) }
+        if p.through { fill(mut v, p.x, p.y + p.t.lh / 2.0 + p.t.size * 0.08, p.w, 1.0, p.t.color) }
+    }
+}
+
+/// A scrolling page of Markdown filling a box.
+fn reading(k: Kit, mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, px: f32, py: f32, size: f32) {
+    let o = laid(k, mut v, text, px, py, w - px * 2.0, size)
+    v.stack("reading-at", place_box(x, y, w, h)) { mut v => v.scroll("reading", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, o.h + py * 2.0) { mut v => paint(k, mut v, o) } } }
+}

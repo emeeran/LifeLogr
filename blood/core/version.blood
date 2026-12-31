@@ -1,0 +1,26 @@
+/// Guards against two windows, or a retried request, overwriting or repeating work.
+namespace lifelogr.core
+
+/// Names one exact state of an item. `updated_at` has whole seconds, so two quick saves can share it.
+fn version_of(parts: Vec<Option<str>>) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(std.json.encode<Vec<Option<str>>>(parts))
+    let sum = h.finish()
+    std.enc.hex_str(sum)
+}
+
+/// A save that says which version it started from is refused once that version is gone.
+fn check_version(p: std.json.Value, now: str) fails { Fault } {
+    if patch_str(p, "base_version", 64)?.opt() is .Some(base) && base != now {
+        fail Fault { status: 412, detail: "This was changed in another window since you opened it." }
+    }
+}
+
+/// The client's own name for a new item. Sending it twice makes one item, not two.
+fn arg_key(p: std.json.Value) -> Option<str> fails { Fault } {
+    let .Some(k) = patch_str(p, "key", 32)?.opt() else { return .None }
+    let good = k.len() == 32
+    for i in 0..k.len() { let b = k.byte(i); if !(b >= 48 && b <= 57 || b >= 97 && b <= 102) { good = false } }
+    if !good { fail invalid("key must be 32 lowercase hex digits") }
+    .Some(k)
+}

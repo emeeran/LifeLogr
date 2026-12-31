@@ -50,6 +50,8 @@ fn run_notes(command: str, args: std.json.Value) -> str needs { sql.Db } fails {
         "tags_delete" => { tag_delete(arg_i64(args, "id")?)?; "null" }
         "templates_list" => std.json.encode<Vec<Template>>(templates_list()?)
         "templates_create" => std.json.encode<Template>(template_create(payload(args)?)?)
+        "templates_delete" => { template_delete(arg_i64(args, "id")?)?; "null" }
+        "media_all" => std.json.encode<MediaPage>(media_all(arg_i64(args, "offset")?, arg_i64(args, "limit")?)?)
         "notes_list" => std.json.encode<NoteList>(notes_list(args)?)
         "notes_search" => std.json.encode<NoteList>(notes_search(arg_str(args, "q")?, arg_i64(args, "offset")?, arg_i64(args, "limit")?)?)
         "notes_get" => std.json.encode<Note>(note_get(arg_i64(args, "id")?)?)
@@ -58,6 +60,13 @@ fn run_notes(command: str, args: std.json.Value) -> str needs { sql.Db } fails {
         "notes_update" => std.json.encode<Note>(note_update(arg_i64(args, "id")?, payload(args)?)?)
         "notes_delete" => { note_delete(arg_i64(args, "id")?)?; "null" }
         "notes_restore" => std.json.encode<Note>(note_restore(arg_i64(args, "id")?)?)
+        "notes_trash" => std.json.encode<NoteList>(notes_trash(arg_i64(args, "offset")?, arg_i64(args, "limit")?)?)
+        "notes_trash_empty" => std.json.encode<Purged>(notes_trash_empty()?)
+        "notes_purge" => { note_purge(arg_i64(args, "id")?)?; "null" }
+        "settings_get" => std.json.encode<Settings>(settings_get()?)
+        "settings_set" => std.json.encode<Settings>(settings_set(payload(args)?)?)
+        "entries_files" => std.json.encode<Vec<Attached>>(files_list(false, arg_i64(args, "id")?)?)
+        "notes_files" => std.json.encode<Vec<Attached>>(files_list(true, arg_i64(args, "id")?)?)
         "notes_set_pinned" => std.json.encode<Note>(note_pin(arg_i64(args, "id")?, payload(args)?)?)
         "notes_folders_list" => std.json.encode<Vec<Folder>>(folders_list()?)
         "notes_folders_create" => std.json.encode<Folder>(folder_create(payload(args)?)?)

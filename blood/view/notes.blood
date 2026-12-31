@@ -1,0 +1,459 @@
+/// The notes page: the notebook tree or the list of cards on the left, the note on the right.
+namespace lifelogr.view
+
+const COLOURS: [(str, str, u32); 8] = [("Slate", "#64748b", 0x64748B), ("Rose", "#e11d48", 0xE11D48), ("Amber", "#d97706", 0xD97706), ("Emerald", "#059669", 0x059669), ("Sky", "#0284c7", 0x0284C7), ("Violet", "#7c3aed", 0x7C3AED), ("Lime", "#65a30d", 0x65A30D), ("Fuchsia", "#c026d3", 0xC026D3)]
+const RAIL: f32 = 288.0
+
+/// `#rrggbb` as a number, or NONE.
+fn colour_of(text: str) -> u32 {
+    if text.len() != 7 || text.byte(0) != 35 { return NONE }
+    let n: u32 = 0
+    for i in 1..7u64 {
+        let c = std.text.ascii_lower(text.byte(i))
+        let d = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else { return NONE }
+        n = n * 16 + d.to_u32()
+    }
+    n
+}
+
+/// Notebooks in tree order. `text` holds how deep each one is, as spaces.
+fn nested(all: Vec<Named>) -> Vec<Named> {
+    let out: Vec<Named> = []
+    under(all, 0, "", mut out)
+    out
+}
+
+fn under(all: Vec<Named>, parent: i64, indent: str, mut out: Vec<Named>) {
+    if indent.len() > 20 { return }
+    for f in all {
+        if f.parent != parent { continue }
+        let g = f.clone()
+        g.text = indent.clone()
+        out.push(g)
+        under(all, f.id, "$indent ", mut out)
+    }
+}
+
+/// The notes in the chosen order, pinned ones first.
+fn sorted_notes(m: Model) -> Vec<Row> {
+    let out = m.rows.clone()
+    let by = m.sort
+    out.sort_by({ a, b =>
+        if a.pinned != b.pinned { return if a.pinned { .Less } else { .Greater } }
+        if by == 2 { std.text.lower(a.title).cmp(std.text.lower(b.title)) } else if by == 1 { b.id.cmp(a.id) } else { if a.at == b.at { a.id.cmp(b.id) } else { b.at.cmp(a.at) } }
+    })
+    out
+}
+
+/// "2026-12-30T03:03:11" as the clock time today, or the day before that.
+fn clock(m: Model, at: str) -> str {
+    if at.len() < 16 { return at.clone() }
+    let minutes = number(at[11..13]) * 60 + number(at[14..16]) + m.zone
+    let day = at[0..10].clone()
+    if minutes < 0 { minutes += 1440; day = day_after(day, -1) } else if minutes >= 1440 { minutes -= 1440; day = day_after(day, 1) }
+    if day != m.today { return "${day_no(day)} ${SHORT_MONTHS[(month_of(day).month - 1).to_u64()]}${if day[0..4] == m.today[0..4] { "" } else { " ${day[0..4]}" }}" }
+    let h = minutes / 60
+    "${two(if h % 12 == 0 { 12 } else { h % 12 })}:${two(minutes % 60)} ${if h < 12 { "AM" } else { "PM" }}"
+}
+
+/// A note's text on one line, without its Markdown marks.
+fn plain_line(text: str) -> str {
+    let out = ""
+    for l in text.split("\n") {
+        let t = l.trim().clone()
+        let n = heading_of(t)
+        if n > 0 { t = t[n + 1..t.len()].clone() }
+        for lead in ["- [ ] ", "- [x] ", "- ", "* ", "> "] { if t.starts_with(lead) { t = t[lead.len()..t.len()].clone(); break } }
+        t = t.replace("**", "").replace("[[", "").replace("]]", "").replace("`", "").trim().clone()
+        if !t.is_empty() { if !out.is_empty() { out.push(" ") }; out.push(t) }
+    }
+    out
+}
+
+fn where_note(m: Model, r: Row) -> str { let at = clock(m, r.at); if r.folder != 0 { "$at · ${name_in(m.folders, r.folder)}" } else { at } }
+
+/// How many of a notebook's notes, those in the notebooks inside it included.
+fn all_inside(m: Model, id: i64) -> i64 {
+    let n = 0i64
+    for f in m.folders { if f.id == id { n += f.count }; if f.parent == id { n += all_inside(m, f.id) } }
+    n
+}
+
+fn notes_page(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    let right = if m.full && m.draft.is_some() { x } else { x + RAIL + 4.0 }
+    if right > x { rail(m, k, mut v, x) }
+    if m.draft is .Some(d) { if d.note { note_editor(m, k, mut v, d, right, k.w - right); return } }
+    let mid = right + (k.w - right) / 2.0
+    pic(mut v, mid - 16.0, k.h / 2.0 - 44.0, 32.0, I_NOTEBOOK_PEN, mix(k.surface, k.quiet, 0.5))
+    say(k, mut v, right, k.h / 2.0, k.w - right, if unsure(m) { "Loading…" } else if m.rows.is_empty() { "No notes yet" } else { "Select a note" }, ty(14.0, 20.0, MED, k.text).mid())
+    word_btn(k, mut v, "first-note", "New note", mid - 44.0, k.h / 2.0 + 30.0, 88.0, 28.0, ty(12.0, 16.0, MED, 0xFFFFFF), Skin { bg: k.accent, hover: k.accent_hover, radius: 6.0 }, .New)
+}
+
+fn rail_bg(k: Kit) -> u32 { mix(k.surface, if k.dark { 0x212124 } else { 0xEEEEF0 }, 0.3) }
+
+fn rail(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    let bg = rail_bg(k)
+    fill(mut v, x, 0.0, RAIL, k.h, bg)
+    fill(mut v, x + RAIL - 1.0, 0.0, 5.0, k.h, k.line)
+    pic(mut v, x + 12.0, 13.5, 15.0, I_NOTEBOOK_PEN, k.accent)
+    say(k, mut v, x + 33.0, 11.0, 0.0, "Notes", ty(14.0, 20.0, SEMI, k.ink))
+    v.describe_heading()
+    say(k, mut v, x + 80.4, 13.5, 0.0, "(${m.total})", ty(10.0, 15.0, MED, k.quiet))
+    plate(mut v, x + 174.0, 11.0, 46.0, 20.0, Skin { bg: k.hover, radius: 5.6 })
+    let on = Skin { bg: k.surface, radius: 4.8 }
+    tap(mut v, "as-tree", "Notebook tree", x + 175.0, 12.0, 22.0, 18.0, if m.listed { Skin {} } else { on }, .Listed(false)) { mut v => pic(mut v, 5.0, 3.0, 12.0, I_LIST_TREE, if m.listed { k.quiet } else { k.accent }) }
+    tap(mut v, "as-list", "List with previews", x + 197.0, 12.0, 22.0, 18.0, if m.listed { on } else { Skin {} }, .Listed(true)) { mut v => pic(mut v, 5.0, 3.0, 12.0, I_ROWS_3, if m.listed { k.accent } else { k.quiet }) }
+    icon_btn(k, mut v, "new", "New note", x + 226.0, 10.0, 22.0, 14.0, I_PLUS, k.quiet, .New)
+    icon_btn(k, mut v, "bring", "Import a Markdown note", x + 254.0, 10.5, 21.0, 13.0, I_UPLOAD, k.quiet, .Later("Importing a Markdown file"))
+    fill(mut v, x, 42.0, RAIL - 1.0, 1.0, k.line)
+    plate(mut v, x + 8.0, 51.0, 271.0, 30.5, Skin { bg: k.hover, line: k.line, radius: 4.0 })
+    entry(m, k, mut v, .Find, "Search notes", "Search notes…  (Ctrl+P to jump)", x + 37.0, 51.0, 241.0, 30.5, ty(11.0, 16.5, MED, k.ink), Skin { bg: k.hover }, 0.0)
+    pic(mut v, x + 16.0, 60.25, 12.0, I_SEARCH, k.quiet)
+    fill(mut v, x, 89.5, RAIL - 1.0, 1.0, k.line)
+    if m.listed || !m.find.trim().is_empty() { note_cards(m, k, mut v, x, bg) } else { note_tree(m, k, mut v, x, bg) }
+}
+
+fn note_tree(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, bg: u32) {
+    let notes = sorted_notes(m)
+    let loose: i64 = 0
+    for n in notes { if n.folder == 0 { loose += 1 } }
+    let height: f32 = 40.0 + 26.0 * 3.0
+    let folders = nested(m.folders)
+    height += (folders.len() + notes.len() * 3).to_f32() * 26.0
+    v.stack("tree-at", place_box(x, 90.5, RAIL - 1.0, k.h - 90.5)) { mut v => v.scroll("tree", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, RAIL - 1.0, height) { mut v =>
+        let y: f32 = 8.0
+        branch(m, k, mut v, 0, "All Notes", m.total, I_INBOX, 0.0, y, bg)
+        y += 26.0
+        if m.open.contains(0) { for n in notes { leaf_row(m, k, mut v, "all", n, 0.0, y, bg); y += 24.0 } }
+        branch(m, k, mut v, -1, "Unfiled", loose, I_FILE_TEXT, 0.0, y, bg)
+        y += 26.0
+        if m.open.contains(-1) { for n in notes { if n.folder == 0 { leaf_row(m, k, mut v, "loose", n, 0.0, y, bg); y += 24.0 } } }
+        say(k, mut v, 10.0, y + 13.25, 0.0, "NOTEBOOKS", ty(9.0, 13.5, GROUP, k.quiet))
+        icon_btn(k, mut v, "new-book", "New notebook", 261.0, y + 12.0, 16.0, 12.0, I_FOLDER_PLUS, k.quiet, .Prompt(.NewFolder(0)))
+        y += 26.0
+        if folders.is_empty() { say(k, mut v, 10.0, y + 8.0, 0.0, "No notebooks yet", ty(11.0, 16.5, MED, k.quiet)) }
+        let _ = books(m, k, mut v, notes, 0, 0.0, y, bg)
+    } } }
+}
+
+/// The notebooks inside `parent`, with what is open under them. Returns where they end.
+fn books(m: Model, k: Kit, mut v: ui.View<Msg>, notes: Vec<Row>, parent: i64, depth: f32, from: f32, bg: u32) -> f32 {
+    let y = from
+    if depth > 20.0 { return y }
+    for f in m.folders {
+        if f.parent != parent { continue }
+        branch(m, k, mut v, f.id, f.name, f.count, if m.open.contains(f.id) { I_FOLDER_OPEN } else { I_FOLDER }, depth, y, bg)
+        y += 26.0
+        if m.open.contains(f.id) {
+            y = books(m, k, mut v, notes, f.id, depth + 1.0, y, bg)
+            for n in notes { if n.folder == f.id { leaf_row(m, k, mut v, "in", n, depth, y, bg); y += 24.0 } }
+        }
+    }
+    y
+}
+
+fn branch(m: Model, k: Kit, mut v: ui.View<Msg>, id: i64, name: str, count: i64, icon: Icon, depth: f32, y: f32, bg: u32) {
+    let left = 12.0 + depth * 12.0
+    let open = m.open.contains(id)
+    let tint = if id > 0 { colour_of(tint_of(m, id)) } else { NONE }
+    let small = ty(9.0, 13.5, MED, k.quiet)
+    let end: f32 = if id > 0 { 260.0 } else { 281.0 }
+    let nw = wide(k, mut v, "$count", small)
+    let t = ty(11.5, 17.25, MED, k.text)
+    let shown = cut(k, mut v, name, end - 11.0 - nw - left - 44.0, t)
+    tap(mut v, "branch-$id", "$name, ${plural(count, "note", "notes")}", left, y, end - left, 27.47, Skin { hover: mix(bg, k.hover, 0.7), radius: 6.0 }, .Fold(id)) { mut v =>
+        pic(mut v, 6.4, 7.2, 13.0, if open { I_CHEVRON_DOWN } else { I_CHEVRON_RIGHT }, k.quiet)
+        pic(mut v, 25.8, 7.7, 12.0, icon, if tint == NONE { k.text } else { tint })
+        say(k, mut v, 44.2, 5.1, 0.0, shown, t)
+        say(k, mut v, end - left - 6.4 - nw, 7.0, 0.0, "$count", small)
+    }
+    if id > 0 {
+        let lit = m.menu is .Some(.Notebook(at)) && at == id
+        icon_tap(mut v, "book-$id", "Actions for $name", 262.0, y + 4.2, 19.0, 13.0, I_ELLIPSIS, if lit { k.quiet } else { bg }, Skin { hover: k.hover, radius: 4.0 }, .Show(.Notebook(id)))
+    }
+}
+
+fn tint_of(m: Model, id: i64) -> str { for f in m.folders { if f.id == id { return f.color.clone() } }; "" }
+
+fn leaf_row(m: Model, k: Kit, mut v: ui.View<Msg>, under: str, n: Row, depth: f32, y: f32, bg: u32) {
+    let on = if m.draft is .Some(d) { d.note && d.id == n.id } else { false }
+    let left = 24.0 + depth * 12.0
+    let lit = if on { mix(bg, k.accent, 0.15) } else { NONE }
+    let tint = colour_of(n.color)
+    let t = ty(11.5, 17.25, MED, if on { k.accent } else { k.text })
+    let shown = cut(k, mut v, named(n.title), 251.45 - left - 20.0 - if n.pinned { 15.4 } else { 0.0 }, t)
+    tap(mut v, "leaf-$under-${n.id}", named(n.title), 6.0, y, 275.0, 26.19, Skin { bg: lit, hover: if on { lit } else { mix(bg, k.hover, 0.7) }, radius: 6.0 }, .Open(n.id, true)) { mut v =>
+        pic(mut v, left - 4.4, 7.1, 12.0, if n.locked { I_LOCK } else { I_FILE_TEXT }, if tint != NONE { tint } else if on { k.accent } else { k.quiet })
+        say(k, mut v, left + 14.0, 4.5, 0.0, shown, t)
+        if n.pinned { pic(mut v, 236.45, 8.6, 9.0, I_PIN, k.accent) }
+    }
+    icon_tap(mut v, "leaf-more-$under-${n.id}", "Actions for ${named(n.title)}", 256.2, y + 4.7, 18.4, 12.0, I_ELLIPSIS, if on { k.quiet } else { bg }, Skin { hover: k.hover, radius: 4.0 }, .Show(.Leaf(n.id)))
+}
+
+fn note_cards(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, bg: u32) {
+    let small = ty(10.0, 15.0, MED, k.quiet)
+    say(k, mut v, x + 10.0, 95.0, 0.0, "Sort", small)
+    let names: [str; 3] = ["Last edited", "Created", "Title"]
+    tap(mut v, "sort", "Sort: ${names[m.sort.to_u64() % 3]}", x + 35.3, 94.5, 72.0, 16.0, Skin { radius: 3.0 }, .Sorted((m.sort + 1) % 3)) { mut v =>
+        say(k, mut v, 0.0, 0.5, 0.0, names[m.sort.to_u64() % 3], ty(10.0, 15.0, MED, k.text))
+        drop_arrow(mut v, 72.0, 8.0, k.text)
+    }
+    fill(mut v, x, 114.5, RAIL - 1.0, 1.0, k.line)
+    let notes = sorted_notes(m)
+    if notes.is_empty() { say(k, mut v, x, 140.0, RAIL - 1.0, if waiting(m, .List) { "Searching…" } else { "No notes match" }, ty(11.0, 16.5, MED, k.quiet).mid()) }
+    v.stack("cards-at", place_box(x, 115.5, RAIL - 1.0, k.h - 115.5)) { mut v => v.scroll("cards", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, RAIL - 1.0, notes.len().to_f32() * 66.0 + 10.0) { mut v =>
+        for i in 0..notes.len() { note_card(m, k, mut v, notes[i], 6.0, 4.0 + i.to_f32() * 66.0, 275.0, false, bg) }
+    } } }
+}
+
+/// One note as a card: its name and when, a line of text, its tags.
+fn note_card(m: Model, k: Kit, mut v: ui.View<Msg>, n: Row, x: f32, y: f32, w: f32, large: bool, bg: u32) {
+    let on = if m.draft is .Some(d) { d.note && d.id == n.id && !large } else { false }
+    let tint = if colour_of(n.color) != NONE { colour_of(n.color) } else { colour_of(tint_of(m, n.folder)) }
+    let (h, l, r) = if large { (78.0f32, 16.0f32, 13.0f32) } else { (64.0f32, 11.0f32, 8.0f32) }
+    let card = if large { Skin { bg: mix(bg, k.editor, 0.4), hover: k.hover, line: k.line, radius: 10.0 } } else { Skin { bg: if on { mix(bg, k.accent, 0.14) } else { NONE }, hover: if on { mix(bg, k.accent, 0.14) } else { k.hover }, radius: 6.0 } }
+    let (t, date, line, tag) = if large { (ty(15.0, 22.5, SEMI, k.ink), ty(12.0, 18.0, MED, k.quiet), ty(13.0, 19.5, MED, k.quiet), ty(11.0, 16.5, MED, mix(k.surface, k.accent, 0.85))) } else { (ty(12.0, 18.0, SEMI, k.ink), ty(10.0, 15.0, MED, k.quiet), ty(11.0, 16.5, MED, k.quiet), ty(10.0, 15.0, MED, mix(k.surface, k.accent, 0.85))) }
+    let when = cut(k, mut v, where_note(m, n), (w - l - r) * 0.45, date)
+    let dw = wide(k, mut v, when, date)
+    let text = if n.locked { "Encrypted" } else { plain_line(n.snippet) }
+    let rows = t.lh + (if text.is_empty() { 0.0 } else { line.lh + 2.0 }) + if n.tag_list.is_empty() { 0.0 } else { tag.lh + 2.0 }
+    let top = std.num.max<f32>((h - rows) / 2.0, if large { 11.0 } else { 6.0 })
+    tap(mut v, "card-${n.id}", "${named(n.title)}, $when", x, y, w, h, card, .Open(n.id, true)) { mut v =>
+        if tint != NONE { plate(mut v, 3.0, 8.0, 3.0, h - 16.0, Skin { bg: tint, radius: 1.5 }) }
+        let tx = l
+        if n.pinned { pic(mut v, l, top + t.lh / 2.0 - if large { 6.0 } else { 5.0 }, if large { 12.0 } else { 10.0 }, I_PIN, k.accent); tx += if large { 17.0 } else { 15.0 } }
+        if n.locked { pic(mut v, tx, top + t.lh / 2.0 - 5.0, 10.0, I_LOCK, k.quiet); tx += 15.0 }
+        let title = cut(k, mut v, named(n.title), w - r - dw - 5.0 - tx, t)
+        say(k, mut v, tx, top, 0.0, title, t)
+        say(k, mut v, w - r - dw, top + (t.lh - date.lh) / 2.0, 0.0, when, date)
+        let shown = cut(k, mut v, text, w - l - r, line)
+        say(k, mut v, l, top + t.lh + if n.tag_list.is_empty() { 2.0 } else { if large { 2.0 } else { 2.0 } }, 0.0, shown, line)
+        let cx = l
+        for g in n.tag_list { let gw = wide(k, mut v, g, tag); if cx + gw > w - r { break }; say(k, mut v, cx, top + t.lh + (if large { 20.0 } else { 19.7 }), 0.0, g, tag); cx += gw + 4.0 }
+    }
+}
+
+/// The buttons that switch between writing and reading a note.
+fn view_switch(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    plate(mut v, x, 8.2, 82.0, 26.0, Skin { bg: k.hover, radius: 6.4 })
+    let on = Skin { bg: k.surface, radius: 4.8, shadow: 2.0, drop: 1.0, shade: 0.15 }
+    let at_edit = !m.preview && !m.split
+    tap(mut v, "note-edit", "Edit", x + 2.0, 10.2, 26.0, 22.0, if at_edit { on } else { Skin {} }, .Reading) { mut v => pic(mut v, 6.5, 4.5, 13.0, I_PENCIL, if at_edit { k.accent } else { k.quiet }) }
+    tap(mut v, "note-split", "Side-by-side preview", x + 28.0, 10.2, 26.0, 22.0, if m.split { on } else { Skin {} }, .Split) { mut v => pic(mut v, 6.5, 4.5, 13.0, I_COLUMNS_2, if m.split { k.accent } else { k.quiet }) }
+    tap(mut v, "note-read", "Preview", x + 54.0, 10.2, 26.0, 22.0, if m.preview { on } else { Skin {} }, .Preview) { mut v => pic(mut v, 6.5, 4.5, 13.0, I_EYE, if m.preview { k.accent } else { k.quiet }) }
+}
+
+fn note_editor(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft, x: f32, w: f32) {
+    let r = x + w
+    let size = m.font.to_f32()
+    if m.full { icon_btn(k, mut v, "unfull", "Leave fullscreen", r - 308.0, 7.2, 28.0, 14.0, I_MINIMIZE_2, k.text, .Full) }
+    entry(m, k, mut v, .Title, "Note title", "Untitled note", x + 14.4, 10.0, w - 285.3, 22.5, ty(15.0, 22.5, SEMI, k.ink), Skin { bg: k.surface }, 0.0)
+    if d.id != 0 {
+        icon_btn(k, mut v, "lock", if d.locked { "Decrypt note" } else { "Encrypt note" }, r - 266.2, 7.2, 28.0, 16.0, if d.locked { I_LOCK } else { I_LOCK_OPEN }, k.text, .Prompt(if d.locked { .Unlock } else { .Lock }))
+        icon_btn(k, mut v, "pin", if d.pinned { "Unpin note" } else { "Pin note" }, r - 233.4, 7.2, 28.0, 14.0, I_PIN, if d.pinned { k.accent } else { k.text }, .Pin)
+    }
+    fill(mut v, r - 198.2, 13.2, 1.0, 16.0, k.line)
+    view_switch(m, k, mut v, r - 190.0)
+    icon_btn(k, mut v, "outline", "Outline", r - 103.2, 7.2, 28.0, 14.0, I_LIST, k.text, .Later("The outline"))
+    icon_btn(k, mut v, "note-ai", "AI tools", r - 70.4, 7.2, 28.0, 14.0, I_SPARKLES, k.text, .Later("The writing assistant"))
+    icon_btn(k, mut v, "note-more", "More note actions", r - 37.6, 7.2, 28.0, 15.0, I_ELLIPSIS, k.text, .Show(.Note))
+    fill(mut v, x, 42.4, w, 1.0, k.line)
+    let y: f32 = 43.4
+    if !d.locked { let h = toolbar(m, k, mut v, x, y, w); y += h + 1.0; fill(mut v, x, y - 1.0, w, 1.0, k.line) }
+    if d.id != 0 && !d.locked { page_tabs(m, k, mut v, d, x, y + 5.0, w, k.surface); y += 30.5; fill(mut v, x, y - 1.0, w, 1.0, k.line) }
+    let foot = k.h - 34.6
+    let linked = d.links.len()
+    let under: f32 = if linked == 0 { 0.0 } else if m.links_open { 25.5 + std.num.min<f32>(linked.to_f32(), 5.0) * 26.0 } else { 25.5 }
+    let strip = if d.locked || d.files.is_empty() { 0.0 } else { strip_height(m, d, w - 25.0) + 17.0 }
+    let end = foot - under - strip
+    if d.locked { locked_page(k, mut v, d, x, y, w, end - y, size) }
+    else {
+        let half = if m.split { snap(w / 2.0) } else { w }
+        if m.preview { reading(k, mut v, d.body, x, y, w, end - y, 17.6, 14.4, size) }
+        else { at(mut v, x, y, half, end - y) { mut v => v.surface("body", BODY_SLOT, .Fill, .Fill) } }
+        if m.split && !m.preview { fill(mut v, x + half, y, 1.0, end - y, k.line); reading(k, mut v, d.body, x + half + 1.0, y, w - half - 1.0, end - y, 17.6, 14.4, size) }
+    }
+    if strip > 0.0 { fill(mut v, x, end, w, 1.0, k.line); let _ = files_strip(m, k, mut v, d, x + 12.0, end + 9.0, w - 25.0, k.surface) }
+    if linked > 0 {
+        let ly = foot - under
+        fill(mut v, x, ly, w, 1.0, k.line)
+        tap(mut v, "links", "Linked from ${plural(linked.to_i64(), "note", "notes")}", x, ly + 1.0, w, 24.5, Skin { hover: k.hover }, .Links) { mut v =>
+            pic(mut v, 12.0, 6.75, 11.0, if m.links_open { I_CHEVRON_DOWN } else { I_CHEVRON_RIGHT }, k.quiet)
+            pic(mut v, 29.0, 6.75, 11.0, I_LINK_2, k.quiet)
+            say(k, mut v, 46.0, 4.0, 0.0, "Linked from ${plural(linked.to_i64(), "note", "notes")}", ty(11.0, 16.5, MED, k.quiet))
+        }
+        if m.links_open { for i in 0..linked { if i < 5 {
+            let row = d.links[i]
+            tap(mut v, "link-${row.id}", named(row.title), x + 8.0, ly + 25.5 + i.to_f32() * 26.0, w - 16.0, 26.0, Skin { hover: k.hover, radius: 4.0 }, .Open(row.id, true)) { mut v => pic(mut v, 20.0, 7.5, 11.0, I_FILE_TEXT, k.quiet); say(k, mut v, 38.0, 4.0, 0.0, named(row.title), ty(12.0, 18.0, MED, k.text)) }
+        } } }
+    }
+    fill(mut v, x, foot, w, 34.6, k.editor)
+    fill(mut v, x, foot, w, 1.0, k.line)
+    let small = ty(11.0, 16.5, MED, k.ink)
+    let deep = if d.folder == 0 { 0u64 } else { depth_of(m, d.folder) }
+    let home = if d.folder == 0 { "Unfiled" } else { name_in(m.folders, d.folder) }
+    tap(mut v, "home", "Notebook: $home", x + 9.6, foot + 5.9, 91.2, 23.8, Skin { bg: k.hover, line: k.line, radius: 5.6 }, .Show(.Move)) { mut v =>
+        let shown = cut(k, mut v, "${"\u{a0}\u{a0}\u{a0}\u{a0}".repeat(deep)}${if deep > 0 { "└ " } else { "" }}$home", 60.0, small)
+        say(k, mut v, 9.0, 3.6, 0.0, shown, small)
+        drop_arrow(mut v, 91.2, 11.9, k.ink)
+    }
+    let count = "${d.tags.len()}"
+    tap(mut v, "note-tags", "Tags, $count on this note", x + 108.0, foot + 6.9, 27.8 + wide(k, mut v, count, small), 22.9, Skin { bg: k.hover, radius: 5.6 }, .Later("Picking tags from a list")) { mut v => pic(mut v, 7.2, 5.9, 11.0, I_HASH, k.text); say(k, mut v, 20.6, 3.2, 0.0, count, ty(11.0, 16.5, MED, k.text)) }
+    icon_btn(k, mut v, "attach", "Attach files", x + 148.0, foot + 7.0, 22.0, 13.0, I_PAPERCLIP, k.text, .AddFile)
+    if m.dirty { say(k, mut v, r - 9.6 - 130.0, foot + 10.3, 70.0, if waiting(m, .Save) { "Saving…" } else { "Not saved" }, ty(10.0, 15.0, MED, k.quiet).right()) }
+    say(k, mut v, r - 9.6 - 60.0, foot + 10.3, 60.0, plural(words_in(d.body), "word", "words"), ty(10.0, 15.0, MED, k.quiet).right())
+}
+
+/// How many notebooks this one is inside.
+fn depth_of(m: Model, id: i64) -> u64 { for b in nested(m.folders) { if b.id == id { return b.text.len() } }; 0 }
+
+/// The pages of a note, as tabs standing on the line below them.
+fn page_tabs(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft, x: f32, y: f32, w: f32, bg: u32) {
+    let cx = x + 8.0
+    let all: Vec<Named> = [Named { id: 0, name: if d.page == 0 { d.title.clone() } else { note_row(m, d.id).title } }]
+    for p in d.pages { all.push(p.clone()) }
+    for p in all {
+        let on = p.id == d.page
+        let t = ty(11.0, 16.5, MED, if on { k.ink } else { k.quiet })
+        let name = cut(k, mut v, named(if on { d.title.clone() } else { p.name.clone() }), 140.0, t)
+        // A page nobody coloured gets a colour from its place in the list.
+        let tint = if p.id == 0 { NONE } else if colour_of(p.color) != NONE { colour_of(p.color) } else { page_tint(d, p.id) }
+        let nw = wide(k, mut v, name, t)
+        let tw = 20.0 + nw + (if tint == NONE { 0.0 } else { 11.0 }) + if p.id == 0 { 0.0 } else { 18.0 }
+        if cx + tw > x + w - 40.0 { break }
+        let up: f32 = if on { 0.0 } else { -1.0 }
+        let top = ui.CornerRadii.new(6.0, 6.0, 0.0, 0.0)
+        tap(mut v, "page-${p.id}", "Page ${named(p.name)}", cx, y + up, tw, 25.5, Skin { bg: if on { bg } else { NONE }, hover: if on { bg } else { k.hover }, line: if on { k.line } else { NONE }, radii: .Some(top) }, .Page(p.id)) { mut v =>
+            if on { plate(mut v, 1.0, 1.0, tw - 2.0, 12.0, Skin { bg: k.accent, radii: .Some(ui.CornerRadii.new(5.0, 5.0, 0.0, 0.0)) }); plate(mut v, 1.0, 3.0, tw - 2.0, 22.5, Skin { bg, radii: .Some(ui.CornerRadii.new(4.0, 4.0, 0.0, 0.0)) }); fill(mut v, 1.0, 24.5, tw - 2.0, 1.0, bg) }
+            let ix: f32 = 10.0
+            if tint != NONE { plate(mut v, ix, 10.25, 6.0, 6.0, Skin { bg: tint, radius: 3.0 }); ix += 11.0 }
+            say(k, mut v, ix, 5.0, 0.0, name, t)
+        }
+        if on && p.id != 0 { icon_tap(mut v, "page-drop", "Delete page", cx + tw - 23.0, y + 6.75, 13.0, 11.0, I_X, k.quiet, Skin { hover: k.hover, radius: 3.0 }, .Prompt(.DropPage)) }
+        cx += tw + 2.0
+    }
+    icon_btn(k, mut v, "page-new", "Add page", cx + 2.0, y + 1.0, 23.0, 13.0, I_PLUS, k.quiet, .AddPage)
+}
+
+fn page_tint(d: Draft, id: i64) -> u32 { COLOURS[(id % 8).to_u64()].2 }
+
+/// One line of a menu. Returns where the next goes.
+fn choice(k: Kit, mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, w: f32, icon: Icon, color: u32, big: bool, move msg: Msg) -> f32 {
+    let h: f32 = if big { 47.0 } else { 30.0 }
+    tap(mut v, key, label, x, y, w, h, Skin { hover: k.hover, radius: 6.0 }, msg) { mut v =>
+        if big { pic(mut v, 12.0, 14.5, 18.0, icon, color); say(k, mut v, 42.0, 12.25, 0.0, label, ty(15.0, 22.5, MED, color)) }
+        else { pic(mut v, 8.0, 8.5, 13.0, icon, color); say(k, mut v, 31.0, 6.0, 0.0, label, ty(12.0, 18.0, MED, color)) }
+    }
+    y + h
+}
+
+/// Nine round colours to choose from. Returns where the row ends.
+fn colour_row(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, now: str, big: bool, folder: i64) -> f32 {
+    let (side, step) = if big { (32.0f32, 40.0f32) } else { (20.0f32, 25.0f32) }
+    let (cx, cy) = (x, y)
+    for i in 0..9u64 {
+        let (name, hex, color) = if i < 8 { COLOURS[i] } else { ("No colour", "", k.hover) }
+        if cx + side > x + w { cx = x; cy += step }
+        let on = now == hex
+        tap(mut v, "colour-$i", name, cx, cy, side, side, Skin { bg: color, line: mix(color, 0x000000, 0.15), radius: side / 2.0 }, .Colour(folder, hex.clone())) { mut v => if on { pic(mut v, (side - 12.0) / 2.0, (side - 12.0) / 2.0, 12.0, I_CHECK, if i < 8 { 0xFFFFFF } else { k.ink }) } }
+        cx += step
+    }
+    cy + side
+}
+
+/// The menus of the notes page, where they opened from.
+fn note_menu(m: Model, k: Kit, mut v: ui.View<Msg>, what: Menu) {
+    match what {
+        .Notebook(id) => {
+            let y = std.num.min<f32>(book_top(m, id) + 25.0, k.h - 226.0)
+            let x = side_width(m) + 262.0
+            panel(k, mut v, x, y, 246.0, 218.5, 8.0)
+            say(k, mut v, x + 13.0, y + 9.0, 0.0, name_in(m.folders, id), ty(11.0, 16.5, SEMI, k.ink))
+            let cy = choice(k, mut v, "book-note", "New note here", x + 5.0, y + 31.5, 236.0, I_FILE_TEXT, k.ink, false, .NewIn(id))
+            cy = choice(k, mut v, "book-sub", "New sub-notebook", x + 5.0, cy, 236.0, I_FOLDER_PLUS, k.ink, false, .Prompt(.NewFolder(id)))
+            cy = choice(k, mut v, "book-name", "Rename…", x + 5.0, cy, 236.0, I_PENCIL, k.ink, false, .Prompt(.RenameFolder(id)))
+            let _ = colour_row(k, mut v, x + 13.0, cy + 6.0, 224.0, tint_of(m, id), false, id)
+            cy = choice(k, mut v, "book-move", "Move to…", x + 5.0, cy + 32.0, 236.0, I_FOLDER_INPUT, k.ink, false, .MoveBook(id))
+            let _ = choice(k, mut v, "book-drop", "Delete notebook", x + 5.0, cy, 236.0, I_TRASH_2, k.danger, false, .Prompt(.DropFolder(id)))
+        }
+        .Move => {
+            let books = nested(m.folders)
+            let h = std.num.min<f32>(41.5 + (books.len() + 1).to_f32() * 30.0, k.h - 60.0)
+            let (x, y) = if m.moving != 0 { (side_width(m) + 262.0, 120.0f32) } else { (side_width(m) + RAIL + 14.0, k.h - 38.0 - h) }
+            panel(k, mut v, x, y, 246.0, h, 8.0)
+            say(k, mut v, x + 13.0, y + 9.0, 0.0, if m.moving != 0 { "Move ${name_in(m.folders, m.moving)} to" } else { "Move to notebook" }, ty(11.0, 16.5, SEMI, k.ink))
+            v.stack("move-at", place_box(x + 5.0, y + 31.5, 236.0, h - 36.5)) { mut v => v.scroll("move", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, 236.0, (books.len() + 1).to_f32() * 30.0) { mut v => let _ = book_choices(m, k, mut v, books, 0.0, 0.0, 236.0, false) } } }
+        }
+        _ => {
+            let id = if what is .Leaf(n) { n } else { 0i64 }
+            let r = note_row(m, id)
+            let (x, y) = if id != 0 { (side_width(m) + 256.0, std.num.min<f32>(leaf_top(m, id) + 24.0, k.h - 252.0)) } else { (k.w - 244.0, 39.0f32) }
+            panel(k, mut v, x, y, 244.0, 243.5, 8.0)
+            let head = ty(11.0, 16.5, SEMI, k.ink)
+            let name = cut(k, mut v, named(r.title), 218.0, head)
+            say(k, mut v, x + 13.0, y + 9.0, 0.0, name, head)
+            note_actions(k, mut v, r, x + 5.0, y + 31.5, 234.0, false)
+        }
+    }
+}
+
+fn note_actions(k: Kit, mut v: ui.View<Msg>, r: Row, x: f32, y: f32, w: f32, big: bool) {
+    let cy = choice(k, mut v, "do-pin", if r.pinned { "Unpin" } else { "Pin to top" }, x, y, w, if r.pinned { I_PIN_OFF } else { I_PIN }, k.ink, big, .Pin)
+    let pad: f32 = if big { 12.0 } else { 8.0 }
+    let end = colour_row(k, mut v, x + pad, cy + if big { 10.0 } else { 6.0 }, w - pad * 2.0 + 5.0, r.color, big, 0)
+    cy = end + if big { 10.0 } else { 6.0 }
+    cy = choice(k, mut v, "do-move", "Move to notebook…", x, cy, w, I_FOLDER_INPUT, k.ink, big, .MoveBook(0))
+    if !big { cy = choice(k, mut v, "do-new", "New note", x, cy, w, I_PLUS, k.ink, big, .New) }
+    cy = choice(k, mut v, "do-export", "Export as Markdown", x, cy, w, I_DOWNLOAD, k.ink, big, .Later("Exporting a note"))
+    let _ = choice(k, mut v, "do-drop", "Delete note", x, cy, w, I_TRASH_2, k.danger, big, .Prompt(.DropItem))
+}
+
+fn book_choices(m: Model, k: Kit, mut v: ui.View<Msg>, books: Vec<Named>, x: f32, y: f32, w: f32, big: bool) -> f32 {
+    let now = if m.moving != 0 { -2 } else if m.draft is .Some(d) { d.folder } else { 0 }
+    let cy = choice(k, mut v, "to-0", if m.moving != 0 { "Top level" } else { "Unfiled" }, x, y, w, I_INBOX, if now == 0 { k.accent } else { k.ink }, big, .PickNotebook(0))
+    for b in books {
+        let dx = b.text.len().to_f32() * 14.0
+        cy = choice(k, mut v, "to-${b.id}", b.name, x + dx, cy, w - dx, I_FOLDER, if now == b.id { k.accent } else { k.ink }, big, .PickNotebook(b.id))
+    }
+    cy
+}
+
+fn note_row(m: Model, id: i64) -> Row {
+    let want = if id != 0 { id } else if m.draft is .Some(d) { d.id } else { 0 }
+    for r in m.rows { if r.id == want { return r.clone() } }
+    Row { id: want, note: true, date: "", title: if m.draft is .Some(d) { d.title.clone() } else { "" }, snippet: "", locked: false, pinned: if m.draft is .Some(d) { d.pinned } else { false }, tags: "", files: 0 }
+}
+
+/// Where a notebook's row is in the tree, if nothing is scrolled.
+fn book_top(m: Model, id: i64) -> f32 {
+    let y = 90.5 + 8.0 + 78.0
+    let loose = 0u64
+    for r in m.rows { if r.folder == 0 { loose += 1 } }
+    if m.open.contains(0) { y += m.rows.len().to_f32() * 24.0 }
+    if m.open.contains(-1) { y += loose.to_f32() * 24.0 }
+    top_in(m, id, 0, y, 0).0
+}
+
+fn top_in(m: Model, id: i64, parent: i64, from: f32, depth: i64) -> (f32, bool) {
+    let y = from
+    if depth > 20 { return (y, false) }
+    for f in m.folders {
+        if f.parent != parent { continue }
+        if f.id == id { return (y, true) }
+        y += 26.0
+        if m.open.contains(f.id) {
+            let inner = top_in(m, id, f.id, y, depth + 1)
+            if inner.1 { return inner }
+            y = inner.0
+            for r in m.rows { if r.folder == f.id { y += 24.0 } }
+        }
+    }
+    (y, false)
+}
+
+fn leaf_top(m: Model, id: i64) -> f32 {
+    let y: f32 = 90.5 + 8.0 + 26.0
+    let notes = sorted_notes(m)
+    if m.open.contains(0) { for n in notes { if n.id == id { return y }; y += 24.0 } }
+    y
+}

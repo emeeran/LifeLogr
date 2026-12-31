@@ -1,0 +1,808 @@
+/// The phone layout: five tabs along the bottom, and pages that cover the whole window for reading and writing.
+namespace lifelogr.view
+
+const TAB_BAR: f32 = 66.5
+const PHONE_TABS: [(Place, str, Icon); 5] = [(.Today, "Today", I_SUN), (.Timeline, "Timeline", I_GALLERY_VERTICAL_END), (.Journal, "Calendar", I_CALENDAR_DAYS), (.Notes, "Notes", I_NOTEBOOK_PEN), (.More, "More", I_ELLIPSIS)]
+
+fn phone(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    if m.draft is .Some(d) {
+        if d.note { phone_note(m, k, mut v, d) } else if m.look { phone_entry(m, k, mut v, d) } else { phone_editor(m, k, mut v, d) }
+        return
+    }
+    let end = k.h - TAB_BAR - m.insets.bottom
+    match m.place {
+        .Today => today_page(m, k, mut v, end)
+        .Timeline => phone_timeline(m, k, mut v, end)
+        .Journal => phone_calendar(m, k, mut v, end)
+        .Notes => phone_notes(m, k, mut v, end)
+        .Media => at(mut v, 0.0, m.insets.top, k.w, end - m.insets.top) { mut v => media_page(m, k, mut v, 0.0) }
+        .Trash => at(mut v, 0.0, m.insets.top, k.w, end - m.insets.top) { mut v => trash_page(m, k, mut v, 0.0) }
+        .Settings => phone_settings(m, k, mut v, end)
+        .More => more_page(m, k, mut v)
+    }
+    if m.place is .Today | .Timeline | .Journal | .Notes {
+        let name = if m.place is .Notes { "New note" } else { "New entry" }
+        tap(mut v, "compose", name, k.w - 76.0, end - 73.5, 56.0, 56.0, Skin { bg: k.side, hover: k.side_on, radius: 18.0, shadow: 16.0, drop: 6.0, shade: 0.28 }, .New) { mut v => pic(mut v, 15.0, 15.0, 26.0, I_PLUS, 0xFFFFFF) }
+    }
+    tab_bar(m, k, mut v, end)
+}
+
+/// The app's green, light enough to read on the page.
+fn tint_back(k: Kit, back: u32) -> u32 { mix(back, k.side, if k.dark { 0.4 } else { 0.14 }) }
+
+fn tab_bar(m: Model, k: Kit, mut v: ui.View<Msg>, y: f32) {
+    fill(mut v, 0.0, y, k.w, k.h - y, k.editor)
+    fill(mut v, 0.0, y, k.w, 1.0, k.line)
+    let col = k.w / 5.0
+    for i in 0..5u64 {
+        let (to, name, icon) = PHONE_TABS[i]
+        let on = m.place == to || i == 4 && m.place is .Media | .Trash | .Settings
+        let color = if on { k.brand } else { k.quiet }
+        tap(mut v, "tab-$name", name, i.to_f32() * col, y + 1.0, col, 65.5, Skin {}, .Go(to)) { mut v =>
+            if on { v.describe(ui.SELECTED, ""); plate(mut v, (col - 56.0) / 2.0, 8.0, 56.0, 30.0, Skin { bg: mix(k.editor, k.side, if k.dark { 0.45 } else { 0.16 }), radius: 15.0 }) }
+            pic_sw(mut v, (col - 22.0) / 2.0, 12.0, 22.0, icon, color, if on { 2.2 } else { 1.8 })
+            say(k, mut v, 0.0, 41.0, col, name, ty(11.0, 16.5, SEMI, color).mid())
+        }
+    }
+}
+
+fn head_icon(mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, size: f32, icon: Icon, color: u32, hover: u32, move msg: Msg) {
+    icon_tap(mut v, key, label, x, y, 44.0, size, icon, color, Skin { hover, radius: 22.0 }, msg)
+}
+
+/// A dashed box, its dashes fitted to its outline.
+fn dashed(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
+    at(mut v, x, y, w, h) { mut v => v.canvas_static("dashes", ui.Size { w, h }) { mut c =>
+        let (r, a, b) = (radius - 1.0, w - radius * 2.0, h - radius * 2.0)
+        let arc = r * 1.5708
+        let all = (a + b + arc * 2.0) * 2.0
+        let n = (all / 10.0).round()
+        let (on, step) = (all / n * 0.6, all / n)
+        let pen = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(color, 1.0) }
+        corner(mut c)
+        let i: f32 = 0.0
+        while i < n {
+            let s = i * step
+            // Only a dash on a corner needs pieces, to bend with it.
+            let straight = side_of(s, a, b, arc) == side_of(s + on, a, b, arc)
+            let parts: u64 = if straight { 1 } else { 3 }
+            for p in 0..parts { c.line(outline_at(s + on * p.to_f32() / parts.to_f32(), a, b, arc, r), outline_at(s + on * (p + 1).to_f32() / parts.to_f32(), a, b, arc, r), pen) }
+            i += 1.0
+        }
+    } }
+}
+
+/// Which straight side `s` falls on, or a number of its own for a corner.
+fn side_of(s: f32, a: f32, b: f32, arc: f32) -> f32 {
+    let q = s
+    for side in 0..4u64 {
+        let len = if side % 2 == 0 { a } else { b }
+        if q <= len { return side.to_f32() }
+        q -= len
+        if q <= arc { return 10.0 + s }
+        q -= arc
+    }
+    0.0
+}
+
+/// The point `s` along a rounded box's outline, clockwise from the left end of its top edge.
+fn outline_at(s: f32, a: f32, b: f32, arc: f32, r: f32) -> ui.canvas.Pt {
+    let q = s
+    for side in 0..4u64 {
+        let len = if side % 2 == 0 { a } else { b }
+        let (l, t, rr, bb) = (1.0f32, 1.0f32, a + r * 2.0 + 1.0, b + r * 2.0 + 1.0)
+        if q <= len { return [pt(l + r + q, t), pt(rr, t + r + q), pt(rr - r - q, bb), pt(l, bb - r - q)][side] }
+        q -= len
+        if q <= arc {
+            let g = q / r
+            let (sn, cs) = (g.sin() * r, g.cos() * r)
+            return [pt(rr - r + sn, t + r - cs), pt(rr - r + cs, bb - r + sn), pt(l + r - sn, bb - r + cs), pt(l + r - cs, t + r - sn)][side]
+        }
+        q -= arc
+    }
+    pt(1.0 + r, 1.0)
+}
+
+/// What an entry's card says: its headline, if any, and the text under it.
+fn card_words(r: Row) -> (str, str) {
+    if r.locked { return ("Encrypted entry", "") }
+    let body = spaced_once(r.snippet)
+    let title = r.title.trim().clone()
+    if title.is_empty() { return (if body.is_empty() { "Untitled entry" } else { "" }, body) }
+    if body.starts_with(title) { body = body[title.len()..body.len()].trim().clone() }
+    (title, body)
+}
+
+/// One entry as a card. Returns its height; draws only when `painted`.
+fn entry_card(m: Model, k: Kit, mut v: ui.View<Msg>, r: Row, x: f32, y: f32, w: f32, dated: bool, caption: str, painted: bool) -> f32 {
+    let tx: f32 = if dated { 69.0 } else { 13.0 }
+    let tw = w - tx - 13.0 - if r.cover != 0 { 80.0 } else { 0.0 }
+    let (title, body) = card_words(r)
+    let lead = title.is_empty()
+    if !caption.is_empty() && !lead { body = "" }
+    let t = if lead { ty(14.0, 20.3, MED, k.ink) } else { ty(13.0, 18.85, REG, k.quiet) }
+    let lines: Vec<str> = if body.is_empty() { [] } else { lines_of(k, mut v, body, tw, t, if lead { 3 } else { 2 }) }
+    let meta = !r.tag_list.is_empty() || r.files > 0 || r.sound
+    let tall = (if caption.is_empty() { 0.0 } else { 18.5 }) + (if lead { 0.0 } else { 19.5 }) + (if lines.is_empty() { 0.0 } else { lines.len().to_f32() * t.lh + if lead { 0.0 } else { 3.0 } }) + if meta { 8.0 + if r.tag_list.is_empty() { 16.5 } else { 18.5 } } else { 0.0 }
+    if dated { tall = std.num.max<f32>(tall, 45.5) }
+    if r.cover != 0 { tall = std.num.max<f32>(tall, 68.0) }
+    let h = tall + 26.0
+    if !painted { return h }
+    tap(mut v, "entry-${r.id}", "${spoken(r.date)} ${named(r.title)}", x, y, w, h, Skin { bg: k.editor, line: k.line, hover: mix(k.editor, k.hover, 0.5), radius: 16.0, shadow: 2.0, drop: 1.0, shade: 0.06 }, .Open(r.id, false)) { mut v =>
+        if dated {
+            say(k, mut v, 13.0, 15.0, 44.0, "${day_no(r.date)}", ty(24.0, 24.0, BOLD, k.brand).mid())
+            say(k, mut v, 13.0, 42.0, 44.0, day_name(r.date)[0..3].upper(), ty(11.0, 16.5, CAPS, k.quiet).mid())
+        }
+        let cy: f32 = 13.0
+        if !caption.is_empty() { say(k, mut v, tx, cy, 0.0, caption, ty(11.0, 16.5, SEMI, k.brand)); cy += 18.5 }
+        if !lead {
+            let ht = ty(15.0, 19.5, W65, k.ink)
+            let hx = tx
+            if r.locked { pic(mut v, tx, cy + 3.0, 13.0, I_LOCK, k.ink); hx += 19.0 }
+            let name = cut(k, mut v, title, tw - hx + tx, ht)
+            say(k, mut v, hx, cy, 0.0, name, ht)
+            cy += 19.5
+            if !lines.is_empty() { cy += 3.0 }
+        }
+        for l in lines { say(k, mut v, tx, cy, 0.0, l, t); cy += t.lh }
+        if meta {
+            cy += 8.0
+            let mh: f32 = if r.tag_list.is_empty() { 16.5 } else { 18.5 }
+            let (mx, tt, small) = (tx, ty(11.0, 16.5, SEMI, k.brand), ty(11.0, 16.5, MED, k.quiet))
+            for i in 0..r.tag_list.len() {
+                if i == 3 { let more = "+${r.tag_list.len() - 3}"; say(k, mut v, mx, cy + 1.0, 0.0, more, small); mx += wide(k, mut v, more, small) + 6.0; break }
+                let n = wide(k, mut v, r.tag_list[i], tt)
+                plate(mut v, mx, cy, n + 16.0, 18.5, Skin { bg: tint_back(k, k.editor), radius: 9.25 })
+                say(k, mut v, mx + 8.0, cy + 1.0, 0.0, r.tag_list[i], tt)
+                mx += n + 22.0
+            }
+            let my = cy + (mh - 16.5) / 2.0
+            if r.files > 0 { pic(mut v, mx, my + 2.25, 12.0, I_IMAGE, k.quiet); say(k, mut v, mx + 15.0, my, 0.0, "${r.files}", small); mx += 21.0 + wide(k, mut v, "${r.files}", small) }
+            if r.sound { pic(mut v, mx, my + 2.25, 12.0, I_MIC, k.quiet) }
+        }
+        if r.cover != 0 { let top = 13.0 + (tall - 68.0) / 2.0; plate(mut v, w - 81.0, top, 68.0, 68.0, Skin { bg: k.hover, radius: 12.0 }); picture(m, k, mut v, r.cover, false, w - 81.0, top, 68.0, 68.0, 12.0) }
+    }
+    h
+}
+
+/// A page part that scrolls, `tall` high inside.
+fn rolling(mut v: ui.View<Msg>, key: str, y: f32, w: f32, end: f32, tall: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.stack("$key-at", place_box(0.0, y, w, end - y)) { mut v => v.scroll(key, ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, tall, body) } }
+}
+
+fn today_page(m: Model, k: Kit, mut v: ui.View<Msg>, end: f32) {
+    let u = m.insets.top
+    let white: u32 = 0xFFFFFF
+    // One scroll holds the whole page, its green head included.
+    let held = on_day(m, m.day)
+    let past = m.day == m.today && !m.memories.is_empty()
+    let hs: Vec<f32> = []
+    let tall = u + 212.5
+    if held.is_empty() { tall += 159.0 } else { for r in held { let h = entry_card(m, k, mut v, r, 0.0, 0.0, k.w - 28.0, false, "", false); hs.push(h); tall += h + 10.0 }; tall -= 10.0 }
+    let mark = tall + 22.0
+    if past { tall += 51.5; for r in m.memories { let h = entry_card(m, k, mut v, r, 0.0, 0.0, k.w - 28.0, false, years_ago(m, r), false); hs.push(h); tall += h + 10.0 } }
+    rolling(mut v, "today", 0.0, k.w, end, tall + 96.0) { mut v =>
+        plate(mut v, 0.0, 0.0, k.w, u + 196.5, Skin { bg: k.side, radii: .Some(ui.CornerRadii.new(0.0, 0.0, 24.0, 24.0)) })
+        logo_plain(mut v, 16.0, u + 20.0, 20.0, k.side)
+        say(k, mut v, 42.0, u + 18.75, 0.0, "LifeSuvadi", ty(15.0, 22.5, BOLD_LOOSE, mix(k.side, white, 0.9)))
+        if m.day != m.today {
+            let t = ty(12.0, 18.0, BOLD, white)
+            let n = wide(k, mut v, "Today", t) + 24.0
+            word_btn(k, mut v, "to-today", "Today", k.w - 64.0 - n, u + 17.0, n, 26.0, t, Skin { bg: mix(k.side, white, 0.18), radius: 13.0 }, .ShowToday)
+        }
+        head_icon(mut v, "search", "Search", k.w - 60.0, u + 8.0, 20.0, I_SEARCH, white, k.side_on, .Show(.Search))
+        head_icon(mut v, "day-before", "Previous day", 12.0, u + 60.0, 22.0, I_CHEVRON_LEFT, white, k.side_on, .Day(day_after(m.day, -1)))
+        head_icon(mut v, "day-after", "Next day", k.w - 56.0, u + 60.0, 22.0, I_CHEVRON_RIGHT, white, k.side_on, .Day(day_after(m.day, 1)))
+        let near = if m.day == m.today { "Today" } else if m.day == day_after(m.today, -1) { "Yesterday" } else if m.day == day_after(m.today, 1) { "Tomorrow" } else { "" }
+        let first = if near.is_empty() { day_name(m.day) } else { near }
+        let second = "${if near.is_empty() { "" } else { "${day_name(m.day)}, " }}${month_of(m.day).name()}"
+        let (big, t1, t2) = (ty(56.0, 56.0, HUGE, white), ty(20.0, 30.0, BOLD, white), ty(13.0, 19.5, MED, k.brand_on))
+        let no = "${day_no(m.day)}"
+        let nw = wide(k, mut v, no, big)
+        let col = std.num.max<f32>(wide(k, mut v, first, t1), wide(k, mut v, second, t2))
+        let gx = 56.0 + (k.w - 112.0 - nw - 12.0 - col) / 2.0
+        say(k, mut v, gx, u + 54.0, 0.0, no, big)
+        say(k, mut v, gx + nw + 12.0, u + 57.25, 0.0, first, t1)
+        say(k, mut v, gx + nw + 12.0, u + 87.25, 0.0, second, t2)
+        let monday = day_after(m.day, 0 - week_index(m.day))
+        let step = (k.w - 20.0) / 7.0
+        for i in 0..7i64 {
+            let day = day_after(monday, i)
+            let on = day == m.day
+            let has = !on_day(m, day).is_empty()
+            let name = "${day_name(day)} ${day_no(day)}"
+            tap(mut v, "week-$i", name, 12.0 + i.to_f32() * step, u + 122.0, step - 4.0, 60.5, Skin { bg: if on { white } else { NONE }, hover: if on { white } else { k.side_on }, radius: 14.0 }, .Day(day.clone())) { mut v =>
+                if on { v.describe(ui.SELECTED, "") }
+                let c = if on { k.side } else { k.brand_on }
+                say(k, mut v, 0.0, 6.0, step - 4.0, day_name(day)[0..1].clone(), ty(11.0, 16.5, SEMI, c).mid())
+                let nt = ty(16.0, 24.0, BOLD, if on { k.side } else { white })
+                say(k, mut v, 0.0, 24.5, step - 4.0, "${day_no(day)}", nt.mid())
+                if day == m.today { let n = wide(k, mut v, "${day_no(day)}", nt); fill(mut v, (step - 4.0 - n) / 2.0, 46.0, n, 1.0, nt.color) }
+                if has { plate(mut v, (step - 9.0) / 2.0, 50.5, 5.0, 5.0, Skin { bg: c, radius: 2.5 }) }
+            }
+        }
+        let y = u + 212.5
+        let w = k.w - 28.0
+        if held.is_empty() && !waiting(m, .Calendar) {
+            tap(mut v, "write-today", "Write about this day", 14.0, y, w, 159.0, Skin { hover: k.hover, radius: 20.0 }, .New) { mut v =>
+                dashed(mut v, 0.0, 0.0, w, 159.0, 20.0, k.line)
+                pic(mut v, (w - 26.0) / 2.0, 38.0, 26.0, I_PEN_LINE, k.quiet)
+                say(k, mut v, 0.0, 70.0, w, if m.day == m.today { "How was your day?" } else { "Nothing written on this day" }, ty(17.0, 25.5, BOLD, k.ink).mid())
+                say(k, mut v, 0.0, 101.5, w, "Tap to start writing", ty(13.0, 19.5, MED, k.quiet).mid())
+            }
+        }
+        for i in 0..held.len() { let _ = entry_card(m, k, mut v, held[i], 14.0, y, w, false, "", true); y += hs[i] + 10.0 }
+        if past {
+            pic(mut v, 14.0, mark + 2.25, 15.0, I_HISTORY, k.quiet)
+            say(k, mut v, 35.0, mark, 0.0, "ON THIS DAY", ty(13.0, 19.5, CAPS_BOLD, k.quiet))
+            v.describe_heading()
+            let my = mark + 29.5
+            for i in 0..m.memories.len() { let _ = entry_card(m, k, mut v, m.memories[i], 14.0, my, w, false, years_ago(m, m.memories[i]), true); my += hs[held.len() + i] + 10.0 }
+        }
+    }
+}
+
+fn years_ago(m: Model, r: Row) -> str {
+    if !is_day(r.date) || !is_day(m.day) { return "" }
+    let n = number(m.day[0..4]) - number(r.date[0..4])
+    if n == 1 { "1 year ago" } else { "$n years ago" }
+}
+
+fn phone_timeline(m: Model, k: Kit, mut v: ui.View<Msg>, end: f32) {
+    let u = m.insets.top
+    let w = k.w - 28.0
+    let hs: Vec<f32> = []
+    let tall = u + 60.0
+    let last = ""
+    for r in m.rows {
+        let month = if is_day(r.date) { r.date[0..7].clone() } else { "" }
+        if month != last { tall += if last.is_empty() { 37.5 } else { 35.5 }; last = month }
+        let h = entry_card(m, k, mut v, r, 0.0, 0.0, w, true, "", false)
+        hs.push(h)
+        tall += h + 10.0
+    }
+    let more = m.rows.len().to_i64() < m.total
+    rolling(mut v, "timeline", 0.0, k.w, end, tall + if more { 156.0 } else { 96.0 }) { mut v =>
+        say(k, mut v, 18.0, u + 12.5, 0.0, "Timeline", ty(26.0, 39.0, W75, k.ink))
+        v.describe_heading()
+        head_icon(mut v, "search", "Search", k.w - 52.0, u + 10.0, 20.0, I_SEARCH, k.ink, k.hover, .Show(.Search))
+        if m.filter != 0 { small_button(k, mut v, m.filter_name, k.w - 62.0, u + 32.0, .Some(I_X), false, .ClearFilter) }
+        if m.rows.is_empty() {
+            let loading = unsure(m) || waiting(m, .List)
+            say(k, mut v, 0.0, u + 124.0, k.w, if loading { "" } else { "Your timeline is empty" }, ty(17.0, 25.5, BOLD, k.ink).mid())
+            say(k, mut v, 0.0, u + 153.5, k.w, if loading { "Loading…" } else { "Tap + to write your first entry." }, ty(13.0, 19.5, MED, k.quiet).mid())
+        }
+        let y = u + 60.0
+        let now = ""
+        for i in 0..m.rows.len() {
+            let r = m.rows[i]
+            let month = if is_day(r.date) { r.date[0..7].clone() } else { "" }
+            if month != now {
+                if !now.is_empty() { y -= 2.0 }
+                say(k, mut v, 18.0, y + 10.0, 0.0, month_of(r.date).name().upper(), ty(13.0, 19.5, CAPS_BOLD, k.brand))
+                y += 37.5
+                now = month
+            }
+            let _ = entry_card(m, k, mut v, r, 14.0, y, w, true, "", true)
+            y += hs[i] + 10.0
+        }
+        if more { word_btn(k, mut v, "more", if waiting(m, .List) { "Loading…" } else { "Show more" }, k.w / 2.0 - 60.0, y + 6.0, 120.0, 40.0, ty(13.0, 19.5, SEMI, k.brand), Skin { bg: tint_back(k, k.surface), radius: 20.0 }, .More) }
+    }
+}
+
+fn phone_calendar(m: Model, k: Kit, mut v: ui.View<Msg>, end: f32) {
+    let u = m.insets.top
+    let w = k.w - 28.0
+    let held = on_day(m, m.day)
+    let hs: Vec<f32> = []
+    let tall = u + 501.5
+    for r in held { let h = entry_card(m, k, mut v, r, 0.0, 0.0, w, false, "", false); hs.push(h); tall += h + 10.0 }
+    rolling(mut v, "calendar", 0.0, k.w, end, std.num.max<f32>(tall, u + 558.5) + 96.0) { mut v =>
+        head_icon(mut v, "month-before", "Previous month", 8.0, u + 13.5, 22.0, I_CHEVRON_LEFT, k.ink, k.hover, .Month(-1))
+        head_icon(mut v, "month-after", "Next month", k.w - 52.0, u + 13.5, 22.0, I_CHEVRON_RIGHT, k.ink, k.hover, .Month(1))
+        say(k, mut v, 0.0, u + 10.0, k.w, m.month.name(), ty(22.0, 33.0, W75, k.ink).mid())
+        v.describe_heading()
+        let count: i64 = 0
+        for r in m.days { if month_of(r.date) == m.month { count += 1 } }
+        say(k, mut v, 0.0, u + 43.0, k.w, plural(count, "entry", "entries"), ty(12.0, 18.0, MED, k.quiet).mid())
+        let t = ty(12.0, 18.0, BOLD, k.brand)
+        let n = wide(k, mut v, "Today", t) + 28.0
+        word_btn(k, mut v, "to-today", "Today", (k.w - n) / 2.0, u + 65.0, n, 26.0, t, Skin { bg: tint_back(k, k.surface), radius: 13.0 }, .ShowToday)
+        plate(mut v, 12.0, u + 101.0, k.w - 24.0, 328.5, Skin { bg: k.editor, line: k.line, radius: 20.0 })
+        let step = (k.w - 42.0) / 7.0
+        for i in 0..7u64 { say(k, mut v, 21.0 + i.to_f32() * step, u + 112.0, step, SHORT_DAYS[i][0..1].clone(), ty(11.0, 16.5, BOLD, k.quiet).mid()) }
+        let from = grid_start(m.month)
+        for i in 0..42i64 {
+            let day = day_after(from, i)
+            let inside = month_of(day) == m.month
+            let here = on_day(m, day)
+            let cover: i64 = 0
+            for r in here { if cover == 0 { cover = r.cover } }
+            let has = inside && !here.is_empty()
+            let (cx, cy) = (21.0 + (i % 7).to_f32() * step + (step - 42.0) / 2.0, u + 134.5 + (i / 7).to_f32() * 48.0)
+            if day == m.day { plate(mut v, cx - 4.0, cy - 4.0, 50.0, 50.0, Skin { line: k.ink, edge: 2.0, radius: 25.0 }) }
+            let ringed = if k.dark { 0x4DB6ACu32 } else { k.side }
+            let what = if here.is_empty() { "" } else { ", ${plural(here.len().to_i64(), "entry", "entries")}" }
+            tap(mut v, "cell-$i", "${day_name(day)} ${day_no(day)}$what", cx, cy, 42.0, 42.0, Skin { bg: if has { k.side } else { NONE }, line: if day == m.today { ringed } else { NONE }, edge: 2.0, radius: 21.0 }, .Day(day.clone())) { mut v =>
+                let c = if has { 0xFFFFFF } else if inside { k.ink } else { mix(k.editor, k.quiet, 0.4) }
+                let nt = ty(15.0, 22.5, SEMI, c).mid()
+                if has && cover != 0 {
+                    picture(m, k, mut v, cover, false, 0.0, 0.0, 42.0, 42.0, 21.0)
+                    // The browser's pictures lie over the page, so the number goes over them.
+                    let up = v.style(ui.Style { overlay: !k.native })
+                    v.stack("num", ui.Box { style: up, w: .Fill, h: .Fill }) { mut v =>
+                        say(k, mut v, 0.0, 10.75, 42.0, "${day_no(day)}", ty(15.0, 22.5, SEMI, 0x202020).mid())
+                        say(k, mut v, 0.0, 9.75, 42.0, "${day_no(day)}", nt)
+                    }
+                } else { say(k, mut v, 0.0, 9.75, 42.0, "${day_no(day)}", nt) }
+            }
+        }
+        let hy = u + 447.5
+        say(k, mut v, 14.0, hy + 10.75, 0.0, "${day_name(m.day)}, ${long_day(m.day)}", ty(15.0, 22.5, BOLD, k.ink))
+        let ot = ty(13.0, 19.5, SEMI, k.brand)
+        let ow = wide(k, mut v, "Open day", ot)
+        tap(mut v, "open-day", "Open day", k.w - 31.0 - ow, hy, ow + 17.0, 44.0, Skin {}, .ShowDay) { mut v => say(k, mut v, 0.0, 12.25, 0.0, "Open day", ot); pic(mut v, ow + 2.0, 14.5, 15.0, I_CHEVRON_RIGHT, k.brand) }
+        let y = u + 501.5
+        if held.is_empty() {
+            tap(mut v, "write-day", "Write about this day", 14.0, y, w, 57.0, Skin { hover: k.hover, radius: 16.0 }, .NewOn(m.day.clone())) { mut v =>
+                dashed(mut v, 0.0, 0.0, w, 57.0, 16.0, k.line)
+                let wt = ty(14.0, 21.0, SEMI, k.quiet)
+                let ww = wide(k, mut v, "Write about this day", wt)
+                let wx = (w - ww - 26.0) / 2.0
+                pic(mut v, wx, 19.5, 18.0, I_PEN_LINE, k.quiet)
+                say(k, mut v, wx + 26.0, 18.0, 0.0, "Write about this day", wt)
+            }
+        }
+        for i in 0..held.len() { let _ = entry_card(m, k, mut v, held[i], 14.0, y, w, false, "", true); y += hs[i] + 10.0 }
+    }
+}
+
+/// Whether notebook `id` is `top` or somewhere inside it.
+fn within(m: Model, id: i64, top: i64) -> bool {
+    let (at_id, n) = (id, 0i64)
+    while at_id != 0 && n < 20 {
+        if at_id == top { return true }
+        let up: i64 = 0
+        for f in m.folders { if f.id == at_id { up = f.parent } }
+        at_id = up
+        n += 1
+    }
+    false
+}
+
+/// How many items of a row too long for the phone have been passed.
+fn turned(m: Model, count: u64, far: f32, w: f32) -> u64 { if far <= w || count == 0 { 0 } else { std.num.min<u64>(m.passed.to_u64(), count - 1) } }
+
+/// Arrows at the ends of a row too long for the phone.
+fn turners(m: Model, k: Kit, mut v: ui.View<Msg>, y: f32, h: f32, long: bool) {
+    if !long { return }
+    let s = Skin { bg: k.surface, hover: k.hover, radius: 6.0 }
+    if m.passed > 0 { tap(mut v, "row-back", "Earlier ones", 0.0, y, 28.0, h, s, .Pass(-2)) { mut v => pic(mut v, 5.0, h / 2.0 - 9.0, 18.0, I_CHEVRON_LEFT, k.quiet) } }
+    tap(mut v, "row-on", "Further ones", k.w - 28.0, y, 28.0, h, s, .Pass(2)) { mut v => pic(mut v, 5.0, h / 2.0 - 9.0, 18.0, I_CHEVRON_RIGHT, k.quiet) }
+}
+
+fn phone_notes(m: Model, k: Kit, mut v: ui.View<Msg>, end: f32) {
+    let u = m.insets.top
+    pic(mut v, 16.0, u + 23.0, 18.0, I_NOTEBOOK_PEN, k.accent)
+    let head = ty(17.0, 25.5, SEMI, k.ink)
+    say(k, mut v, 42.0, u + 19.25, 0.0, "Notes", head)
+    v.describe_heading()
+    let hw = wide(k, mut v, "Notes", head)
+    say(k, mut v, 50.0 + hw, u + 23.0, 0.0, "${m.total}", ty(12.0, 18.0, MED, k.quiet))
+    let round = Skin { hover: k.hover, radius: 20.0 }
+    let sorts: [str; 3] = ["Last edited", "Created", "Title"]
+    icon_tap(mut v, "sort", "Sort: ${sorts[m.sort.to_u64() % 3]}", k.w - 104.0, u + 12.0, 40.0, 18.0, I_ARROW_DOWN_UP, k.text, round, .Show(.Sort))
+    icon_tap(mut v, "manage", "Manage notebooks", k.w - 56.0, u + 12.0, 40.0, 18.0, I_FOLDER_COG, k.text, round, .Show(.Notebooks))
+    plate(mut v, 16.0, u + 60.0, k.w - 32.0, 44.5, Skin { bg: k.hover, line: k.line, radius: 12.0 })
+    pic(mut v, 28.0, u + 74.75, 15.0, I_SEARCH, k.quiet)
+    entry(m, k, mut v, .Find, "Search notes", "Search notes", 53.0, u + 63.0, k.w - 82.0, 38.5, ty(15.0, 22.5, MED, k.ink), Skin { bg: k.hover }, 0.0)
+    // One pill for each notebook at the top; the ones inside count with it.
+    let loose: i64 = 0
+    for r in m.rows { if r.folder == 0 { loose += 1 } }
+    let pills: Vec<(i64, str, i64, u32)> = [(0, "All", m.total, NONE), (-1, "Unfiled", loose, NONE)]
+    for f in m.folders { if f.parent == 0 { pills.push((f.id, f.name.clone(), all_inside(m, f.id), colour_of(f.color))) } }
+    let far: f32 = 16.0
+    let (pt1, small) = (ty(13.0, 19.5, MED, k.text), ty(11.0, 16.5, MED, k.text))
+    let widths: Vec<f32> = []
+    for p in pills { let n = 29.0 + wide(k, mut v, p.1, pt1) + wide(k, mut v, "${p.2}", small) + if p.3 == NONE { 0.0 } else { 12.0 }; widths.push(n); far += n + 6.0 }
+    let clip = v.style(ui.Style { clip_children: true })
+    let from = turned(m, pills.len(), far, k.w)
+    v.stack("pills-at", place_box(0.0, u + 112.5, k.w, 34.0)) { mut v => v.stack("pills", ui.Box { style: clip, w: .Fill, h: .Fill }) { mut v => at(mut v, 0.0, 0.0, k.w, 34.0) { mut v =>
+        let px: f32 = 16.0
+        for i in from..pills.len() {
+            if px > k.w { break }
+            let p = pills[i]
+            let on = m.filter == p.0
+            let back = if on { mix(k.surface, k.accent, 0.16) } else { k.hover }
+            let c = if on { k.accent } else { k.text }
+            tap(mut v, "pill-${p.0}", "${p.1}, ${p.2}", px, 0.0, widths[i], 34.0, Skin { bg: back, radius: 17.0 }, .Folder(p.0)) { mut v =>
+                if on { v.describe(ui.SELECTED, "") }
+                let ix: f32 = 12.0
+                if p.3 != NONE { plate(mut v, ix, 13.5, 7.0, 7.0, Skin { bg: p.3, radius: 3.5 }); ix += 12.0 }
+                say(k, mut v, ix, 7.25, 0.0, p.1, ty(13.0, 19.5, MED, c))
+                let nx = ix + 5.0 + wide(k, mut v, p.1, pt1)
+                say(k, mut v, nx, 8.75, 0.0, "${p.2}", ty(11.0, 16.5, MED, mix(back, c, 0.7)))
+            }
+            px += widths[i] + 6.0
+        }
+    } } }
+    turners(m, k, mut v, u + 112.5, 34.0, far > k.w)
+    let notes: Vec<Row> = []
+    for r in sorted_notes(m) { if m.filter == 0 || m.filter == -1 && r.folder == 0 || m.filter > 0 && within(m, r.folder, m.filter) { notes.push(r.clone()) } }
+    if notes.is_empty() {
+        say(k, mut v, 0.0, u + 200.0, k.w, if unsure(m) || waiting(m, .List) { "Loading…" } else if !m.find.trim().is_empty() { "No notes match" } else { "No notes yet" }, ty(15.0, 22.5, MED, k.quiet).mid())
+        return
+    }
+    let more = m.rows.len().to_i64() < m.total
+    rolling(mut v, "notes", u + 156.5, k.w, end, notes.len().to_f32() * 84.0 + 96.0) { mut v =>
+        for i in 0..notes.len() { note_card(m, k, mut v, notes[i], 12.0, i.to_f32() * 84.0, k.w - 24.0, true, k.surface) }
+        if more { word_btn(k, mut v, "more", "Show more", k.w / 2.0 - 60.0, notes.len().to_f32() * 84.0 + 6.0, 120.0, 40.0, ty(13.0, 19.5, SEMI, k.accent), Skin { bg: k.hover, radius: 20.0 }, .More) }
+    }
+}
+
+fn more_page(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let u = m.insets.top
+    let w = k.w - 28.0
+    plate(mut v, 14.0, u + 16.0, w, 88.0, Skin { bg: k.side, radius: 20.0 })
+    plate(mut v, 32.0, u + 34.0, 52.0, 52.0, Skin { bg: 0xFFFFFF, radius: 14.0 })
+    logo_badge(mut v, 38.0, u + 40.0, 40.0)
+    say(k, mut v, 98.0, u + 36.0, 0.0, "LifeSuvadi", ty(20.0, 30.0, W75, 0xFFFFFF))
+    v.describe_heading()
+    say(k, mut v, 98.0, u + 66.0, 0.0, "Version ${m.version}", ty(12.0, 18.0, MED, k.brand_on))
+    plate(mut v, 14.0, u + 120.0, w, 247.0, Skin { bg: k.editor, line: k.line, radius: 18.0 })
+    let rows: [(str, str, Icon, Msg); 4] = [("Search", "Entries and notes", I_SEARCH, .Show(.Search)), ("Media", "Every photo and clip", I_IMAGES, .Go(.Media)), ("Trash", "Restore deleted entries", I_TRASH_2, .Go(.Trash)), ("Settings", "Sync, security, appearance", I_SETTINGS, .Go(.Settings))]
+    for i in 0..4u64 {
+        let (name, hint, icon, msg) = rows[i].clone()
+        let y = u + 121.0 + i.to_f32() * 61.5 - if i > 0 { 1.0 } else { 0.0 }
+        let pad: f32 = if i > 0 { 1.0 } else { 0.0 }
+        if i > 0 { fill(mut v, 15.0, y, w - 2.0, 1.0, k.line) }
+        tap(mut v, "more-$name", name, 15.0, y + pad, w - 2.0, 60.5, Skin { hover: k.hover, radius: if i == 0 || i == 3 { 17.0 } else { 0.0 } }, msg) { mut v =>
+            more_icon(k, mut v, 14.0, 12.25, icon)
+            say(k, mut v, 64.0, 10.0, 0.0, name, ty(15.0, 22.5, SEMI, k.ink))
+            say(k, mut v, 64.0, 32.5, 0.0, hint, ty(12.0, 18.0, MED, k.quiet))
+            pic(mut v, w - 34.0, 21.25, 18.0, I_CHEVRON_RIGHT, k.quiet)
+        }
+    }
+    let on = dark(m)
+    let y = u + 383.0
+    tap(mut v, "dark", "Dark mode", 14.0, y, w, 62.0, Skin { bg: k.editor, line: k.line, radius: 18.0 }, .Set("theme", if on { "light" } else { "dark" })) { mut v =>
+        if on { v.describe(ui.SELECTED, "") }
+        more_icon(k, mut v, 15.0, 13.0, I_MOON)
+        say(k, mut v, 65.0, 19.75, 0.0, "Dark mode", ty(15.0, 22.5, SEMI, k.ink))
+        if on {
+            plate(mut v, w - 35.0, 21.0, 20.0, 20.0, Skin { bg: k.side, radius: 1.0 })
+            at(mut v, w - 35.0, 21.0, 20.0, 20.0) { mut v => v.canvas_static("tick", ui.Size { w: 20.0, h: 20.0 }) { mut c =>
+                let pen = ui.canvas.StrokeStyle { width: 2.8, ink: ui.Color.from_rgb(0xFFFFFF, 1.0) }
+                corner(mut c)
+                c.line(pt(4.0, 9.8), pt(8.3, 14.6), pen)
+                c.line(pt(7.2, 14.5), pt(16.1, 4.4), pen)
+            } }
+        } else { plate(mut v, w - 35.0, 21.0, 20.0, 20.0, Skin { bg: 0xFFFFFF, line: 0x767676, radius: 2.5 }) }
+    }
+}
+
+fn more_icon(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, icon: Icon) {
+    plate(mut v, x, y, 36.0, 36.0, Skin { bg: tint_back(k, k.editor), radius: 10.0 })
+    pic(mut v, x + 8.0, y + 8.0, 20.0, icon, k.brand)
+}
+
+/// The text being written: the browser lays its own box here, a phone draws the text.
+fn writing(m: Model, k: Kit, mut v: ui.View<Msg>, hint: str, x: f32, y: f32, w: f32, h: f32, pad: f32) {
+    if !m.native { at(mut v, x, y, w, h) { mut v => v.surface("body", BODY_SLOT, .Fill, .Fill) }; return }
+    let t = slot_type(m, .Body)
+    let top: f32 = if pad > 16.0 { 10.0 } else { 16.0 }
+    entry(m, k, mut v, .Body, "Text", hint, x, y + top, w, std.num.max<f32>(h - top, 60.0), ty(t.size, t.lh, t.face, k.ink), Skin { bg: k.surface }, pad)
+}
+
+/// Whether the green head of the page reaches under the phone's status bar.
+pub fn green_top(m: Model) -> bool { if m.draft.is_some() { m.look } else { m.place is .Today } }
+
+/// An entry to read: its day in green, then its words, pictures and tags.
+fn phone_entry(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft) {
+    let u = m.insets.top
+    let white: u32 = 0xFFFFFF
+    plate(mut v, 0.0, 0.0, k.w, u + 114.0, Skin { bg: k.side, radii: .Some(ui.CornerRadii.new(0.0, 0.0, 24.0, 24.0)) })
+    head_icon(mut v, "close", "Close entry", 8.0, u + 4.0, 22.0, I_X, white, k.side_on, .Back)
+    head_icon(mut v, "edit", if d.locked { "Unlock entry" } else { "Edit entry" }, k.w - 52.0, u + 4.0, 20.0, if d.locked { I_LOCK } else { I_PENCIL }, white, k.side_on, if d.locked { .Prompt(.Unlock) } else { .Reading })
+    let big = ty(48.0, 48.0, W75, white)
+    let no = "${day_no(d.date)}"
+    say(k, mut v, 22.0, u + 48.0, 0.0, no, big)
+    let tx = 34.0 + wide(k, mut v, no, big)
+    say(k, mut v, tx, u + 48.75, 0.0, day_name(d.date), ty(18.0, 27.0, BOLD, white))
+    say(k, mut v, tx, u + 75.75, 0.0, month_of(d.date).name(), ty(13.0, 19.5, MED, k.brand_on))
+    let end = k.h - m.insets.bottom
+    if d.locked && d.peek.is_none() { locked_page(k, mut v, d, 0.0, u + 114.0, k.w, end - u - 114.0, 14.0); return }
+    let text = if d.peek is .Some(t) { t.clone() } else { d.body.clone() }
+    let y: f32 = 16.0
+    let head = ty(18.0, 28.0, SEMI, k.ink)
+    let titles: Vec<str> = if d.title.trim().is_empty() { [] } else { lines_of(k, mut v, d.title, k.w - 32.0, head, 0) }
+    let after = y + titles.len().to_f32() * 28.0 + if titles.is_empty() { 0.0 } else { 16.0 }
+    // The first line needs no room above it.
+    let o = laid(k, mut v, text, 16.0, after - m.font.to_f32() * 0.6, k.w - 32.0, m.font.to_f32())
+    let low = after - m.font.to_f32() * 0.6 + o.h + 16.0
+    let strip = if d.files.is_empty() { 0.0 } else { strip_height(m, d, k.w - 32.0) + 16.0 }
+    rolling(mut v, "read", u + 114.0, k.w, end, low + strip + 60.0) { mut v =>
+        for i in 0..titles.len() { say(k, mut v, 16.0, y + i.to_f32() * 28.0, 0.0, titles[i], head) }
+        paint(k, mut v, o)
+        let cx: f32 = 16.0
+        let t = ty(11.0, 16.5, MED, k.accent)
+        for g in d.tags {
+            let n = wide(k, mut v, "#${g.name}", t) + 16.0
+            tap(mut v, "tagged-${g.id}", "Show entries tagged ${g.name}", cx, low, n, 20.5, Skin { bg: mix(k.surface, k.accent, 0.15), radius: 10.25 }, .FilterTag(g.id, g.name.clone())) { mut v => say(k, mut v, 8.0, 2.0, 0.0, "#${g.name}", t) }
+            cx += n + 6.0
+        }
+        if strip > 0.0 { let _ = files_strip(m, k, mut v, d, 16.0, low + if d.tags.is_empty() { 0.0 } else { 36.5 }, k.w - 32.0, k.surface) }
+    }
+}
+
+fn phone_editor(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft) {
+    let u = m.insets.top
+    let w = k.w
+    head_icon(mut v, "close", "Close editor", 12.0, u + 8.0, 20.0, I_X, k.ink, k.hover, .Back)
+    let t = ty(15.0, 22.5, BOLD, k.ink)
+    let day = "${day_name(d.date)[0..3]}, ${long_day(d.date)}"
+    let n = wide(k, mut v, day, t) + 42.0
+    // The pill is centred between the cross and the two buttons on the right.
+    tap(mut v, "pick-date", "Entry date: $day", 56.0 + (w - 56.0 - 100.0 - n) / 2.0, u + 12.75, n, 34.5, Skin { bg: k.hover, radius: 17.25 }, .Show(.Dates)) { mut v => say(k, mut v, 12.0, 6.0, 0.0, day, t); pic(mut v, n - 26.0, 10.25, 14.0, I_CHEVRON_DOWN, k.ink) }
+    head_icon(mut v, "more", "More actions", w - 100.0, u + 8.0, 20.0, I_ELLIPSIS, k.ink, k.hover, .Dots)
+    head_icon(mut v, "done", "Done", w - 56.0, u + 8.0, 22.0, I_CHECK, k.brand, k.hover, .Back)
+    fill(mut v, 0.0, u + 60.0, w, 1.0, k.line)
+    entry(m, k, mut v, .Title, "Entry title", "Title (optional)", 16.0, u + 66.0, w - 32.0, 47.0, ty(20.0, 30.0, BOLD, k.ink), Skin { bg: k.surface }, 0.0)
+    let end = k.h - m.insets.bottom
+    let bar = end - 53.0
+    let tags = bar - 45.0
+    let strip = if d.locked || d.files.is_empty() { 0.0 } else { std.num.min<f32>(strip_height(m, d, w - 25.0) + 17.0, 160.0) }
+    let low = (if d.locked { bar } else { tags }) - strip
+    if d.locked { locked_page(k, mut v, d, 0.0, u + 111.0, w, low - u - 111.0, m.font.to_f32()) }
+    else if m.preview { reading(k, mut v, d.body, 0.0, u + 111.0, w, low - u - 111.0, 16.0, 8.0, m.font.to_f32() * 17.0 / 14.0) }
+    else { writing(m, k, mut v, "Write your thoughts...", 0.0, u + 111.0, w, low - u - 111.0, 16.0) }
+    if strip > 0.0 {
+        fill(mut v, 0.0, low, w, 1.0, k.line)
+        v.stack("strip-at", place_box(0.0, low + 1.0, w, strip - 1.0)) { mut v => v.scroll("strip", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, strip_height(m, d, w - 25.0) + 16.0) { mut v => let _ = files_strip(m, k, mut v, d, 12.0, 8.0, w - 25.0, k.surface) } } }
+    }
+    if !d.locked {
+        fill(mut v, 0.0, tags, w, 1.0, k.line)
+        let cx: f32 = 12.0
+        let gt = ty(11.0, 16.5, MED, k.accent)
+        for g in d.tags {
+            let gw = wide(k, mut v, "#${g.name}", gt)
+            if cx + gw + 30.0 > w - 130.0 { break }
+            plate(mut v, cx, tags + 14.75, gw + 30.0, 20.5, Skin { bg: mix(k.surface, k.accent, 0.15), radius: 10.0 })
+            say(k, mut v, cx + 8.0, tags + 16.75, 0.0, "#${g.name}", gt)
+            tap(mut v, "untag-${g.id}", "Remove tag ${g.name}", cx + gw + 6.0, tags + 7.0, 26.0, 36.0, Skin {}, .Tag(g.id, g.name.clone())) { mut v => pic(mut v, 6.0, 13.0, 10.0, I_X, k.accent) }
+            cx += gw + 36.0
+        }
+        entry(m, k, mut v, .Tag, "Add tag", "+ tag", cx, tags + 9.0, 112.0, 32.0, ty(16.0, 24.0, MED, k.ink), Skin { bg: k.hover, radius: 16.0 }, 9.0)
+    }
+    fill(mut v, 0.0, bar, w, 1.0, k.line)
+    if !d.locked {
+        head_icon(mut v, "preview", if m.preview { "Edit mode" } else { "Preview mode" }, 8.0, bar + 5.0, 20.0, if m.preview { I_PEN_LINE } else { I_EYE }, if m.preview { k.accent } else { k.text }, k.hover, .Preview)
+        head_icon(mut v, "attach", "Attach files", 56.0, bar + 5.0, 20.0, I_PAPERCLIP, k.text, k.hover, .AddFile)
+        head_icon(mut v, "photo", "Take photo", 104.0, bar + 5.0, 20.0, I_CAMERA, k.text, k.hover, .Later("Taking a photo"))
+        head_icon(mut v, "voice", "Record voice memo", if d.id == 0 { 152.0 } else { 156.0 }, bar + 5.0, 20.0, I_MIC, if d.id == 0 { mix(k.surface, k.text, 0.5) } else { k.text }, k.hover, .Later("Recording a voice memo"))
+    }
+    let small = ty(12.0, 18.0, MED, k.quiet)
+    say(k, mut v, w - 114.0, bar + 18.0, 100.0, plural(words_in(d.body), "word", "words"), small.right())
+}
+
+fn phone_note(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft) {
+    let u = m.insets.top
+    let w = k.w
+    let t = ty(15.0, 22.5, MED, k.accent)
+    tap(mut v, "close", "Done, save and close", 4.0, u + 2.0, 40.0 + wide(k, mut v, "Notes", t), 44.0, Skin {}, .Back) { mut v => pic(mut v, 8.0, 11.0, 22.0, I_CHEVRON_LEFT, k.accent); say(k, mut v, 32.0, 10.75, 0.0, "Notes", t) }
+    if m.dirty { say(k, mut v, w / 2.0 - 60.0, u + 15.0, 120.0, if waiting(m, .Save) { "Saving…" } else { "Not saved" }, ty(12.0, 18.0, MED, k.quiet).mid()) }
+    if !d.locked { head_icon(mut v, "preview", if m.preview { "Edit" } else { "Preview" }, w - 94.0, u + 2.0, 20.0, if m.preview { I_PENCIL } else { I_BOOK_OPEN }, k.accent, NONE, .Preview) }
+    head_icon(mut v, "more", "Note actions", w - 48.0, u + 2.0, 22.0, I_ELLIPSIS, k.accent, NONE, .Dots)
+    entry(m, k, mut v, .Title, "Note title", "Untitled note", 20.0, u + 62.0, w - 44.8, 34.5, ty(23.0, 34.5, TITLE, k.ink), Skin { bg: k.surface }, 0.0)
+    let y = u + 100.5
+    if d.id != 0 && !d.locked { phone_pages(m, k, mut v, d, y); y += 41.0 }
+    let end = k.h - m.insets.bottom
+    // While writing, only the text is there.
+    let linked: u64 = if m.preview { d.links.len() } else { 0 }
+    let under: f32 = if linked == 0 { 0.0 } else if m.links_open { 25.5 + std.num.min<f32>(linked.to_f32(), 5.0) * 44.0 } else { 25.5 }
+    let strip = if d.locked || d.files.is_empty() { 0.0 } else { std.num.min<f32>(strip_height(m, d, w - 25.0) + 17.0, 160.0) }
+    let low = end - under - strip
+    let size = m.font.to_f32() * 17.0 / 14.0
+    if d.locked { locked_page(k, mut v, d, 0.0, y, w, low - y, size) }
+    else if m.preview { reading(k, mut v, d.body, 0.0, y, w, low - y, 20.0, 10.0, size) }
+    else { writing(m, k, mut v, "Start writing… use [[ to link a note, # to tag", 0.0, y, w, low - y, 20.0) }
+    if strip > 0.0 {
+        fill(mut v, 0.0, low, w, 1.0, k.line)
+        v.stack("strip-at", place_box(0.0, low + 1.0, w, strip - 1.0)) { mut v => v.scroll("strip", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, strip_height(m, d, w - 25.0) + 16.0) { mut v => let _ = files_strip(m, k, mut v, d, 12.0, 8.0, w - 25.0, k.surface) } } }
+    }
+    if linked == 0 { return }
+    let ly = end - under
+    let name = "Linked from ${plural(linked.to_i64(), "note", "notes")}"
+    fill(mut v, 0.0, ly, w, 1.0, k.line)
+    tap(mut v, "links", name, 0.0, ly + 1.0, w, 24.5, Skin { hover: k.hover }, .Links) { mut v =>
+        pic(mut v, 12.0, 6.75, 11.0, if m.links_open { I_CHEVRON_DOWN } else { I_CHEVRON_RIGHT }, k.quiet)
+        pic(mut v, 29.0, 6.75, 11.0, I_LINK_2, k.quiet)
+        say(k, mut v, 46.0, 4.0, 0.0, name, ty(11.0, 16.5, MED, k.quiet))
+    }
+    if m.links_open { for i in 0..linked { if i < 5 {
+        let row = d.links[i]
+        tap(mut v, "link-${row.id}", named(row.title), 8.0, ly + 25.5 + i.to_f32() * 44.0, w - 16.0, 44.0, Skin { hover: k.hover, radius: 6.0 }, .Open(row.id, true)) { mut v => pic(mut v, 12.0, 14.0, 16.0, I_FILE_TEXT, k.quiet); say(k, mut v, 38.0, 10.75, 0.0, named(row.title), ty(15.0, 22.5, MED, k.ink)) }
+    } } }
+}
+
+fn phone_pages(m: Model, k: Kit, mut v: ui.View<Msg>, d: Draft, y: f32) {
+    fill(mut v, 0.0, y + 40.0, k.w, 1.0, k.line)
+    let all: Vec<Named> = [Named { id: 0, name: if d.page == 0 { d.title.clone() } else { note_row(m, d.id).title } }]
+    for p in d.pages { all.push(p.clone()) }
+    let names: Vec<(str, f32)> = []
+    let far: f32 = 8.0
+    for p in all {
+        let t = ty(13.0, 19.5, MED, k.ink)
+        let name = cut(k, mut v, named(if p.id == d.page { d.title.clone() } else { p.name.clone() }), 160.0, t)
+        let n = 26.0 + wide(k, mut v, name, t) + (if p.id == 0 { 0.0 } else { 11.0 }) + if p.id != 0 && p.id == d.page { 18.0 } else { 0.0 }
+        names.push((name, n))
+        far += n + 2.0
+    }
+    let top = ui.CornerRadii.new(6.0, 6.0, 0.0, 0.0)
+    let clip = v.style(ui.Style { clip_children: true })
+    let from = turned(m, all.len(), far + 41.0, k.w)
+    v.stack("pages-at", place_box(0.0, y + 4.0, k.w, 37.0)) { mut v => v.stack("pages", ui.Box { style: clip, w: .Fill, h: .Fill }) { mut v => at(mut v, 0.0, 0.0, k.w, 37.0) { mut v =>
+        let x: f32 = 8.0
+        for i in from..all.len() {
+            if x > k.w { break }
+            let p = all[i]
+            let (name, n) = names[i].clone()
+            let on = p.id == d.page
+            tap(mut v, "page-${p.id}", "Page ${named(p.name)}", x, if on { 1.0 } else { 0.0 }, n, 36.0, Skin { bg: if on { k.surface } else { NONE }, line: if on { k.line } else { NONE }, radii: .Some(top) }, .Page(p.id)) { mut v =>
+                if on { plate(mut v, 0.0, 0.0, n, 12.0, Skin { bg: k.accent, radii: .Some(top) }); plate(mut v, 1.0, 2.0, n - 2.0, 34.0, Skin { bg: k.surface, radii: .Some(ui.CornerRadii.new(4.0, 4.0, 0.0, 0.0)) }) }
+                let ix: f32 = 13.0
+                if p.id != 0 { plate(mut v, ix, 15.5, 6.0, 6.0, Skin { bg: if colour_of(p.color) != NONE { colour_of(p.color) } else { page_tint(d, p.id) }, radius: 3.0 }); ix += 11.0 }
+                say(k, mut v, ix, 8.75, 0.0, name, ty(13.0, 19.5, MED, if on { k.ink } else { k.quiet }))
+            }
+            if on && p.id != 0 { icon_tap(mut v, "page-drop", "Delete page", x + n - 28.0, 5.0, 26.0, 13.0, I_X, k.quiet, Skin {}, .Prompt(.DropPage)) }
+            x += n + 2.0
+        }
+        tap(mut v, "page-new", "Add page", x, 0.0, 39.0, 36.0, Skin {}, .AddPage) { mut v => pic(mut v, 13.0, 12.0, 13.0, I_PLUS, k.quiet) }
+    } } }
+    turners(m, k, mut v, y + 5.0, 34.0, far + 41.0 > k.w)
+}
+
+/// One line of a sheet: `icon`, or none for a plain name.
+fn sheet_row(k: Kit, mut v: ui.View<Msg>, key: str, label: str, y: f32, icon: Option<Icon>, indent: f32, color: u32, on: bool, move msg: Msg) -> f32 {
+    tap(mut v, key, label, 8.0, y, k.w - 16.0, 48.0, Skin { hover: k.hover, radius: 6.0 }, msg) { mut v =>
+        if icon is .Some(i) { pic(mut v, 12.0, 15.0, 18.0, i, color) }
+        say(k, mut v, if icon.is_some() { 40.0 } else { 12.0 + indent }, 12.75, 0.0, label, ty(15.0, 22.5, MED, color))
+        if on { v.describe(ui.SELECTED, ""); pic(mut v, k.w - 46.0, 15.0, 18.0, I_CHECK, k.accent) }
+    }
+    y + 48.0
+}
+
+fn sheet_colours(k: Kit, mut v: ui.View<Msg>, y: f32, now: str, folder: i64) -> f32 {
+    let step = std.num.min<f32>(39.0, (k.w - 66.0) / 8.0)
+    for i in 0..9u64 {
+        let (name, hex, color) = if i < 8 { COLOURS[i] } else { ("No colour", "", k.hover) }
+        let on = now == hex
+        tap(mut v, "colour-$i", name, 16.0 + i.to_f32() * step, y + 6.0, 34.0, 34.0, Skin { bg: color, line: mix(color, 0x000000, 0.15), radius: 17.0 }, .Colour(folder, hex.clone())) { mut v => if on { pic(mut v, 11.0, 11.0, 12.0, I_CHECK, if i < 8 { 0xFFFFFF } else { k.ink }) } }
+    }
+    y + 46.0
+}
+
+/// The phone's menus, rising from the bottom edge.
+fn sheet(m: Model, k: Kit, mut v: ui.View<Msg>, what: Menu) {
+    let books = nested(m.folders)
+    let note = m.draft is .Some(d) && d.note
+    let row = note_row(m, 0)
+    let (title, rows): (str, f32) = match what {
+        .EntryActions => (if m.draft is .Some(d) { if d.title.trim().is_empty() { "Entry" } else { d.title.clone() } } else { "Entry" }, if m.draft is .Some(d) { if d.id == 0 { 96.0 } else if d.locked { 192.0 } else { 144.0 } } else { 144.0 })
+        .Notebooks => ("Notebooks", 48.0 + (if books.is_empty() { 0.0 } else { 27.0 }) + books.len().to_f32() * 48.0)
+        .Notebook(id) => (name_in(m.folders, id), 286.0)
+        .Move => (if m.moving != 0 { "Move to…" } else { "Move to notebook" }, (books.len() + 1).to_f32() * 48.0)
+        .Sort => ("Sort notes by", 144.0)
+        .CalendarTags | .Filter => ("Tags", std.num.max<f32>(m.tags.len().to_f32(), 1.0) * 48.0)
+        _ => (named(row.title), 478.0)
+    }
+    let room = k.h - m.insets.top - m.insets.bottom - 60.0
+    let h = std.num.min<f32>(rows + 63.5, room)
+    let y = k.h - m.insets.bottom - h
+    let top = ui.CornerRadii.new(16.0, 16.0, 0.0, 0.0)
+    plate(mut v, 0.0, y, k.w, k.h - y, Skin { bg: k.surface, radii: .Some(top) })
+    mark_panel(k, mut v, 0.0, y + 16.0, k.w, k.h - y - 16.0, 0.0)
+    plate(mut v, (k.w - 36.0) / 2.0, y + 10.0, 36.0, 4.0, Skin { bg: k.line, radius: 2.0 })
+    let ht = ty(13.0, 19.5, SEMI, k.ink)
+    let name = cut(k, mut v, title, k.w - 40.0, ht)
+    say(k, mut v, 20.0, y + 26.0, 0.0, name, ht)
+    v.describe_heading()
+    v.stack("sheet-at", place_box(0.0, y + 53.5, k.w, h - 53.5)) { mut v => v.scroll("sheet", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, k.w, rows + 10.0) { mut v =>
+        let cy: f32 = 0.0
+        match what {
+            .EntryActions => {
+                let stored = m.draft is .Some(d) && d.id != 0
+                let locked = m.draft is .Some(d) && d.locked
+                if locked { cy = sheet_row(k, mut v, "do-read", "Read it", cy, .Some(I_BOOK_OPEN), 0.0, k.ink, false, .Prompt(.Read)) }
+                cy = sheet_row(k, mut v, "do-template", "Use a template", cy, .Some(I_LAYOUT_TEMPLATE), 0.0, k.ink, false, .Show(.Templates))
+                if stored { cy = sheet_row(k, mut v, "do-lock", if locked { "Decrypt entry" } else { "Encrypt entry" }, cy, .Some(if locked { I_LOCK_OPEN } else { I_LOCK }), 0.0, k.ink, false, .Prompt(if locked { .Unlock } else { .Lock })) }
+                let _ = sheet_row(k, mut v, "do-drop", if stored { "Delete entry" } else { "Discard entry" }, cy, .Some(I_TRASH_2), 0.0, k.danger, false, if stored { .Prompt(.DropItem) } else { .Trash })
+            }
+            .Notebooks => {
+                cy = sheet_row(k, mut v, "book-new", "New notebook", cy, .Some(I_FOLDER_PLUS), 0.0, k.ink, false, .Prompt(.NewFolder(0)))
+                if !books.is_empty() { say(k, mut v, 20.0, cy + 8.0, 0.0, "TAP A NOTEBOOK TO MANAGE IT", ty(10.0, 15.0, SHEET_CAPS, k.quiet)); cy += 27.0 }
+                for b in books { cy = sheet_row(k, mut v, "book-${b.id}", b.name, cy, .None, b.text.len().to_f32() * 14.0, k.ink, false, .Show(.Notebook(b.id))) }
+            }
+            .Notebook(id) => {
+                cy = sheet_row(k, mut v, "book-note", "New note here", cy, .Some(I_FILE_PLUS_CORNER), 0.0, k.ink, false, .NewIn(id))
+                cy = sheet_row(k, mut v, "book-sub", "New sub-notebook", cy, .Some(I_FOLDER_PLUS), 0.0, k.ink, false, .Prompt(.NewFolder(id)))
+                cy = sheet_row(k, mut v, "book-name", "Rename…", cy, .Some(I_PENCIL), 0.0, k.ink, false, .Prompt(.RenameFolder(id)))
+                cy = sheet_colours(k, mut v, cy, tint_of(m, id), id)
+                cy = sheet_row(k, mut v, "book-move", "Move to…", cy, .Some(I_FOLDER_INPUT), 0.0, k.ink, false, .MoveBook(id))
+                let _ = sheet_row(k, mut v, "book-drop", "Delete notebook", cy, .Some(I_TRASH_2), 0.0, k.danger, false, .Prompt(.DropFolder(id)))
+            }
+            .Move => {
+                let now: i64 = if m.moving != 0 { let up: i64 = 0; for f in m.folders { if f.id == m.moving { up = f.parent } }; up } else if m.draft is .Some(d) { d.folder } else { 0 }
+                cy = sheet_row(k, mut v, "to-0", if m.moving != 0 { "Top level" } else { "Unfiled" }, cy, .None, 0.0, k.ink, now == 0, .PickNotebook(0))
+                for b in books { if m.moving == 0 || !within(m, b.id, m.moving) { cy = sheet_row(k, mut v, "to-${b.id}", b.name, cy, .None, b.text.len().to_f32() * 14.0, k.ink, now == b.id, .PickNotebook(b.id)) } }
+            }
+            .Sort => { let names: [str; 3] = ["Last edited", "Created", "Title"]; for i in 0..3i64 { cy = sheet_row(k, mut v, "sort-$i", names[i.to_u64()], cy, .None, 0.0, k.ink, m.sort == i, .Sorted(i)) } }
+            .CalendarTags | .Filter => { if m.tags.is_empty() { say(k, mut v, 20.0, 12.75, 0.0, "No tags yet", ty(15.0, 22.5, MED, k.quiet)) }; for t in m.tags { cy = sheet_row(k, mut v, "tag-${t.id}", "#${t.name}", cy, .None, 0.0, k.ink, false, .FilterTag(t.id, t.name.clone())) } }
+            _ => {
+                let locked = m.draft is .Some(d) && d.locked
+                cy = sheet_row(k, mut v, "do-pin", if row.pinned { "Unpin" } else { "Pin to top" }, cy, .Some(if row.pinned { I_PIN_OFF } else { I_PIN }), 0.0, k.ink, false, .Pin)
+                cy = sheet_colours(k, mut v, cy, if m.draft is .Some(d) { d.color.clone() } else { row.color.clone() }, 0)
+                cy = sheet_row(k, mut v, "do-move", "Move to notebook…", cy, .Some(I_FOLDER_INPUT), 0.0, k.ink, false, .MoveBook(0))
+                cy = sheet_row(k, mut v, "do-tags", "Tags…", cy, .Some(I_HASH), 0.0, k.ink, false, .Show(.Filter))
+                cy = sheet_row(k, mut v, "do-outline", "Outline…", cy, .Some(I_LIST), 0.0, k.ink, false, .Later("The outline"))
+                cy = sheet_row(k, mut v, "do-find", "Find & replace", cy, .Some(I_SEARCH), 0.0, k.ink, false, .Later("Find and replace"))
+                cy = sheet_row(k, mut v, "do-page", "Add page", cy, .Some(I_FILE_PLUS_CORNER), 0.0, k.ink, false, .AddPage)
+                cy = sheet_row(k, mut v, "do-lock", if locked { "Remove passphrase…" } else { "Lock with passphrase…" }, cy, .Some(if locked { I_LOCK_OPEN } else { I_LOCK }), 0.0, k.ink, false, .Prompt(if locked { .Unlock } else { .Lock }))
+                cy = sheet_row(k, mut v, "do-new", "New note", cy, .Some(I_PLUS), 0.0, k.ink, false, .New)
+                let _ = sheet_row(k, mut v, "do-drop", "Delete note", cy, .Some(I_TRASH_2), 0.0, k.danger, false, .Prompt(.DropItem))
+            }
+        }
+    } } }
+    let _ = note
+}
+
+/// The settings on a phone: pairing and the lock on top, then the same sections as on a computer.
+fn phone_settings(m: Model, k: Kit, mut v: ui.View<Msg>, end: f32) {
+    let u = m.insets.top
+    let w = k.w
+
+    v.stack("settings-at", place_box(0.0, 0.0, w, end)) { mut v => v.scroll("settings", ui.Box { h: .Fill }) { mut v => flow(mut v, w) { mut v =>
+        let dim = mix(k.surface, k.ink, 0.5)
+        let box = Skin { bg: k.surface, line: k.line, radius: 6.0 }
+        let (t, small, hint) = (ty(12.0, 18.0, MED, k.ink), ty(10.0, 15.0, MED, k.quiet), ty(11.0, 16.5, MED, dim))
+        let pair = "Syncing with a computer"
+        pic(mut v, 16.0, u + 14.0, 14.0, I_SMARTPHONE, k.quiet)
+        say(k, mut v, 38.0, u + 12.0, 0.0, "Pair with your desktop", t)
+        let _ = block(k, mut v, 16.0, u + 38.0, w - 32.0, "On the desktop: Settings → Data → Devices → “Pair a device”, then type the 6-digit code and its LAN address here. Everything travels end-to-end encrypted.", small, 2)
+        tap(mut v, "pair-ip", "Desktop address", 16.0, u + 76.0, w - 128.0, 30.5, box, later(pair)) { mut v => say(k, mut v, 11.0, 7.0, 0.0, "Desktop IP (e.g. 192.168.1.50)", hint) }
+        tap(mut v, "pair-port", "Desktop port", w - 104.0, u + 76.0, 88.0, 30.5, box, later(pair)) { mut v => say(k, mut v, 11.0, 7.0, 0.0, "18766", ty(11.0, 16.5, MED, k.ink)) }
+        tap(mut v, "pair-code", "6-digit code from the desktop", 16.0, u + 114.5, w - 32.0, 30.5, box, later(pair)) { mut v => say(k, mut v, 11.0, 7.0, 0.0, "6-digit code from the desktop", ty(11.0, 16.5, CODE_WIDE, dim)) }
+        tap(mut v, "pair-name", "Device name", 16.0, u + 153.0, w - 32.0, 30.5, box, later(pair)) { mut v => say(k, mut v, 11.0, 7.0, 0.0, "phone", ty(11.0, 16.5, MED, k.ink)) }
+        let half = mix(k.surface, k.accent, 0.5)
+        word_btn(k, mut v, "pair", "Pair & sync", 16.0, u + 191.5, w - 32.0, 34.0, ty(12.0, 18.0, MED, mix(k.surface, 0xFFFFFF, 0.5)), Skin { bg: half, radius: 6.0 }, later(pair))
+        fill(mut v, 0.0, u + 237.5, w, 1.0, k.line)
+        let lock = "The app lock"
+        pic(mut v, 16.0, u + 252.5, 14.0, I_SHIELD_CHECK, k.quiet)
+        say(k, mut v, 38.0, u + 250.5, 0.0, "Set an app lock", t)
+        say(k, mut v, 16.0, u + 278.5, 0.0, "A passcode gate on launch — scrypt-hashed on this device only.", small)
+        tap(mut v, "lock-code", "Passcode", 16.0, u + 303.5, w - 80.2, 30.5, box, later(lock)) { mut v => say(k, mut v, 11.0, 7.0, 0.0, "Passcode (min 4)", hint) }
+        word_btn(k, mut v, "lock-set", "Set", w - 56.2, u + 303.5, 40.2, 30.5, ty(11.0, 16.5, MED, mix(k.surface, 0xFFFFFF, 0.5)), Skin { bg: half, radius: 6.0 }, later(lock))
+        tap(mut v, "wipe", "Wipe this device", 16.0, u + 344.0, 39.0 + wide(k, mut v, "Wipe this device", small), 29.0, box, later("Wiping this device")) { mut v => pic(mut v, 11.0, 9.0, 11.0, I_TRASH_2, k.quiet); say(k, mut v, 28.0, 7.0, 0.0, "Wipe this device", small) }
+        fill(mut v, 0.0, u + 385.0, w, 1.0, k.line)
+        say(k, mut v, 16.0, u + 396.0, 0.0, "Settings", ty(12.0, 16.0, LOOSE, k.ink))
+        v.describe_heading()
+        fill(mut v, 0.0, u + 422.0, w, 1.0, k.line)
+        let ct = ty(11.0, 16.5, MED, k.text)
+        let shown: [u64; 6] = [0, 1, 2, 5, 6, 7]
+        v.stack("chips-at", place_box(0.0, u + 423.0, w, 44.5)) { mut v => v.stack("chips", ui.Box { w: .Fill, h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, 44.5) { mut v =>
+            let cx: f32 = 16.0
+            for i in shown {
+                let (tab, name, icon) = TABS[i]
+                let on = m.tab == tab
+                let n = 24.0 + wide(k, mut v, name, ct)
+                word_btn(k, mut v, "chip-$name", name, cx, 8.0, n, 28.5, ty(11.0, 16.5, MED, if on { k.accent } else { k.text }), Skin { bg: if on { mix(k.surface, k.accent, 0.15) } else { k.hover }, radius: 14.25 }, .Pick(tab))
+                cx += n + 6.0
+                let _ = icon
+            }
+        } } }
+        fill(mut v, 0.0, u + 467.5, w, 1.0, k.line)
+        let y = u + 468.5
+        if m.tab is .Dedication { tribute(m, k, mut v, 0.0, y, w, std.num.max<f32>(end - y - 24.0, 333.0)) }
+        else { let _ = tab_body(m, k, mut v, 0.0, y, w, 0.0) }
+    } } }
+}

@@ -1,0 +1,267 @@
+/// The timeline, the media page and the trash.
+namespace lifelogr.view
+
+const WEEK3: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+const POP_SHADOW: Skin = Skin { shadow: 25.0, drop: 12.0, shade: 0.18 }
+
+/// Small grey buttons in page headers.
+fn chip(k: Kit, mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, icon: Icon, on: bool, move msg: Msg) -> f32 {
+    let t = ty(10.0, 15.0, MED, if on { k.accent } else { k.text })
+    let w = 31.0 + wide(k, mut v, label, t)
+    tap(mut v, key, label, x, y, w, 19.0, Skin { bg: k.hover, radius: 4.0 }, msg) { mut v =>
+        pic(mut v, 8.0, 4.0, 11.0, icon, t.color)
+        say(k, mut v, 23.0, 2.0, 0.0, label, t)
+    }
+    w
+}
+
+fn chip_width(k: Kit, mut v: ui.View<Msg>, label: str) -> f32 { 31.0 + wide(k, mut v, label, ty(10.0, 15.0, MED, 0)) }
+
+/// The first two lines of an entry on one line.
+fn preview_of(row: Row) -> str {
+    if row.locked { return "Encrypted" }
+    let out: Vec<str> = []
+    for l in row.snippet.split("\n") { if !l.trim().is_empty() && out.len() < 2 { out.push(l.clone()) } }
+    let text = std.text.join(out, " / ")
+    if chars(text) > 140 {
+        let short = ""
+        let n = 0u64
+        for c in text.chars() { if n < 140 { std.text.push_char(mut short, c) }; n += 1 }
+        "$short..."
+    } else { text }
+}
+
+fn timeline(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    let w = k.w - x
+    let head = ty(18.0, 28.0, SEMI, k.ink)
+    say(k, mut v, x + 16.0, 12.0, 0.0, "Timeline", head)
+    v.describe_heading()
+    let gx = x + 24.0 + wide(k, mut v, "Timeline", head)
+    let gone = chip(k, mut v, "go-to", if m.when is .Some(w) { w.name() } else { "Go to" }, gx, 16.5, I_CALENDAR, m.when.is_some(), .Show(.GoTo))
+    let _ = gone
+    let (filter, template) = (if m.filter != 0 { m.filter_name.clone() } else { "Filter" }, if m.template != 0 { name_in(m.templates, m.template) } else { "Template" })
+    let fx = x + w - 16.0 - chip_width(k, mut v, filter)
+    let _ = chip(k, mut v, "filter", filter, fx, 16.5, I_TAG, m.filter != 0, .Show(.Filter))
+    let tx = fx - 6.0 - chip_width(k, mut v, template)
+    let _ = chip(k, mut v, "by-template", template, tx, 16.5, I_LAYOUT_TEMPLATE, m.template != 0, .Show(.ByTemplate))
+    fill(mut v, x, 52.0, w, 1.0, k.line)
+    let pages = (m.total + SHEET - 1) / SHEET
+    let foot = if pages > 1 { 41.0 } else { 0.0 }
+    let room = k.h - 53.0 - foot
+    if m.rows.is_empty() {
+        let (one, two) = if unsure(m) { ("Loading…", "") } else if m.filter != 0 || m.template != 0 || m.when.is_some() { ("No entries match.", "Clear the filters to see everything.") } else { ("No entries yet.", "Write one from the Journal page.") }
+        say(k, mut v, x, 53.0 + room / 2.0 - 20.0, w, one, ty(14.0, 20.0, MED, k.text).mid())
+        say(k, mut v, x, 53.0 + room / 2.0 + 4.0, w, two, ty(12.0, 16.0, MED, k.quiet).mid())
+    }
+    let total: f32 = 0.0
+    for r in m.rows { total += row_height(r) }
+    v.stack("list-at", place_box(x, 53.0, w, room)) { mut v => v.scroll("list", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, total) { mut v =>
+        let y: f32 = 0.0
+        for r in m.rows { timeline_row(m, k, mut v, r, y, w); y += row_height(r) }
+    } } }
+    if pages > 1 {
+        fill(mut v, x, k.h - 41.0, w, 1.0, k.line)
+        say(k, mut v, x + 16.0, k.h - 28.0, 0.0, "Page ${m.page_no + 1} of $pages", ty(12.0, 16.0, MED, k.text))
+        let (back, next) = (m.page_no > 0, m.page_no + 1 < pages)
+        icon_btn(k, mut v, "page-back", "Previous page", x + w - 66.0, k.h - 32.0, 22.0, 14.0, I_CHEVRON_LEFT, if back { k.text } else { mix(k.surface, k.text, 0.3) }, if back { .Turn(-1) } else { .Turn(0) })
+        icon_btn(k, mut v, "page-next", "Next page", x + w - 38.0, k.h - 32.0, 22.0, 14.0, I_CHEVRON_RIGHT, if next { k.text } else { mix(k.surface, k.text, 0.3) }, if next { .Turn(1) } else { .Turn(0) })
+    }
+}
+
+fn row_height(r: Row) -> f32 { snap(12.0 + 20.0 + if r.title.is_empty() { 0.0 } else { 20.0 } + 21.5 + if r.tag_list.is_empty() { 0.0 } else { 23.0 } + 12.0 + 1.0) }
+
+fn timeline_row(m: Model, k: Kit, mut v: ui.View<Msg>, r: Row, y: f32, w: f32) {
+    let h = row_height(r)
+    let label = "${long_date(r.date)}, ${named(r.title)}${if r.locked { ", locked" } else { "" }}"
+    tap(mut v, "row-${r.id}", label, 0.0, y, w, h, Skin { hover: k.hover }, .Open(r.id, false)) { mut v =>
+        fill(mut v, 0.0, h - 1.0, w, 1.0, k.faint)
+        let room = w - 32.0 - if r.cover != 0 { 68.0 } else { 0.0 }
+        let head = ty(14.0, 20.0, BOLD, k.ink)
+        let date = "${WEEK3[week_index(r.date).to_u64()]} ${spoken(r.date)}"
+        say(k, mut v, 16.0, 12.0, 0.0, date, head)
+        if r.locked { let n = wide(k, mut v, date, head); pic(mut v, 24.0 + n, 16.5, 11.0, I_LOCK, k.quiet) }
+        let ty1: f32 = 36.0
+        if !r.title.is_empty() { let t = ty(12.0, 16.0, MED, k.ink); let s = cut(k, mut v, r.title, room, t); say(k, mut v, 16.0, ty1, 0.0, s, t); ty1 += 18.0 } else { ty1 -= 2.0 }
+        let t = ty(12.0, 19.5, MED, k.text)
+        let s = cut(k, mut v, preview_of(r), room, t)
+        say(k, mut v, 16.0, ty1, 0.0, s, t)
+        let cx: f32 = 16.0
+        for g in r.tag_list { cx += tag_chip(k, mut v, g, cx, ty1 + 23.5, k.surface) + 4.0 }
+        if r.cover != 0 {
+            plate(mut v, w - 72.0, snap(12.0 + (h - 25.0 - 56.0) / 2.0), 56.0, 56.0, Skin { bg: k.hover, line: k.faint, radius: 4.0 })
+            picture(m, k, mut v, r.cover, false, w - 71.0, snap(12.0 + (h - 25.0 - 56.0) / 2.0) + 1.0, 54.0, 54.0, 3.0)
+        }
+    }
+}
+
+/// A small tag. Returns its width.
+fn tag_chip(k: Kit, mut v: ui.View<Msg>, name: str, x: f32, y: f32, back: u32) -> f32 {
+    let t = ty(10.0, 15.0, MED, k.accent)
+    let w = 12.0 + wide(k, mut v, name, t)
+    plate(mut v, x, y, w, 19.0, Skin { bg: mix(back, k.accent, 0.15), radius: 9.5 })
+    say(k, mut v, x + 6.0, y + 2.0, 0.0, name, t)
+    w
+}
+
+fn size_text(n: i64) -> str { if n < 1024 { "$n B" } else if n < 1_048_576 { "${n / 1024}.${n % 1024 * 10 / 1024} KB" } else { "${n / 1_048_576}.${n % 1_048_576 * 10 / 1_048_576} MB" } }
+
+fn shot_kind(s: Shot) -> i64 { if s.kind == "image" { 1 } else if s.kind == "video" { 2 } else if s.kind == "audio" || s.kind == "voice" { 3 } else { 0 } }
+
+fn media_page(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    let w = k.w - x
+    pic(mut v, x + 16.0, 17.4, 15.0, I_IMAGE, k.accent)
+    let head = ty(16.0, 24.0, SEMI, k.ink)
+    say(k, mut v, x + 37.0, 12.9, 0.0, "Media", head)
+    v.describe_heading()
+    let cx = x + 53.0 + wide(k, mut v, "Media", head)
+    let names: [str; 4] = ["All", "Images", "Videos", "Audio"]
+    for i in 0..4u64 {
+        let n: i64 = 0
+        for s in m.media { if i == 0 || shot_kind(s) == i.to_i64() { n += 1 } }
+        let on = m.kind == i.to_i64()
+        let t = ty(10.5, 15.75, MED, if on { 0xFFFFFF } else { k.text })
+        let small = ty(9.0, 13.5, MED, t.color)
+        let (tw, nw) = (wide(k, mut v, names[i], t), wide(k, mut v, "$n", small) + 8.0)
+        let bw = tw + nw + 28.0
+        tap(mut v, "kind-$i", "${names[i]}, $n", cx, 12.0, bw, 25.75, Skin { bg: if on { k.accent } else { k.hover }, line: if on { k.accent } else { k.line }, radius: 13.0 }, .Kind(i.to_i64())) { mut v =>
+            say(k, mut v, 11.0, 5.0, 0.0, names[i], t)
+            plate(mut v, 17.0 + tw, 6.1, nw, 13.5, Skin { bg: if on { mix(k.accent, 0xFFFFFF, 0.25) } else { mix(k.hover, k.line, 0.6) }, radius: 7.0 })
+            say(k, mut v, 17.0 + tw, 6.1, nw, "$n", small.mid())
+        }
+        cx += bw + 4.2
+    }
+    fill(mut v, x, 50.0, w, 1.0, k.line)
+    let shown: Vec<Shot> = []
+    for s in m.media { if m.kind == 0 || shot_kind(s) == m.kind { shown.push(s.clone()) } }
+    if shown.is_empty() {
+        pic(mut v, x + w / 2.0 - 16.0, k.h / 2.0 - 40.0, 32.0, I_IMAGE, mix(k.surface, k.quiet, 0.5))
+        say(k, mut v, x, k.h / 2.0 + 4.0, w, if waiting(m, .Media) { "Loading…" } else { "No media yet" }, ty(13.0, 19.5, MED, k.text).mid())
+        return
+    }
+    let bottom = if desk(m) { k.h } else { k.h - 66.5 - m.insets.bottom - m.insets.top }
+    let side: f32 = if desk(m) { 124.0 } else { (w - 56.0) / 4.0 }
+    let per: u64 = if desk(m) { std.num.max<f32>(((w - 32.0 + 8.0) / 132.0).floor(), 1.0).to_u64() } else { 4 }
+    // Files of one entry sit together under its day.
+    let groups: Vec<Vec<Shot>> = []
+    for s in shown {
+        if !groups.is_empty() && groups[groups.len() - 1][0].entry == s.entry { let n = groups.len() - 1; groups[n].push(s.clone()) } else { groups.push([s.clone()]) }
+    }
+    let total: f32 = 16.0
+    for g in groups { total += group_height(g, per, side) + 28.0 }
+    v.stack("shots-at", place_box(x, 51.0, w, bottom - 51.0)) { mut v => v.scroll("shots", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, total) { mut v =>
+        let y: f32 = 15.75
+        for g in groups { shot_group(m, k, mut v, g, y, w, per, side); y += group_height(g, per, side) + 28.0 }
+    } } }
+}
+
+fn group_height(g: Vec<Shot>, per: u64, side: f32) -> f32 { 48.0 + ((g.len() + per - 1) / per).to_f32() * (side + 8.0) + 25.75 - if g[0].title.is_empty() { 18.5 } else { 0.0 } }
+
+fn shot_group(m: Model, k: Kit, mut v: ui.View<Msg>, g: Vec<Shot>, y: f32, w: f32, per: u64, side: f32) {
+    let head = ty(13.0, 19.5, SEMI, k.ink)
+    let date = "${day_name(g[0].date)} ${spoken(g[0].date)}"
+    say(k, mut v, 16.0, y, 0.0, date, head)
+    let n = wide(k, mut v, date, head)
+    say(k, mut v, 24.0 + n, y + 3.0, 0.0, plural(g.len().to_i64(), "item", "items"), ty(10.0, 15.0, MED, k.quiet))
+    let top = y + 29.5
+    if !g[0].title.is_empty() { let t = ty(11.0, 16.5, SLANT, k.text); let s = cut(k, mut v, g[0].title, w - 32.0, t); say(k, mut v, 16.0, y + 21.5, 0.0, s, t); top += 18.5 }
+    for i in 0..g.len() {
+        let s = g[i]
+        let (px, py) = (16.0 + (i % per).to_f32() * (side + 8.0), top + (i / per).to_f32() * (side + 8.0))
+        let edge = mix(k.surface, k.line, 0.6)
+        tap(mut v, "shot-${s.id}", "${s.name}, ${size_text(s.size)}", px, py, side, side, Skin { bg: k.hover, line: edge, hover_line: k.accent, radius: 8.0 }, if shot_kind(s) == 1 { .Show(.Picture(s.id)) } else { .OpenFile(s.id) }) { mut v =>
+            if shot_kind(s) == 1 { picture(m, k, mut v, s.id, false, 1.0, 1.0, side - 2.0, side - 2.0, 7.0) }
+            else {
+                pic(mut v, side / 2.0 - 12.0, side / 2.0 - 24.0, 24.0, if shot_kind(s) == 2 { I_VIDEO } else if shot_kind(s) == 3 { I_MUSIC } else { I_FILE_TEXT }, k.accent)
+                let t = ty(9.0, 13.5, MED, k.text).mid()
+                let shown = cut(k, mut v, s.name, side - 16.0, t)
+                say(k, mut v, 8.0, side / 2.0 + 12.0, side - 16.0, shown, t)
+            }
+        }
+    }
+    let by = top + ((g.len() + per - 1) / per).to_f32() * (side + 8.0)
+    let t = ty(10.5, 15.75, MED, k.text)
+    let bw = 33.0 + wide(k, mut v, "Open in editor", t)
+    tap(mut v, "shot-open-${g[0].id}", "Open the entry of ${spoken(g[0].date)}", w - 16.0 - bw, by, bw, 25.75, Skin { line: mix(k.surface, k.line, 0.6), hover: k.hover, radius: 6.0 }, .Open(g[0].entry, false)) { mut v =>
+        pic(mut v, 9.0, 7.4, 11.0, I_EXTERNAL_LINK, k.text)
+        say(k, mut v, 24.0, 5.0, 0.0, "Open in editor", t)
+    }
+}
+
+/// An outlined button with an icon. Returns its width.
+fn outlined(k: Kit, mut v: ui.View<Msg>, key: str, label: str, spoken_as: str, x: f32, y: f32, icon: Icon, move msg: Msg) -> f32 {
+    let t = ty(11.0, 16.5, MED, k.text)
+    let w = 38.0 + wide(k, mut v, label, t)
+    tap(mut v, key, spoken_as, x, y, w, 30.5, Skin { line: k.line, hover: k.hover, radius: 6.0 }, msg) { mut v =>
+        pic(mut v, 11.0, 9.25, 12.0, icon, t.color)
+        say(k, mut v, 27.0, 7.0, 0.0, label, t)
+    }
+    w
+}
+
+fn day_gap(from: str, to: str) -> i64 {
+    let (n, d) = (0i64, from.clone())
+    if !is_day(from) || !is_day(to) { return 0 }
+    while d < to && n < 60 { d = day_after(d, 1); n += 1 }
+    n
+}
+
+fn trash_page(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    let phone = !desk(m)
+    let pad = if phone { 24.0 } else { 24.0 }
+    let w = k.w - x - pad * 2.0
+    let l = x + pad
+    let u = if phone { m.insets.top } else { 0.0 }
+    let count = m.gone.len()
+    let em = ty(11.0, 16.5, MED, k.accent)
+    let words = "deleted · restorable until the daily sweep purges them"
+    let info = ty(11.0, 16.5, MED, k.text)
+    let n = wide(k, mut v, "$count", em)
+    let room = if phone { w - 52.0 - 112.0 } else { w }
+    let lines = lines_of(k, mut v, "$count $words", room, info, 3)
+    let head_h = 27.0 + lines.len().to_f32() * 16.5
+    plate(mut v, l, u + 20.0 + (head_h - 40.0) / 2.0, if phone { 28.0 } else { 40.0 }, 40.0, Skin { bg: mix(k.surface, k.accent, 0.1), radius: 12.0 })
+    pic(mut v, l + if phone { 4.0 } else { 10.0 }, u + 30.0 + (head_h - 40.0) / 2.0, 20.0, I_TRASH_2, k.accent)
+    let tx = l + if phone { 40.0 } else { 52.0 }
+    say(k, mut v, tx, u + 20.0, 0.0, "Trash", ty(20.0, 25.0, BOLD, k.ink))
+    v.describe_heading()
+    for i in 0..lines.len() { say(k, mut v, tx, u + 47.0 + i.to_f32() * 16.5, 0.0, lines[i], info) }
+    say(k, mut v, tx, u + 47.0, 0.0, "$count", em)
+    let _ = n
+    let ew = 38.0 + wide(k, mut v, "Empty trash", info)
+    if count > 0 { let ex = if phone { l + w - ew } else { tx + wide(k, mut v, "$count $words", info) + 12.0 }; let _ = outlined(k, mut v, "empty", "Empty trash", "Empty trash", ex, u + 20.0 + (head_h - 30.5) / 2.0, I_TRASH, .Prompt(.EmptyTrash)) }
+    let top = u + 20.0 + head_h + 20.0
+    if count == 0 {
+        pic(mut v, l + w / 2.0 - 16.0, k.h / 2.0 - 40.0, 32.0, I_TRASH_2, mix(k.surface, k.quiet, 0.5))
+        say(k, mut v, l, k.h / 2.0 + 4.0, w, if waiting(m, .Gone) { "Loading…" } else { "Trash is empty" }, ty(13.0, 19.5, MED, k.text).mid())
+        return
+    }
+    let bottom = if phone { k.h - 66.5 - m.insets.bottom - m.insets.top } else { k.h }
+    let each: f32 = if phone { 111.0 } else { 71.0 }
+    v.stack("gone-at", place_box(l, top, w, bottom - top)) { mut v => v.scroll("gone", ui.Box { h: .Fill }) { mut v => at(mut v, 0.0, 0.0, w, count.to_f32() * (each + 20.0)) { mut v =>
+        for i in 0..count { gone_row(m, k, mut v, m.gone[i], i.to_f32() * (each + 20.0), w, phone) }
+    } } }
+}
+
+fn gone_row(m: Model, k: Kit, mut v: ui.View<Msg>, r: Row, y: f32, w: f32, phone: bool) {
+    let h: f32 = if phone { 127.0 } else { 83.0 }
+    let info = ty(11.0, 16.5, MED, k.text)
+    let (rw, bw) = (38.0 + wide(k, mut v, "Restore", info), 38.0 + wide(k, mut v, "Delete forever", info))
+    let room = w - 58.0 - rw - bw - 6.0 - 12.0
+    plate(mut v, 0.0, y, w, h, Skin { bg: k.surface, line: k.line, radius: 8.0 })
+    pic(mut v, 17.0, y + 15.0, 16.0, if r.note { I_NOTEBOOK_PEN } else { I_FILE_TEXT }, k.quiet)
+    let t = ty(13.0, 19.5, MED, k.ink)
+    let title = cut(k, mut v, named(r.title), room, t)
+    say(k, mut v, 45.0, y + 13.0, 0.0, title, t)
+    let text = if r.locked { "Encrypted" } else { r.snippet.replace("\n", " ") }
+    let used = block(k, mut v, 45.0, y + 34.5, room, text, info, if phone { 2 } else { 1 })
+    let small = ty(10.0, 15.0, MED, k.quiet)
+    let days = day_gap(if r.gone.len() >= 10 { r.gone[0..10].clone() } else { m.today.clone() }, m.today)
+    let when = if days == 0 { "deleted today" } else if days == 1 { "deleted yesterday" } else { "deleted $days days ago" }
+    let dy = y + 38.5 + used
+    say(k, mut v, 45.0, dy, 0.0, r.date, small)
+    let dw = wide(k, mut v, r.date, small)
+    if phone { say(k, mut v, 45.0, dy + 27.0, 0.0, when, small) } else { say(k, mut v, 57.0 + dw, dy, 0.0, when, small) }
+    let bx = w - 17.0 - bw - 6.0 - rw
+    let _ = outlined(k, mut v, "restore-${r.note}-${r.id}", "Restore", "Restore ${named(r.title)}", bx, y + 13.0, I_ROTATE_CCW, .Restore(r.id, r.note))
+    let _ = outlined(k, mut v, "purge-${r.note}-${r.id}", "Delete forever", "Delete ${named(r.title)} forever", bx + rw + 6.0, y + 13.0, I_TRASH, .Prompt(.Purge(r.id, r.note)))
+}

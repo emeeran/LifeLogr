@@ -1,0 +1,458 @@
+/// The state behind every screen. Nothing here draws or talks to a database: work for the platform
+/// goes out through `outbox` and answers come back through `reply`.
+namespace lifelogr.view
+
+/// Portal slots where the browser mounts its own controls: the text editor, the passphrase box, and
+/// one per picture (from FILE_SLOT up: twice the file's id, plus one for a note's file).
+pub const BODY_SLOT: u32 = 1
+pub const SECRET_SLOT: u32 = 2
+pub const FILE_SLOT: u32 = 1000
+/// A picture shown large has the same number this much higher, as its small one is still on the page.
+pub const LARGE_SLOT: u32 = 0x4000_0000
+/// The scratch pad's text lives in the browser.
+pub const SCRIBBLE_SLOT: u32 = 3
+/// A phone cannot round a picture as it draws it, so it keeps one copy for each shape: as a circle, or with
+/// the wide corners of a card. Without either it has the narrow corners of a tile.
+pub const CIRCLE_SLOT: u32 = 0x1000_0000
+pub const CARD_SLOT: u32 = 0x2000_0000
+/// Below this width the phone layout takes over.
+const NARROW: f32 = 760.0
+const PAGE: i64 = 100
+/// Entries on one page of the desktop timeline.
+const SHEET: i64 = 20
+
+@derive(Copy, Eq)
+pub enum Place { Today, Journal, Timeline, Notes, Media, Trash, Settings, More }
+
+/// What opens over the page. At most one at a time.
+@derive(Copy, Eq)
+pub enum Menu { Search, GoTo, Years, Templates, Dates, Day, CalendarTags, Filter, ByTemplate, Note, Notebook(i64), Leaf(i64), Move, EntryActions, Notebooks, Sort, Picture(i64) }
+
+/// What the dialog in the middle of the window is asking for.
+@derive(Copy, Eq)
+pub enum Ask {
+    NewTag, RenameTag(i64), DropTag(i64)
+    NewFolder(i64), RenameFolder(i64), DropFolder(i64), DropPage, RenamePage, SaveTemplate, DropTemplate(i64)
+    Lock, LockAgain, Read, Unlock, DropFile(i64)
+    Import, Purge(i64, bool), EmptyTrash, Merge, DropItem, ClearPad
+}
+
+/// The settings page's tabs.
+@derive(Copy, Eq)
+pub enum Tab { Appearance, Ai, Data, Tags, Sync, Privacy, Dedication, About }
+
+/// What a formatting button does to the text.
+@derive(Copy, Eq)
+pub enum Mark { Bold, Italic, Strike, Code, H1, H2, H3, Bullet, Numbers, Check, Quote, Link, Rule, Block, Table, Highlight, Undo, Redo }
+
+pub enum Msg {
+    Go(Place), New, NewOn(str), NewFrom(i64), Open(i64, bool), Back, Up, Save, Trash, Restore(i64, bool), Dismiss, More, Refresh
+    Write(Slot, str), Enter(Slot)
+    Prompt(Ask), PromptOk, PromptCancel
+    KeepBoth, UseOther, Overwrite, UseDraft, DropDraft
+    Page(i64), AddPage, Pin, Folder(i64), PickNotebook(i64), Tag(i64, str), FilterTag(i64, str), ClearFilter
+    AddFile, OpenFile(i64), PickJournal
+    Month(i64), Day(str), Set(str, str), Health, HideText
+    Show(Menu), Hide, Side, Full, Tools, Preview, Pick(Tab), PickData(i64), Listed(bool), Fold(i64), Turn(i64), Leap(Month), ShowToday, PopMonth(i64), Year(i64), MonthNo(i64), GoDate
+    SetDate(str), Check(i64), Kind(i64), ByTemplate(i64), Tapped(str), Scribble, Reading, Dots, Links, Format(Mark), Sorted(i64), Later(str), Visit(str), ShowDay, Pass(i64)
+    Split, Colour(i64, str), NewIn(i64), MoveBook(i64)
+}
+
+/// Line pitch of the body text, in text sizes, shared by the page and the phone's own editor.
+pub const LINE: f32 = 1.625
+
+/// The text inputs. Android overlays its own editor on whichever one has focus.
+@derive(Copy, Eq)
+pub enum Slot { Search, Find, Title, Date, Tag, Body, Prompt, DayNo }
+
+/// One command for the platform shell to run. Replies come back with the same `tag`. Commands that
+/// start with "app_" are for the shell itself: picking and opening files.
+pub struct Request { pub tag: u64, pub command: str, pub args: str }
+
+pub struct Row { pub id: i64, pub note: bool, pub date: str, pub title: str, pub snippet: str, pub locked: bool, pub pinned: bool, pub tags: str, pub files: i64, pub cover: i64 = 0, pub words: i64 = 0, pub folder: i64 = 0, pub color: str = "", pub at: str = "", pub gone: str = "", pub sound: bool = false, pub tag_list: Vec<str> = [] }
+
+pub struct Named { pub id: i64, pub name: str, pub parent: i64 = 0, pub count: i64 = 0, pub text: str = "", pub color: str = "", pub fixed: bool = false }
+
+pub struct FileRow { pub id: i64, pub name: str, pub kind: str, pub size: i64 }
+
+/// One picture, clip or paper on the media page.
+pub struct Shot { pub id: i64, pub entry: i64, pub date: str, pub title: str, pub name: str, pub kind: str, pub size: i64 }
+
+pub struct Draft {
+    pub id: i64 = 0, pub note: bool = false, pub date: str = "", pub title: str = "", pub body: str = "", pub mood: str = ""
+    pub tags: Vec<Named> = [], pub folder: i64 = 0, pub template: i64 = 0, pub pinned: bool = false
+    pub locked: bool = false, pub color: str = ""
+    /// The readable text of a locked item, on screen only.
+    pub peek: Option<str> = .None
+    /// The note page being edited, or 0 for the note itself. `title`, `body` and `version` are its.
+    pub page: i64 = 0
+    pub pages: Vec<Named> = []
+    pub files: Vec<FileRow> = []
+    pub links: Vec<Row> = []
+    /// What this window last saw stored, so a save cannot silently undo someone else's.
+    pub version: str = ""
+    /// Names a new item across retries, so an answer that got lost cannot create it twice.
+    pub key: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum Purpose { List, Open, Save, Remove, Restore, Calendar, Memories, Found, Media, Gone, Tags, Folders, Templates, Settings, Draft, Files, Links, Attach, Reload, Peek, Relock, Import, Picked, Health, Merge, Quiet, Refresh, Tagged, Turn }
+
+@derive(Copy)
+pub struct Pending { tag: u64, why: Purpose, edit: u64, doc: u64, id: i64 }
+
+pub struct Prompt { pub what: Ask, pub text: str = "", first: str = "" }
+
+pub struct Model {
+    /// Widths of texts already measured by the page, by their key. See `wide`.
+    pub widths: Vec<(u64, f32)> = []
+    /// True where the platform supplies the text editors (Android).
+    pub native: bool = false
+    pub system_dark: bool = false
+    pub insets: ui.Insets = ui.Insets.all(0.0)
+    pub caret: ui.doc.Selection = ui.doc.Selection {}
+    pub width: f32 = 0.0
+    pub today: str = ""
+    /// 24 random hex digits from the shell; new items are named from it.
+    pub seed: str = "000000000000000000000000"
+    pub theme: str = "dark"
+    /// Size of the text being written, in points.
+    pub font: i64 = 14
+    pub version: str = "0.31.1"
+    pub week_start: str = "monday"
+
+    pub place: Place = .Journal
+    /// The timeline, or the notes.
+    pub rows: Vec<Row> = []
+    pub total: i64 = 0
+    /// Entries of the months looked at so far, oldest first.
+    pub days: Vec<Row> = []
+    pub memories: Vec<Row> = []
+    pub gone: Vec<Row> = []
+    pub media: Vec<Shot> = []
+    pub kind: i64 = 0
+    pub query: str = ""
+    pub found: Vec<Row> = []
+    pub found_total: i64 = 0
+    /// Narrows the notes.
+    pub find: str = ""
+    /// Entries with this tag, or on the phone notes in this notebook (-1: in none). 0 shows all.
+    pub filter: i64 = 0
+    pub filter_name: str = ""
+    pub template: i64 = 0
+    pub when: Option<Month> = .None
+    pub page_no: i64 = 0
+    pub month: Month = Month {}
+    pub day: str = ""
+    pub tags: Vec<Named> = []
+    pub folders: Vec<Named> = []
+    pub templates: Vec<Named> = []
+
+    pub menu: Option<Menu> = .None
+    /// The month and day the date popovers show, before anything is chosen.
+    pub pop: Month = Month {}
+    pub pop_day: str = ""
+    pub checks: Vec<i64> = []
+    pub thin: bool = false
+    pub full: bool = false
+    pub tools: bool = false
+    pub preview: bool = false
+    /// The phone shows an entry to read before it opens for writing.
+    pub look: bool = false
+    /// How far the row of notebooks or pages has been turned on the phone.
+    pub passed: i64 = 0
+    /// The note beside its preview.
+    pub split: bool = false
+    /// Whether this visit to the notes already opened one by itself.
+    greeted: bool = false
+    /// The notebook being moved, or 0 when it is the open note.
+    pub moving: i64 = 0
+    /// Minutes the clock here is ahead of UTC, from the shell.
+    pub zone: i64 = 0
+    /// The width and height of the picture shown large on a phone.
+    pub large_w: f32 = 0.0
+    pub large_h: f32 = 0.0
+    pub scribble: bool = false
+    pub scribbled: i64 = 0
+    pub pad_cleared: u32 = 0
+    pub tab: Tab = .Appearance
+    pub data_tab: i64 = 0
+    pub listed: bool = false
+    pub sort: i64 = 0
+    /// Open branches of the notebook tree: notebooks by id, 0 for all notes, -1 for those in none.
+    pub open: Vec<i64> = [0]
+    pub links_open: bool = false
+    /// Text being typed into the date, tag and day boxes.
+    pub date_text: str = ""
+    pub tag_text: str = ""
+    pub health: str = ""
+    /// The checks of the last system check: `color` is the outcome.
+    pub checks_run: Vec<Named> = []
+    pub db_size: i64 = 0
+    pub db_file: str = ""
+    /// Entries in the journal, or -1 before anyone counted.
+    pub count: i64 = -1
+
+    pub prompt: Option<Prompt> = .None
+    pub conflict: bool = false
+    pub draft: Option<Draft> = .None
+    /// An unfinished entry kept from last time, offered back.
+    pub kept: Option<Draft> = .None
+    pub dirty: bool = false
+    pub notice: str = ""
+    /// Set while something slow runs, and shown until its answer arrives.
+    pub busy: str = ""
+    /// The item just moved to the trash, offered back with an Undo button.
+    pub undo: i64 = 0
+    pub undo_note: bool = false
+    /// Pictures the phone has ready, by picture slot.
+    pub pictures: Map<u32, ui.ImageId> = Map.new<u32, ui.ImageId>()
+    pub outbox: Vec<Request> = []
+    /// Rises when the shell must reload its editors from the model.
+    pub body_rev: u64 = 0
+
+    /// Done once the running save succeeds.
+    /// Rises with every change to the open item; the shell saves a moment after it stops.
+    pub edits: u64 = 0
+    /// Earlier and undone versions of the open text.
+    past: Vec<str> = []
+    ahead: Vec<str> = []
+    after: Option<Msg> = .None
+    pending: Vec<Pending> = []
+    next_tag: u64 = 1
+    next_key: u64 = 1
+    /// The newest list request. Only its answer may paint.
+    list_tag: u64 = 0
+    /// The newest search. Older answers arrive late while typing and are dropped.
+    found_tag: u64 = 0
+    /// False until the first list arrives, so an app still opening never claims the journal is empty.
+    loaded: bool = false
+    /// Rises with every edit, so a slow save cannot mark newer typing as saved.
+    edit: u64 = 0
+    /// Names the draft on screen, so a late answer cannot land in a different one.
+    doc: u64 = 0
+    /// The edit already kept as an unfinished draft.
+    kept_edit: u64 = 0
+}
+
+pub fn dark(m: Model) -> bool { m.theme == "dark" || m.theme != "light" && m.system_dark }
+
+/// Whether there is room for the desktop layout.
+pub fn desk(m: Model) -> bool { m.width >= NARROW }
+
+/// Whether the list on screen holds notes rather than journal entries.
+fn listing_notes(m: Model) -> bool { m.place is .Notes }
+
+fn kind(note: bool) -> str { if note { "notes" } else { "entries" } }
+
+fn js(s: str) -> str { std.json.encode<str>(s) }
+fn js_opt(s: str) -> str { if s.trim().is_empty() { "null" } else { js(s) } }
+
+/// Replaces what the editor shows.
+fn show(mut m: Model, move d: Option<Draft>) {
+    m.draft = move d
+    m.dirty = false
+    m.conflict = false
+    m.after = .None
+    m.doc += 1
+    m.body_rev += 1
+    m.tag_text = ""
+    m.past = []
+    m.ahead = []
+    m.preview = false
+    m.look = false
+    m.date_text = if m.draft is .Some(d) { spoken(d.date) } else { "" }
+    if m.draft.is_none() { m.full = false }
+}
+
+fn ask(mut m: Model, why: Purpose, command: str, args: str, id: i64 = 0) -> u64 {
+    let tag = m.next_tag
+    m.next_tag += 1
+    m.pending.push(Pending { tag, why, edit: m.edit, doc: m.doc, id })
+    m.outbox.push(Request { tag, command: command.clone(), args: args.clone() })
+    tag
+}
+
+fn unsure(m: Model) -> bool { m.rows.is_empty() && (!m.loaded || waiting(m, .List)) }
+
+fn waiting(m: Model, why: Purpose) -> bool {
+    for p in m.pending { if p.why == why { return true } }
+    false
+}
+
+/// Asks for the timeline or the notes, from row `from`.
+fn fetch(mut m: Model, from: i64) {
+    let size = if m.place is .Timeline && desk(m) { SHEET } else { PAGE }
+    let at = "\"offset\":$from,\"limit\":$size"
+    let (command, args) = match m.place {
+        .Notes => if !m.find.trim().is_empty() { ("notes_search", "{\"q\":${js(m.find)},$at}") } else { ("notes_list", "{$at}") }
+        .Timeline => {
+            let more = ""
+            if m.filter != 0 { more.push(",\"tagIds\":\"${m.filter}\"") }
+            if m.template != 0 { more.push(",\"templateId\":${m.template}") }
+            if m.when is .Some(w) { more.push(",\"year\":${w.year},\"month\":${w.month}") }
+            ("entries_list", "{$at$more}")
+        }
+        _ => return
+    }
+    m.list_tag = ask(mut m, .List, command, args, from)
+}
+
+fn look_up(mut m: Model) {
+    if m.query.trim().is_empty() { m.found = []; m.found_total = 0; m.found_tag = 0; return }
+    m.found_tag = ask(mut m, .Found, "search_all", "{\"q\":${js(m.query)},\"mode\":\"keyword\",\"offset\":0,\"limit\":50}")
+}
+
+fn month_wanted(mut m: Model, w: Month) { let _ = ask(mut m, .Calendar, "entries_calendar", "{\"year\":${w.year},\"month\":${w.month}}", w.year * 12 + w.month) }
+
+/// Loads what the current screen shows.
+pub fn refresh(mut m: Model) {
+    match m.place {
+        .Journal => { let w = m.month; month_wanted(mut m, w) }
+        .Today => {
+            // A week can reach into the month before or after.
+            let first = month_of(day_after(m.day, -6))
+            let last = month_of(day_after(m.day, 6))
+            month_wanted(mut m, first)
+            if last != first { month_wanted(mut m, last) }
+            let _ = ask(mut m, .Memories, "entries_on_this_day", "{\"today\":${js(m.day)}}")
+        }
+        .Notes => { let _ = ask(mut m, .Folders, "notes_folders_list", "{}"); fetch(mut m, 0) }
+        .Timeline => { let n = m.page_no * SHEET; fetch(mut m, n) }
+        .Media => { let _ = ask(mut m, .Media, "media_all", "{\"offset\":0,\"limit\":500}") }
+        .Trash => {
+            let _ = ask(mut m, .Gone, "entries_trash", "{\"offset\":0,\"limit\":100}", 0)
+            let _ = ask(mut m, .Gone, "notes_trash", "{\"offset\":0,\"limit\":100}", 1)
+        }
+        .Settings => { let _ = ask(mut m, .Tags, "tags_list", "{}") }
+        .More => ()
+    }
+}
+
+/// The first thing a shell calls, once it knows today's date and can answer requests.
+pub fn start(mut m: Model) {
+    let _ = ask(mut m, .Settings, "settings_get", "{}")
+    let _ = ask(mut m, .Draft, "drafts_get", "{}")
+    m.day = m.today.clone()
+    m.month = month_of(m.today)
+    m.pop = m.month
+    m.place = if desk(m) { .Journal } else { .Today }
+    write_today(mut m)
+    refresh(mut m)
+}
+
+/// The desktop journal always has a page open to write on.
+fn write_today(mut m: Model) {
+    if !desk(m) || !(m.place is .Journal) || m.draft.is_some() { return }
+    let day = m.today.clone()
+    let fresh = blank(mut m, false, day)
+    show(mut m, .Some(move fresh))
+}
+
+fn touch(mut m: Model) { m.dirty = true; m.edit += 1; m.edits = m.edit }
+
+fn text_of(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+
+fn int_of(v: std.json.Value, key: str) -> i64 {
+    let .Some(x) = v.get_view(key) else { return 0 }
+    x.as_i64() ?? 0
+}
+
+fn flag_of(v: std.json.Value, key: str) -> bool {
+    let .Some(x) = v.get_view(key) else { return false }
+    x.as_bool() ?? false
+}
+
+/// A note has no date of its own, so it shows the day it last changed.
+fn day_of(v: std.json.Value) -> str {
+    let set = text_of(v, "entry_date")
+    let at = if set.is_empty() { text_of(v, "updated_at") } else { set }
+    if at.len() > 10 { at[0..10].clone() } else { at }
+}
+
+/// Reads `[{"id", "name", ...}]`, taking the number shown beside each name from `count`.
+fn named_list(v: std.json.Value, name: str, parent: str, count: str, text: str) -> Vec<Named> {
+    let out: Vec<Named> = []
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(e) { out.push(Named { id: int_of(e, "id"), name: text_of(e, name), parent: int_of(e, parent), count: int_of(e, count), text: text_of(e, text), color: text_of(e, "color"), fixed: flag_of(e, "is_builtin") }) }
+    }
+    out
+}
+
+fn part(v: std.json.Value, key: str, name: str, count: str, text: str) -> Vec<Named> {
+    let .Some(list) = v.get_view(key) else { return [] }
+    named_list(list, name, "", count, text)
+}
+
+fn row_list(v: std.json.Value, notes: bool) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for i in 0..v.len() {
+        let .Some(e) = v.at_view(i) else { continue }
+        let snippet = text_of(e, "body_snippet")
+        if snippet.is_empty() { snippet = text_of(e, "snippet") }
+        let tags = part(e, "tags", "name", "", "").map({ t => "#${t.name}" })
+        let at = text_of(e, "updated_at")
+        out.push(Row {
+            id: int_of(e, "id"), note: notes || text_of(e, "type") == "note", date: day_of(e), title: text_of(e, "title"), snippet
+            locked: flag_of(e, "is_encrypted"), pinned: flag_of(e, "is_pinned"), tags: std.text.join(tags, "  "), files: int_of(e, "media_count")
+            cover: int_of(e, "cover_id"), words: int_of(e, "word_count"), folder: int_of(e, "folder_id"), color: text_of(e, "color"), at, gone: text_of(e, "deleted_at"), sound: flag_of(e, "has_recording"), tag_list: tags
+        })
+    }
+    out
+}
+
+fn draft_of(v: std.json.Value, note: bool) -> Draft {
+    let locked = flag_of(v, "is_encrypted")
+    Draft {
+        id: int_of(v, "id"), note, date: day_of(v), title: text_of(v, "title"), body: if locked { "" } else { text_of(v, "body") }, mood: if locked { "" } else { text_of(v, "mood") }
+        tags: part(v, "tags", "name", "", ""), folder: int_of(v, "folder_id"), template: int_of(v, "template_id"), pinned: flag_of(v, "is_pinned")
+        locked, pages: if locked { [] } else { part(v, "pages", "title", "", "") }, version: text_of(v, "version"), color: text_of(v, "color")
+    }
+}
+
+fn Slot.name(s: Slot) -> str {
+    match s { .Search => "search", .Find => "find", .Title => "title", .Date => "date", .Tag => "tag", .Body => "body", .Prompt => "value", .DayNo => "day" }
+}
+
+/// Where each input sits in the view tree.
+pub fn Slot.id(s: Slot) -> ui.Id {
+    let layer = ui.key("root").child(if s is .Search | .Prompt | .DayNo { "over" } else { "page" })
+    layer.child("${s.name()}-at").child(s.name())
+}
+
+/// Whether the prompt on screen takes a passphrase.
+pub fn secret(m: Model) -> bool {
+    let .Some(p) = m.prompt else { return false }
+    p.what is .Lock | .LockAgain | .Read | .Unlock
+}
+
+pub fn value_of(m: Model, s: Slot) -> str {
+    match s {
+        .Search => m.query.clone()
+        .Find => m.find.clone()
+        .Date => m.date_text.clone()
+        .Tag => m.tag_text.clone()
+        .DayNo => m.pop_day.clone()
+        .Prompt => if m.prompt is .Some(p) { p.text.clone() } else { "" }
+        .Title => if m.draft is .Some(d) { d.title.clone() } else { "" }
+        .Body => if m.draft is .Some(d) { d.body.clone() } else { "" }
+    }
+}
+
+/// Takes a whole new value from the platform's editor.
+pub fn typed(mut m: Model, s: Slot, text: str) {
+    if value_of(m, s) == text { return }
+    if s is .Body { set_body(mut m, text) } else { apply(mut m, .Write(s, text.clone())) }
+}
+
+/// Called by the shell when the person types in the body editor.
+pub fn set_body(mut m: Model, text: str) {
+    let .Some(d) = m.draft.clone() else { return }
+    if d.body == text || d.locked { return }
+    d.body = text.clone()
+    m.draft = .Some(move d)
+    touch(mut m)
+}

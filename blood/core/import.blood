@@ -1,0 +1,199 @@
+/// Brings an existing LifeSuvadi journal in. `journal_read` runs against the old database and
+/// `journal_merge` against this one, so the old one is only ever read.
+///
+/// Items are matched by their uuid. One already here is left exactly as it is, so importing twice
+/// adds only what is new and never undoes an edit made here.
+namespace lifelogr.core
+
+@derive(sql.Row)
+struct OldTag { id: i64, uuid: str, name: str, parent_id: Option<i64>, is_tracker: bool, created_at: str, updated_at: str }
+@derive(sql.Row)
+struct OldTemplate { id: i64, uuid: str, name: str, body: str, is_builtin: bool, created_at: str, updated_at: str }
+@derive(sql.Row)
+struct OldEntry {
+    id: i64, uuid: str, entry_date: str, title: Option<str>, body: str, summary: Option<str>, mood: Option<str>, is_deleted: bool, deleted_at: Option<str>
+    is_encrypted: bool, encrypted_at: Option<str>, encryption_salt: Option<str>, latitude: Option<f64>, longitude: Option<f64>, location_name: Option<str>
+    external_source: Option<str>, external_id: Option<str>, external_updated_at: Option<str>, template_id: Option<i64>, created_at: str, updated_at: str
+}
+@derive(sql.Row)
+struct OldEntryTag { entry_id: i64, tag_id: i64, tracking_value: Option<str> }
+@derive(sql.Row)
+struct OldFolder { id: i64, uuid: str, name: str, parent_id: Option<i64>, color: Option<str>, sort_order: i64, is_deleted: bool, deleted_at: Option<str>, created_at: str, updated_at: str }
+@derive(sql.Row)
+struct OldNote {
+    id: i64, uuid: str, folder_id: Option<i64>, parent_note_id: Option<i64>, title: Option<str>, body: str, is_pinned: bool, color: Option<str>
+    is_encrypted: bool, encrypted_at: Option<str>, encryption_salt: Option<str>, sort_order: i64, is_deleted: bool, deleted_at: Option<str>, created_at: str, updated_at: str
+}
+@derive(sql.Row)
+struct OldPage { id: i64, uuid: str, note_id: i64, title: Option<str>, body: str, sort_order: i64, color: Option<str>, created_at: str, updated_at: str }
+@derive(sql.Row)
+struct OldNoteTag { note_id: i64, tag_id: i64 }
+@derive(sql.Row)
+struct OldFile { id: i64, uuid: str, owner: i64, filename: str, media_type: str, file_size: i64, storage_path: str, caption: Option<str>, is_inline: bool, created_at: str }
+@derive(sql.Row)
+struct OldVoice { id: i64, uuid: str, entry_id: i64, media_id: i64, duration_seconds: f64, audio_format: str, transcription: Option<str>, is_transcribed: bool, created_at: str }
+@derive(sql.Row)
+struct OldEvent { id: i64, uuid: str, entry_id: i64, kind: str, content: str, label: Option<str> }
+@derive(sql.Row)
+struct OldPrompt { id: i64, uuid: str, entry_id: i64, prompt_text: str, created_at: str }
+@derive(sql.Row)
+struct OldMood { id: i64, uuid: str, entry_id: i64, primary_emotion: str, secondary_emotion: Option<str>, intensity: i64, valence: f64, created_at: str }
+
+pub struct Journal {
+    tags: Vec<OldTag>, templates: Vec<OldTemplate>, entries: Vec<OldEntry>, entry_tags: Vec<OldEntryTag>, folders: Vec<OldFolder>, notes: Vec<OldNote>
+    pages: Vec<OldPage>, note_tags: Vec<OldNoteTag>, media: Vec<OldFile>, note_media: Vec<OldFile>, voice: Vec<OldVoice>, events: Vec<OldEvent>
+    prompts: Vec<OldPrompt>, moods: Vec<OldMood>
+}
+
+@derive(std.Json)
+pub struct Imported { pub entries: i64 = 0, pub notes: i64 = 0, pub notebooks: i64 = 0, pub tags: i64 = 0, pub templates: i64 = 0, pub files: i64 = 0, pub already_here: i64 = 0, pub missing_files: i64 = 0 }
+
+/// Rows from before uuids existed get a fixed stand-in, so a second import still recognizes them.
+fn uuid_sql(table: str) -> str { "COALESCE(uuid, 'legacy-$table-' || id) AS uuid" }
+const TIMES: str = "COALESCE(created_at, CURRENT_TIMESTAMP) AS created_at, COALESCE(updated_at, created_at, CURRENT_TIMESTAMP) AS updated_at"
+
+/// Reads a whole journal. Fails when the database is not a LifeSuvadi one, or is too old.
+pub fn journal_read() -> Journal needs { sql.Db } fails { Fault, sql.Error } {
+    let known = sql"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('entries', 'notes', 'media', 'note_media', 'tags', 'note_pages', 'note_folders', 'entry_sentiments')".scalar<i64>()?
+    if known != 8 { fail invalid("This file is not a LifeSuvadi journal, or it is from a very old version. Open it once in the current LifeSuvadi app, then import it.") }
+    Journal {
+        tags: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("tag"))}, name, parent_id, is_tracker, ${sql.frag(TIMES)} FROM tags ORDER BY id".query_as<OldTag>()?
+        templates: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("template"))}, name, body, is_builtin, ${sql.frag(TIMES)} FROM templates ORDER BY id".query_as<OldTemplate>()?
+        entries: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("entry"))}, entry_date, title, body, summary, mood, is_deleted, deleted_at, is_encrypted, encrypted_at, encryption_salt, latitude, longitude, location_name, external_source, external_id, external_updated_at, template_id, ${sql.frag(TIMES)} FROM entries ORDER BY id".query_as<OldEntry>()?
+        entry_tags: sql"SELECT entry_id, tag_id, tracking_value FROM entry_tags ORDER BY rowid".query_as<OldEntryTag>()?
+        folders: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("folder"))}, name, parent_id, color, sort_order, is_deleted, deleted_at, ${sql.frag(TIMES)} FROM note_folders ORDER BY id".query_as<OldFolder>()?
+        notes: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("note"))}, folder_id, parent_note_id, title, body, is_pinned, color, is_encrypted, encrypted_at, encryption_salt, sort_order, is_deleted, deleted_at, ${sql.frag(TIMES)} FROM notes ORDER BY id".query_as<OldNote>()?
+        pages: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("page"))}, note_id, title, body, sort_order, color, ${sql.frag(TIMES)} FROM note_pages ORDER BY id".query_as<OldPage>()?
+        note_tags: sql"SELECT note_id, tag_id FROM note_tags ORDER BY rowid".query_as<OldNoteTag>()?
+        media: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("media"))}, entry_id AS owner, filename, media_type, file_size, storage_path, caption, is_inline, COALESCE(created_at, CURRENT_TIMESTAMP) AS created_at FROM media ORDER BY id".query_as<OldFile>()?
+        note_media: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("note_media"))}, note_id AS owner, filename, media_type, file_size, storage_path, caption, 0 AS is_inline, COALESCE(created_at, CURRENT_TIMESTAMP) AS created_at FROM note_media ORDER BY id".query_as<OldFile>()?
+        voice: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("voice"))}, entry_id, media_id, duration_seconds, audio_format, transcription, is_transcribed, COALESCE(created_at, CURRENT_TIMESTAMP) AS created_at FROM voice_recordings ORDER BY id".query_as<OldVoice>()?
+        events: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("event"))}, entry_id, kind, content, label FROM entry_events ORDER BY id".query_as<OldEvent>()?
+        prompts: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("prompt"))}, entry_id, prompt_text, COALESCE(created_at, CURRENT_TIMESTAMP) AS created_at FROM entry_prompts ORDER BY id".query_as<OldPrompt>()?
+        moods: sql"SELECT id, ${sql.unsafe_raw(uuid_sql("mood"))}, entry_id, primary_emotion, secondary_emotion, intensity, valence, COALESCE(created_at, CURRENT_TIMESTAMP) AS created_at FROM entry_sentiments ORDER BY id".query_as<OldMood>()?
+    }
+}
+
+/// Files the merge still needs, as paths inside the media folder. Copy these before merging.
+pub fn journal_files(j: Journal) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    for f in j.media { let u = f.uuid.clone(); if sql"SELECT COUNT(*) FROM media WHERE uuid = $u".scalar<i64>()? == 0 { out.push(f.storage_path.clone()) } }
+    for f in j.note_media { let u = f.uuid.clone(); if sql"SELECT COUNT(*) FROM note_media WHERE uuid = $u".scalar<i64>()? == 0 { out.push(f.storage_path.clone()) } }
+    out
+}
+
+fn moved(ids: Map<i64, i64>, old: Option<i64>) -> Option<i64> {
+    let .Some(k) = old else { return .None }
+    ids.lookup(k)
+}
+
+/// Adds everything new in one transaction: all of it arrives, or none. `have` lists the files that
+/// were really copied; a record whose file is missing is counted and left for a later import.
+pub fn journal_merge(j: Journal, have: Set<str>) -> Imported needs { sql.Db } fails { sql.Error } {
+    let words: Vec<i64> = j.entries.map({ e => if e.is_encrypted { 0 } else { word_count(e.body) } })
+    sql.tx_write(|mut tx: sql.Tx| -> Imported {
+        let done = Imported {}
+        let tags: Map<i64, i64> = Map.new<i64, i64>()
+        let fresh: Vec<(i64, i64)> = []
+        let known = tx.query_as<TagName>(sql"SELECT id, name FROM tags")?
+        for t in j.tags {
+            let u = t.uuid.clone()
+            let to = tx.scalar_opt<i64>(sql"SELECT id FROM tags WHERE uuid = $u")?
+            if to.is_none() { for k in known { if std.text.eq_fold(k.name, t.name) { to = .Some(k.id) } } }
+            let id = if to is .Some(x) { x } else {
+                let made = tx.returning_one<NewId>(sql"INSERT INTO tags (uuid, name, is_tracker, created_at, updated_at) VALUES ($u, ${t.name}, ${t.is_tracker}, ${t.created_at}, ${t.updated_at}) RETURNING id")?.id
+                known.push(TagName { id: made, name: t.name.clone() })
+                if t.parent_id is .Some(p) { fresh.push((made, p)) }
+                done.tags += 1
+                made
+            }
+            tags.insert(t.id, id)
+        }
+        for f in fresh { let up = tags.lookup(f.1); let _ = tx.exec(sql"UPDATE tags SET parent_id = $up WHERE id = ${f.0}")? }
+
+        let templates: Map<i64, i64> = Map.new<i64, i64>()
+        for t in j.templates {
+            let to = tx.scalar_opt<i64>(sql"SELECT id FROM templates WHERE uuid = ${t.uuid} OR name = ${t.name} ORDER BY uuid = ${t.uuid} DESC LIMIT 1")?
+            let id = if to is .Some(x) { x } else {
+                done.templates += 1
+                tx.returning_one<NewId>(sql"INSERT INTO templates (uuid, name, body, is_builtin, created_at, updated_at) VALUES (${t.uuid}, ${t.name}, ${t.body}, ${t.is_builtin}, ${t.created_at}, ${t.updated_at}) RETURNING id")?.id
+            }
+            templates.insert(t.id, id)
+        }
+
+        // Only entries added now take their tags, events and files along.
+        let entries: Map<i64, i64> = Map.new<i64, i64>()
+        let all_entries: Map<i64, i64> = Map.new<i64, i64>()
+        for i in 0..j.entries.len() {
+            let e = j.entries[i].clone()
+            let same = tx.scalar_opt<i64>(sql"SELECT id FROM entries WHERE uuid = ${e.uuid} OR (external_id IS NOT NULL AND external_source = ${e.external_source} AND external_id = ${e.external_id}) LIMIT 1")?
+            if same is .Some(x) { done.already_here += 1; all_entries.insert(e.id, x); continue }
+            let template = moved(templates, e.template_id)
+            let count = words[i]
+            let id = tx.returning_one<NewId>(sql"INSERT INTO entries (uuid, entry_date, title, body, summary, mood, is_deleted, deleted_at, is_encrypted, encrypted_at, encryption_salt, latitude, longitude, location_name, external_source, external_id, external_updated_at, template_id, word_count, created_at, updated_at) VALUES (${e.uuid}, ${e.entry_date}, ${e.title}, ${e.body}, ${e.summary}, ${e.mood}, ${e.is_deleted}, ${e.deleted_at}, ${e.is_encrypted}, ${e.encrypted_at}, ${e.encryption_salt}, ${e.latitude}, ${e.longitude}, ${e.location_name}, ${e.external_source}, ${e.external_id}, ${e.external_updated_at}, $template, $count, ${e.created_at}, ${e.updated_at}) RETURNING id")?.id
+            entries.insert(e.id, id)
+            all_entries.insert(e.id, id)
+            done.entries += 1
+        }
+        for t in j.entry_tags {
+            if entries.lookup(t.entry_id) is .Some(e) { if tags.lookup(t.tag_id) is .Some(g) {
+                let _ = tx.exec(sql"INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, tracking_value, uuid) VALUES ($e, $g, ${t.tracking_value}, lower(hex(randomblob(16))))")?
+            } }
+        }
+        for v in j.events { if entries.lookup(v.entry_id) is .Some(e) { let _ = tx.exec(sql"INSERT INTO entry_events (uuid, entry_id, kind, content, label) VALUES (${v.uuid}, $e, ${v.kind}, ${v.content}, ${v.label})")? } }
+        for v in j.prompts { if entries.lookup(v.entry_id) is .Some(e) { let _ = tx.exec(sql"INSERT INTO entry_prompts (uuid, entry_id, prompt_text, created_at) VALUES (${v.uuid}, $e, ${v.prompt_text}, ${v.created_at})")? } }
+        for v in j.moods { if entries.lookup(v.entry_id) is .Some(e) { let _ = tx.exec(sql"INSERT INTO entry_sentiments (uuid, entry_id, primary_emotion, secondary_emotion, intensity, valence, created_at) VALUES (${v.uuid}, $e, ${v.primary_emotion}, ${v.secondary_emotion}, ${v.intensity}, ${v.valence}, ${v.created_at})")? } }
+
+        let folders: Map<i64, i64> = Map.new<i64, i64>()
+        let nested: Vec<(i64, i64)> = []
+        for f in j.folders {
+            let to = tx.scalar_opt<i64>(sql"SELECT id FROM note_folders WHERE uuid = ${f.uuid}")?
+            let id = if to is .Some(x) { x } else {
+                let made = tx.returning_one<NewId>(sql"INSERT INTO note_folders (uuid, name, color, sort_order, is_deleted, deleted_at, created_at, updated_at) VALUES (${f.uuid}, ${f.name}, ${f.color}, ${f.sort_order}, ${f.is_deleted}, ${f.deleted_at}, ${f.created_at}, ${f.updated_at}) RETURNING id")?.id
+                if f.parent_id is .Some(p) { nested.push((made, p)) }
+                if !f.is_deleted { done.notebooks += 1 }
+                made
+            }
+            folders.insert(f.id, id)
+        }
+        for f in nested { let up = folders.lookup(f.1); let _ = tx.exec(sql"UPDATE note_folders SET parent_id = $up WHERE id = ${f.0}")? }
+
+        let notes: Map<i64, i64> = Map.new<i64, i64>()
+        let all_notes: Map<i64, i64> = Map.new<i64, i64>()
+        let under: Vec<(i64, i64)> = []
+        for n in j.notes {
+            if tx.scalar_opt<i64>(sql"SELECT id FROM notes WHERE uuid = ${n.uuid}")? is .Some(x) { done.already_here += 1; all_notes.insert(n.id, x); continue }
+            let folder = moved(folders, n.folder_id)
+            let id = tx.returning_one<NewId>(sql"INSERT INTO notes (uuid, folder_id, title, body, is_pinned, color, is_encrypted, encrypted_at, encryption_salt, sort_order, is_deleted, deleted_at, created_at, updated_at) VALUES (${n.uuid}, $folder, ${n.title}, ${n.body}, ${n.is_pinned}, ${n.color}, ${n.is_encrypted}, ${n.encrypted_at}, ${n.encryption_salt}, ${n.sort_order}, ${n.is_deleted}, ${n.deleted_at}, ${n.created_at}, ${n.updated_at}) RETURNING id")?.id
+            if n.parent_note_id is .Some(p) { under.push((id, p)) }
+            notes.insert(n.id, id)
+            all_notes.insert(n.id, id)
+            done.notes += 1
+        }
+        for n in under { let up = all_notes.lookup(n.1); let _ = tx.exec(sql"UPDATE notes SET parent_note_id = $up WHERE id = ${n.0}")? }
+        for p in j.pages { if notes.lookup(p.note_id) is .Some(n) { let _ = tx.exec(sql"INSERT INTO note_pages (uuid, note_id, title, body, sort_order, color, created_at, updated_at) VALUES (${p.uuid}, $n, ${p.title}, ${p.body}, ${p.sort_order}, ${p.color}, ${p.created_at}, ${p.updated_at})")? } }
+        for t in j.note_tags { if notes.lookup(t.note_id) is .Some(n) { if tags.lookup(t.tag_id) is .Some(g) { let _ = tx.exec(sql"INSERT OR IGNORE INTO note_tags (note_id, tag_id, uuid) VALUES ($n, $g, lower(hex(randomblob(16))))")? } } }
+
+        // Files are matched on their own, so one that was missing last time can still arrive.
+        let media: Map<i64, i64> = Map.new<i64, i64>()
+        for f in j.media {
+            let .Some(e) = all_entries.lookup(f.owner) else { continue }
+            if tx.scalar_opt<i64>(sql"SELECT id FROM media WHERE uuid = ${f.uuid}")?.is_some() { continue }
+            if !have.contains(f.storage_path) { done.missing_files += 1; continue }
+            let id = tx.returning_one<NewId>(sql"INSERT INTO media (uuid, entry_id, filename, media_type, file_size, storage_path, caption, is_inline, created_at) VALUES (${f.uuid}, $e, ${f.filename}, ${f.media_type}, ${f.file_size}, ${f.storage_path}, ${f.caption}, ${f.is_inline}, ${f.created_at}) RETURNING id")?.id
+            media.insert(f.id, id)
+            done.files += 1
+        }
+        for f in j.note_media {
+            let .Some(n) = all_notes.lookup(f.owner) else { continue }
+            if tx.scalar_opt<i64>(sql"SELECT id FROM note_media WHERE uuid = ${f.uuid}")?.is_some() { continue }
+            if !have.contains(f.storage_path) { done.missing_files += 1; continue }
+            let _ = tx.exec(sql"INSERT INTO note_media (uuid, note_id, filename, media_type, file_size, storage_path, caption, created_at) VALUES (${f.uuid}, $n, ${f.filename}, ${f.media_type}, ${f.file_size}, ${f.storage_path}, ${f.caption}, ${f.created_at})")?
+            done.files += 1
+        }
+        for v in j.voice { if all_entries.lookup(v.entry_id) is .Some(e) { if media.lookup(v.media_id) is .Some(m) {
+            let _ = tx.exec(sql"INSERT OR IGNORE INTO voice_recordings (uuid, entry_id, media_id, duration_seconds, audio_format, transcription, is_transcribed, created_at) VALUES (${v.uuid}, $e, $m, ${v.duration_seconds}, ${v.audio_format}, ${v.transcription}, ${v.is_transcribed}, ${v.created_at})")?
+        } } }
+        done
+    })?
+}

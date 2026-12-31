@@ -1,0 +1,57 @@
+/// The book-and-pen mark, drawn from its own outline (docs/brand and frontend/public hold the files).
+namespace lifelogr.view
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// A page or the blade, from one upright to another: round at the left when it starts there, pointed at the right.
+/// Browsers get no filled shapes from the canvas, so it is one wide line and its narrowing tail.
+fn leaf(mut c: ui.canvas.Ctx, lo: f32, hi: f32, ink: ui.Color, unit: f32, place: |ui.canvas.Pt| -> ui.canvas.Pt) {
+    let body = std.num.min<f32>(hi, 158.0)
+    if lo <= 46.0 {
+        // Half of a round end, and the rest straight.
+        c.line(place(pt(46.0, 0.0)), place(pt(46.1, 0.0)), ui.canvas.StrokeStyle { width: 28.0 * unit, ink, caps: ui.CAP_ROUND })
+    }
+    c.line(place(pt(std.num.max<f32>(lo, 46.0), 0.0)), place(pt(body, 0.0)), ui.canvas.StrokeStyle { width: 28.0 * unit, ink })
+    if hi < 208.0 { return }
+    for i in 0..5u64 {
+        let (x, half): (f32, f32) = [(158.0f32, 13.6f32), (168.0f32, 12.6f32), (178.0f32, 10.8f32), (188.0f32, 8.2f32), (198.0f32, 4.4f32)][i]
+        c.line(place(pt(x, 0.0)), place(pt(x + 10.0, 0.0)), ui.canvas.StrokeStyle { width: half * 2.0 * unit, ink })
+    }
+}
+
+fn moved(p: ui.canvas.Pt, scale: f32, dx: f32, dy: f32) -> ui.canvas.Pt { pt(p.x * scale + dx, p.y * scale + dy) }
+
+/// The mark in one box. `back` shows through the rivet, and around the spine when `apart`.
+fn logo(mut v: ui.View<Msg>, x: f32, y: f32, size: f32, pages: u32, blade: u32, back: u32, scale: f32, dx: f32, dy: f32, apart: bool) {
+    at(mut v, x, y, size, size) { mut v =>
+        v.canvas_static("logo", ui.Size { w: size, h: size }) { mut c =>
+            let (paper, metal) = (ui.Color.from_rgb(pages, 1.0), ui.Color.from_rgb(blade, 1.0))
+            corner(mut c)
+            for y in [126.0f32, 162.0f32, 198.0f32] {
+                if apart {
+                    leaf(mut c, 0.0, 55.2, paper, scale) { p => moved(pt(p.x, y), scale, dx, dy) }
+                    leaf(mut c, 76.8, 208.0, paper, scale) { p => moved(pt(p.x, y), scale, dx, dy) }
+                } else { leaf(mut c, 0.0, 208.0, paper, scale) { p => moved(pt(p.x, y), scale, dx, dy) } }
+            }
+            let pen = ui.canvas.StrokeStyle { width: 10.0 * scale, ink: metal, caps: ui.CAP_ROUND }
+            c.line(moved(pt(66.0, 92.0), scale, dx, dy), moved(pt(66.0, 212.0), scale, dx, dy), pen)
+            c.quad_bezier(moved(pt(66.0, 212.0), scale, dx, dy), moved(pt(66.0, 228.0), scale, dx, dy), moved(pt(82.0, 228.0), scale, dx, dy), pen)
+            c.line(moved(pt(82.0, 228.0), scale, dx, dy), moved(pt(124.0, 228.0), scale, dx, dy), pen)
+            // The blade is the same leaf, turned 24 degrees about its rivet.
+            leaf(mut c, 0.0, 208.0, metal, scale) { p => moved(pt(66.0 + (p.x - 66.0) * 0.91355, 78.0 - (p.x - 66.0) * 0.40674), scale, dx, dy) }
+            c.arc(moved(pt(66.0, 78.0), scale, dx, dy), 2.75 * scale, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 5.5 * scale, ink: ui.Color.from_rgb(back, 1.0) })
+        }
+    }
+}
+
+fn logo_plain(mut v: ui.View<Msg>, x: f32, y: f32, size: f32, back: u32) {
+    let s = size / 128.0
+    logo(mut v, x, y, size, 0xFFFFFF, 0xFFFFFF, back, 0.582 * s, 0.0 - 5.8 * s, 0.0 - 8.9 * s, true)
+}
+
+/// The app's own icon: the mark in colour on its green tile.
+fn logo_badge(mut v: ui.View<Msg>, x: f32, y: f32, size: f32) {
+    let s = size / 512.0
+    plate(mut v, x, y, size, size, Skin { bg: 0x0F3D33, radius: 112.0 * s })
+    logo(mut v, x, y, size, 0xF7F9F1, 0xFFB22E, 0x0F3D33, 1.55 * s, 70.0 * s, 70.0 * s, false)
+}

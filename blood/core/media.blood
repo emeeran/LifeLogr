@@ -1,0 +1,66 @@
+/// Records of attached files. The files themselves are `lifelogr.store`'s business.
+namespace lifelogr.core
+
+pub const FILE_MAX: u64 = 26_214_400
+
+@derive(std.Json, sql.Row)
+pub struct Attached { pub id: i64, pub filename: str, pub media_type: str, pub file_size: i64, pub storage_path: str, pub caption: Option<str>, pub created_at: str }
+
+const FILE_COLS: str = "id, filename, media_type, file_size, storage_path, caption, created_at"
+
+pub fn files_list(note: bool, owner: i64) -> Vec<Attached> needs { sql.Db } fails { Fault, sql.Error } {
+    if note {
+        let _ = note_row(owner)?
+        return sql"SELECT ${sql.frag(FILE_COLS)} FROM note_media WHERE note_id = $owner ORDER BY id".query_as<Attached>()?
+    }
+    let _ = live_row(owner)?
+    sql"SELECT ${sql.frag(FILE_COLS)} FROM media WHERE entry_id = $owner ORDER BY id".query_as<Attached>()?
+}
+
+pub fn file_get(note: bool, id: i64) -> Attached needs { sql.Db } fails { Fault, sql.Error } {
+    let row = if note { sql"SELECT ${sql.frag(FILE_COLS)} FROM note_media WHERE id = $id".query_opt<Attached>()? }
+        else { sql"SELECT ${sql.frag(FILE_COLS)} FROM media WHERE id = $id".query_opt<Attached>()? }
+    row ?? fail missing("File not found")
+}
+
+pub fn file_record(note: bool, owner: i64, name: str, kind: str, size: i64, path: str) -> Attached needs { sql.Db } fails { Fault, sql.Error } {
+    let made = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        if note { tx.returning_one<NewId>(sql"INSERT INTO note_media (uuid, note_id, filename, media_type, file_size, storage_path) VALUES (lower(hex(randomblob(16))), $owner, $name, $kind, $size, $path) RETURNING id")?.id }
+        else { tx.returning_one<NewId>(sql"INSERT INTO media (uuid, entry_id, filename, media_type, file_size, storage_path) VALUES (lower(hex(randomblob(16))), $owner, $name, $kind, $size, $path) RETURNING id")?.id }
+    })?
+    file_get(note, made)?
+}
+
+pub fn file_forget(note: bool, id: i64) needs { sql.Db } fails { sql.Error } {
+    if note { let _ = sql"DELETE FROM note_media WHERE id = $id".exec()? } else { let _ = sql"DELETE FROM media WHERE id = $id".exec()? }
+}
+
+@derive(sql.Row)
+struct PathRow { storage_path: str }
+
+/// Every file a purge would orphan: one item's, or with id 0 all of the trashed entries'.
+pub fn doomed_files(note: bool, id: i64) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let rows = if note { sql"SELECT m.storage_path FROM note_media m JOIN notes n ON n.id = m.note_id WHERE n.is_deleted = 1 AND ($id = 0 OR n.id = $id)".query_as<PathRow>()? }
+        else { sql"SELECT m.storage_path FROM media m JOIN entries e ON e.id = m.entry_id WHERE e.is_deleted = 1 AND ($id = 0 OR e.id = $id)".query_as<PathRow>()? }
+    rows.map({ r => r.storage_path.clone() })
+}
+
+/// Whether any record still points at `path`.
+pub fn file_used(path: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT (SELECT COUNT(*) FROM media WHERE storage_path = $path) + (SELECT COUNT(*) FROM note_media WHERE storage_path = $path)".scalar<i64>()? > 0
+}
+
+/// One attached file with the entry it belongs to, for the page of everything.
+@derive(std.Json, sql.Row)
+pub struct MediaItem { pub id: i64, pub entry_id: i64, pub entry_date: str, pub entry_title: Option<str>, pub filename: str, pub media_type: str, pub file_size: i64 }
+
+@derive(std.Json)
+pub struct MediaPage { pub items: Vec<MediaItem>, pub total: i64, pub offset: i64, pub limit: i64 }
+
+/// Every file on a live entry, oldest day first.
+pub fn media_all(offset: i64, limit: i64) -> MediaPage needs { sql.Db } fails { Fault, sql.Error } {
+    check_window(offset, limit, 500)?
+    let total = sql"SELECT COUNT(*) FROM media m JOIN entries e ON e.id = m.entry_id WHERE e.is_deleted = 0".scalar<i64>()?
+    let items = sql"SELECT m.id, m.entry_id, e.entry_date, e.title AS entry_title, m.filename, m.media_type, m.file_size FROM media m JOIN entries e ON e.id = m.entry_id WHERE e.is_deleted = 0 ORDER BY e.entry_date, m.id LIMIT $limit OFFSET $offset".query_as<MediaItem>()?
+    MediaPage { items, total, offset, limit }
+}

@@ -1,0 +1,169 @@
+/// Importing an existing journal from its data folder, a database file, or a .tar.gz backup.
+/// The source is copied into a scratch folder first and only the copy is ever opened.
+namespace lifelogr.store
+
+const CHUNK: u64 = 1_048_576
+/// Largest database taken from a backup, held in memory while unpacking.
+const DB_MAX: u64 = 536_870_912
+
+/// Splits an unpacked tar stream into files. Python writes extra "x" headers; they carry only times.
+struct Untar { dir: str, head: Vec<u8> = [], name: str = "", left: u64 = 0, pad: u64 = 0, keep: bool = false, data: Vec<u8> = [], total: u64 = 0 }
+
+fn octal(b: [u8]) -> Option<u64> {
+    let n: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 0 || c == 32 { if n > 0 { break } else { continue } }
+        if c < 48 || c > 55 || n > 1_099_511_627_776 { return .None }
+        n = n * 8 + (c - 48).to_u64()
+    }
+    .Some(n)
+}
+
+fn header_text(b: [u8]) -> str {
+    let n: u64 = 0
+    while n < b.len() && b[n] != 0 { n += 1 }
+    std.bytes.to_str(b[0..n]) ?? ""
+}
+
+fn Untar.begin(mut t: Untar) fails { lifelogr.core.Fault } {
+    let h = std.mem.take(mut t.head)
+    let v = h.view_of()
+    t.name = header_text(v[0..100])
+    t.left = octal(v[124..136]) ?? fail lifelogr.core.invalid("This backup file is damaged.")
+    t.pad = (512 - t.left % 512) % 512
+    let file = v[156] == 48 || v[156] == 0
+    // Backups store the database under the name the Diarium app expects.
+    if t.name.starts_with("diarium.diarium") { t.name = t.name.replace("diarium.diarium", "lifelogr.db") }
+    let db = t.name == "lifelogr.db" || t.name == "lifelogr.db-wal"
+    let media = t.name.starts_with("media/") && plain_path(t.name)
+    t.keep = file && t.left > 0 && (db && t.left <= DB_MAX || media && t.left <= lifelogr.core.FILE_MAX)
+    if file && db && t.left > DB_MAX { fail lifelogr.core.invalid("The journal in this backup is too big to import.") }
+}
+
+fn Untar.finish(mut t: Untar) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !t.keep { return }
+    t.keep = false
+    let path = "${t.dir}/${t.name}"
+    let up = std.path.parent(path) catch { std.NotFound => return }
+    std.sys.Fs.make_dir_all(up)?
+    std.sys.Fs.write(path, std.mem.take(mut t.data))?
+}
+
+fn Untar.feed(mut t: Untar, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, lifelogr.core.Fault } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let rest = bytes.len() - at
+        if t.left > 0 {
+            let n = std.num.min<u64>(rest, t.left)
+            if t.keep { t.data.push_bytes(bytes[at..at + n]) }
+            t.left -= n
+            at += n
+            if t.left == 0 { t.finish()? }
+        } else if t.pad > 0 {
+            let n = std.num.min<u64>(rest, t.pad)
+            t.pad -= n
+            at += n
+        } else {
+            let n = std.num.min<u64>(rest, 512 - t.head.len())
+            t.head.push_bytes(bytes[at..at + n])
+            at += n
+            if t.head.len() == 512 { t.begin()? }
+        }
+    }
+}
+
+fn unpack(archive: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, lifelogr.core.Fault } {
+    let fd = std.sys.Fs.open(archive, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let gz = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let tar = Untar { dir: dir.clone() }
+    let at: u64 = 0
+    let bad = lifelogr.core.invalid("This backup file is damaged.")
+    while at < size {
+        let part = std.sys.Fs.read_exact_at(fd, at, std.num.min<u64>(CHUNK, size - at))?
+        at += part.len()
+        let input: [u8] = part
+        let more = true
+        while more {
+            let out: Vec<u8> = []
+            let (_, made) = gz.push_bounded(input, CHUNK, mut out) catch { _ => fail lifelogr.core.invalid(bad.detail) }
+            tar.feed(out)?
+            input = input[0..0]
+            more = made >= CHUNK
+        }
+    }
+    let out: Vec<u8> = []
+    let _ = gz.finish(mut out) catch { _ => fail lifelogr.core.invalid(bad.detail) }
+    tar.feed(out)?
+}
+
+/// Where the copy to read is, and where its files are. `ours` means they may be moved, not copied.
+struct Source { db: str, media: str, ours: bool }
+
+fn gather(from: str, work: str) -> Source needs { std.sys.Fs } fails { std.sys.IoError, lifelogr.core.Fault } {
+    if !std.sys.Fs.exists(from)? { fail lifelogr.core.missing("There is nothing at $from") }
+    let folder = std.sys.Fs.stat(from)?.kind is .Dir
+    if !folder && !from.ends_with(".db") {
+        unpack(from, work)?
+        return Source { db: "$work/lifelogr.db", media: "$work/media", ours: true }
+    }
+    let db = if folder { "$from/lifelogr.db" } else { from.clone() }
+    if !std.sys.Fs.exists(db)? { fail lifelogr.core.missing("There is no LifeSuvadi journal in $from") }
+    let _ = std.sys.Fs.copy_file(db, "$work/lifelogr.db")?
+    // Recent changes can still be waiting in the write-ahead log.
+    if std.sys.Fs.exists("$db-wal")? { let _ = std.sys.Fs.copy_file("$db-wal", "$work/lifelogr.db-wal")? }
+    Source { db: "$work/lifelogr.db", media: "${std.path.parent(db) ?? "."}/media", ours: false }
+}
+
+fn read_source(db: str) -> lifelogr.core.Journal needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { lifelogr.core.Fault } {
+    let odd = "This journal could not be read. If LifeSuvadi is open, close it and try again."
+    try { provide { sql.sqlite.Open(db, .{}) } { lifelogr.core.journal_read()? } } catch {
+        lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }
+        e => fail lifelogr.core.invalid("$odd (${std.text.show(e)})")
+    }
+}
+
+fn import_into(dir: str, from: str, work: str) -> lifelogr.core.Imported needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, sql.Error, lifelogr.core.Fault } {
+    let src = gather(from, work)?
+    if !std.sys.Fs.exists(src.db)? { fail lifelogr.core.invalid("There is no LifeSuvadi journal in that backup.") }
+    settle(src.db)?
+    let j = read_source(src.db)?
+    let have: Set<str> = Set.new<str>()
+    for rel in lifelogr.core.journal_files(j)? {
+        let .Some(to) = file_path(dir, rel) else { continue }
+        let old = "${src.media}/$rel"
+        if !std.sys.Fs.exists(old)? { continue }
+        if !std.sys.Fs.exists(to)? {
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? dir)?
+            // A half-copied file must never pass for a whole one on the next try.
+            if src.ours { std.sys.Fs.rename(old, to)? } else { let _ = std.sys.Fs.copy_file(old, "$to.part")?; std.sys.Fs.rename("$to.part", to)? }
+        }
+        let _ = have.insert(rel.clone())
+    }
+    lifelogr.core.journal_merge(j, have)?
+}
+
+fn import_journal(dir: str, from: str) -> str needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { lifelogr.core.Fault } {
+    let place = from.trim().clone()
+    if place.is_empty() { fail lifelogr.core.invalid("Say where the journal is.") }
+    // One fixed name, so an import that was cut off is cleared away by the next.
+    let work = "$dir/import-scratch"
+    if !clear(work) { fail broken("clear away an earlier import that was cut off") }
+    let stopped = "The import stopped, and nothing was added to your journal."
+    let done = try {
+        std.sys.Fs.make_dir_all(work)?
+        import_into(dir, place, work)?
+    } catch {
+        lifelogr.core.Fault { status, detail } => { let _ = clear(work); fail lifelogr.core.Fault { status, detail } }
+        std.sys.IoError { path, .. } => { let _ = clear(work); fail lifelogr.core.Fault { status: 500, detail: "$stopped Could not use the file $path" } }
+        _ => { let _ = clear(work); fail lifelogr.core.Fault { status: 500, detail: "$stopped The database refused it." } }
+    }
+    if !clear(work) { fail lifelogr.core.Fault { status: 500, detail: "Everything was imported, but the temporary copy in $work could not be removed. Please delete it." } }
+    std.json.encode<lifelogr.core.Imported>(done)
+}
+
+fn clear(work: str) -> bool needs { std.sys.Fs } {
+    try { if std.sys.Fs.exists(work)? { std.sys.Fs.remove_tree(work)? }; true } catch { std.sys.IoError { .. } => false }
+}

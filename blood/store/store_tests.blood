@@ -1,0 +1,46 @@
+namespace lifelogr.store
+
+fn hex(b: [u8]) -> str { std.enc.hex_str(b) }
+
+test "scrypt matches RFC 7914 for r = 8, p = 1" {
+    provide { crypto.Unaudited } {
+        // RFC 7914's own r = 8, p = 1 vector (N = 16384), first 32 bytes.
+        assert hex(scrypt("pleaseletmein", "SodiumChloride", 16_384, 64)?[0..32]) == "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2"
+    }
+}
+
+/// Made by the Python app's EncryptionService with the passphrase "மழை-42".
+fn from_python() -> lifelogr.core.Sealed {
+    lifelogr.core.Sealed { body: "zE6K0J78iyi7y7+FoIDw/nIgeosS9x9lS6f9LmOyUgForcKhbYcoNhFzqYdSQdHVe3FlPLkjxxnrbuolMsRX", mood: .Some("BFAiPlUHhvn5OziYuPS7bR5brm3z2w/YpkioRKbjzQc="), salt: .Some("v2:mp7S3KsR3SsPx5vRl8exTg=="), pages: [], locked: true }
+}
+
+test "text locked by the existing app opens here" {
+    provide { crypto.Unaudited } {
+        let s = opened(from_python(), "மழை-42")?
+        assert s.body == "ரகசியம்: chai at five"
+        assert s.mood == .Some("calm")
+    }
+}
+
+test "a wrong passphrase is refused" {
+    provide { crypto.Unaudited } {
+        let refused = false
+        let _ = opened(from_python(), "wrong") catch { lifelogr.core.Fault { status, .. } => { refused = status == 400; from_python() }, crypto.Error.AuthFailed | crypto.Error.InputTooLong | crypto.Error.InvalidKeyLength | crypto.Error.InvalidNonceLength | crypto.Error.InvalidSignatureLength | crypto.Error.InvalidOutputLength | crypto.Error.InvalidParams | crypto.Error.Unsupported | crypto.Error.Backend => from_python() }
+        assert refused
+    }
+}
+
+test "only plain relative paths are used" {
+    for good in ["images/ab-1.jpg", "photo.jpg", "notes/x_y.webp"] { assert plain_path(good) }
+    for bad in ["", "/etc/passwd", "../x", "images/../../x", "a//b", ".hidden", "a/.b", "a\\b", "a b"] { assert !plain_path(bad) }
+}
+
+test "a picture is known by its bytes, not its name" {
+    let web: Vec<u8> = std.bytes.of_str("<script>alert(1)</script>")
+    assert picture_type(web).is_none()
+    let jpg: Vec<u8> = [0xFFu8, 0xD8u8, 0xFFu8, 0xE0u8]
+    assert picture_type(jpg) == .Some("image/jpeg")
+    assert extension("a.JPG") == "jpg"
+    assert extension("noext") == "bin"
+    assert extension("x.%2e%2e") == "bin"
+}

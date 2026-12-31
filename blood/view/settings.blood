@@ -1,0 +1,739 @@
+/// The settings page: its list of sections, and the cards of each.
+namespace lifelogr.view
+
+/// What stands at the right of a setting.
+enum Control { Nothing, Switch(bool, Msg), Choose(f32, str, Msg), Box(f32, str, Msg), Bar(f32, Msg), Press(str, Option<Icon>, bool, Msg) }
+
+struct Setting { icon: Option<Icon> = .None, name: str, note: str = "", control: Control = .Nothing }
+
+/// One piece of a card.
+enum Part { Caps(str), Row(Setting), Rule, Say(str, f32), Button(str, Icon, f32, Msg), Small(str, Icon, f32, Msg), Turn(str, str, str, Msg), Block(str, str, str, Setting), Report(Icon, str, str, str), Where(str, str), Offer(str, str, Icon, Msg) }
+
+const TABS: [(Tab, str, Icon); 8] = [(.Appearance, "Appearance", I_PALETTE), (.Ai, "AI", I_BRAIN), (.Data, "Data", I_DATABASE), (.Tags, "Tags", I_TAGS), (.Sync, "Sync", I_SMARTPHONE), (.Privacy, "Privacy", I_SHIELD), (.Dedication, "Dedication", I_HEART), (.About, "About", I_INFO)]
+/// Where the browser and the phone show the dedication picture.
+pub const TRIBUTE_SLOT: u32 = 4
+
+fn settings_page(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32) {
+    say(k, mut v, x + 16.0, 10.0, 0.0, "Settings", ty(12.0, 16.0, LOOSE, k.ink))
+    v.describe_heading()
+    fill(mut v, x, 36.0, k.w - x, 1.0, k.line)
+    fill(mut v, x + 159.0, 37.0, 1.0, k.h - 37.0, k.line)
+    tap(mut v, "find-setting", "Find a setting", x + 8.0, 45.0, 143.0, 26.5, Skin { line: k.line, radius: 6.0 }, .Later("Finding a setting by name")) { mut v =>
+        pic(mut v, 9.0, 7.25, 12.0, I_SEARCH, k.quiet)
+        say(k, mut v, 27.0, 5.0, 0.0, "Search...", ty(11.0, 16.5, MED, mix(k.surface, k.ink, 0.5)))
+    }
+    for i in 0..TABS.len() {
+        let (tab, name, icon) = TABS[i]
+        let on = m.tab == tab
+        let color = if on { k.accent } else { k.text }
+        tap(mut v, "tab-$name", name, x + 8.0, 79.5 + i.to_f32() * 36.0, 143.0, 34.0, Skin { bg: if on { mix(k.surface, k.accent, 0.15) } else { NONE }, hover: if on { NONE } else { k.hover }, radius: 6.0 }, .Pick(tab)) { mut v =>
+            if on { v.describe(ui.SELECTED, "") }
+            pic(mut v, 10.0, 10.0, 14.0, icon, color)
+            say(k, mut v, 32.0, 8.0, 0.0, name, ty(12.0, 18.0, MED, color))
+        }
+    }
+    let left = x + 160.0
+    if m.tab is .Dedication { tribute(m, k, mut v, left, 37.0, k.w - left, k.h - 37.0); return }
+    // A new page starts at its own top.
+    v.stack("settings-at", place_box(left, 37.0, k.w - left, k.h - 37.0)) { mut v => v.scroll("settings-${m.tab.to_i64()}-${m.data_tab}", ui.Box { h: .Fill }) { mut v => flow(mut v, k.w - left) { mut v => let _ = tab_body(m, k, mut v, 20.0, 12.0, k.w - left - 40.0, 12.0) } } }
+}
+
+/// A picture of one whole tab. Returns where it ends.
+fn tab_body(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, gap: f32) -> f32 {
+    match m.tab {
+        .Appearance => look_tab(m, k, mut v, x, y, w, gap)
+        .Ai => ai_tab(k, mut v, x, y, w, gap)
+        .Data => data_tab(m, k, mut v, x, y, w, gap)
+        .Tags => tags_tab(m, k, mut v, x, y, w)
+        .Sync => sync_tab(k, mut v, x, y, w)
+        .Privacy => privacy_tab(k, mut v, x, y, w)
+        .Dedication => y
+        .About => about_tab(m, k, mut v, x, y, w, gap)
+    }
+}
+
+fn Tab.to_i64(t: Tab) -> i64 { for i in 0..TABS.len() { if TABS[i].0 == t { return i.to_i64() } }; 0 }
+
+/// A box as tall as what is in it, for pages whose length is not known beforehand.
+fn flow(mut v: ui.View<Msg>, w: f32, body: |mut ui.View<Msg>| -> ()) { v.zstack_box(ui.Box { w: .Fixed { pt: w }, h: .Hug }, body) }
+
+/// A section's name and what it is about. Returns where its card goes.
+fn head(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, icon: Icon, name: str, note: str, reset: Option<Msg>) -> f32 {
+    pic(mut v, x, y + 2.0, 14.0, icon, k.accent)
+    say(k, mut v, x + 22.0, y, 0.0, name, ty(13.0, 19.5, TIGHT, k.ink))
+    v.describe_heading()
+    let used = block(k, mut v, x + 22.0, y + 21.5, w - 22.0, note, ty(11.0, 16.5, MED, k.quiet), 0)
+    if reset is .Some(msg) { tap(mut v, "reset-$name", "Reset $name", x + w - 28.5, y + 2.0, 28.5, 16.5, Skin {}, msg.clone()) { mut v => say(k, mut v, 0.0, 0.0, 0.0, "Reset", ty(11.0, 16.5, MED, k.quiet).warm(k.ink)) } }
+    y + 27.5 + used
+}
+
+fn small_button(k: Kit, mut v: ui.View<Msg>, label: str, right: f32, mid: f32, icon: Option<Icon>, strong: bool, move msg: Msg) {
+    let t = ty(11.0, 11.0, MED, if strong { 0xFFFFFF } else { k.ink })
+    let n = wide(k, mut v, label, t)
+    let (w, h, tx): (f32, f32, f32) = if icon.is_some() { (34.8 + n, 20.0, 25.8) } else { (18.0 + n, 19.0, 9.0) }
+    tap(mut v, "press-$label-${(right + mid * 3.0).to_i64()}", label, right - w, mid - h / 2.0, w, h, Skin { bg: if strong { k.accent } else { k.hover }, hover: if strong { k.accent_hover } else { mix(k.hover, k.line, 0.6) }, radius: 6.0 }, msg) { mut v =>
+        if icon is .Some(i) { pic(mut v, 9.0, 4.0, 12.0, i, t.color) }
+        say(k, mut v, tx, (h - 11.0) / 2.0, 0.0, label, t)
+    }
+}
+
+fn switch(k: Kit, mut v: ui.View<Msg>, name: str, x: f32, y: f32, on: bool, move msg: Msg) {
+    tap(mut v, "switch-$name", name, x, y, 36.0, 20.0, Skin { bg: if on { k.accent } else { k.line }, radius: 10.0 }, move msg) { mut v =>
+        if on { v.describe(ui.SELECTED, "") }
+        plate(mut v, if on { 18.0 } else { 2.0 }, 2.0, 16.0, 16.0, Skin { bg: 0xFFFFFF, radius: 8.0, shadow: 3.0, drop: 1.0, shade: 0.1 })
+    }
+}
+
+fn control_height(c: Control) -> f32 { match c { .Nothing => 0.0, .Switch(_, _) => 20.0, .Choose(_, _, _) => 23.0, .Box(_, _, _) => 22.5, .Bar(_, _) => 16.0, .Press(_, icon, _, _) => if icon.is_some() { 20.0 } else { 19.0 } } }
+
+/// Draws a control whose right edge is at `right`, around the height `mid`.
+fn control(k: Kit, mut v: ui.View<Msg>, name: str, c: Control, right: f32, mid: f32) {
+    let y = mid - control_height(c) / 2.0
+    match c {
+        .Nothing => ()
+        .Switch(on, msg) => switch(k, mut v, name, right - 36.0, y, on, msg.clone())
+        .Choose(w, value, msg) => tap(mut v, "choose-$name", "$name: $value", right - w, y, w, 23.0, Skin { bg: k.surface, line: k.line, radius: 6.0 }, msg.clone()) { mut v => say(k, mut v, 11.0, 3.0, 0.0, value, ty(11.0, 16.5, MED, k.ink)); drop_arrow(mut v, w, 11.5, k.ink) }
+        .Box(w, value, msg) => tap(mut v, "box-$name", name, right - w, y, w, 22.5, Skin { bg: k.surface, line: k.line, radius: 6.0 }, msg.clone()) { mut v => say(k, mut v, 9.0, 3.0, 0.0, value, ty(11.0, 16.5, MED, mix(k.surface, k.ink, 0.5))) }
+        .Bar(part, msg) => tap(mut v, "bar-$name", name, right - 112.0, y, 112.0, 16.0, Skin {}, msg.clone()) { mut v =>
+            let knob = 8.0 + part * 96.0
+            plate(mut v, 1.0, 4.0, 110.0, 8.0, Skin { bg: 0xEFEFEF, line: 0xB2B2B2, radius: 4.0 })
+            plate(mut v, 1.0, 4.0, knob - 1.0, 8.0, Skin { bg: k.accent, radii: .Some(ui.CornerRadii.new(4.0, 0.0, 0.0, 4.0)) })
+            plate(mut v, knob - 7.0, 1.0, 14.0, 14.0, Skin { bg: k.accent, radius: 7.0 })
+        }
+        .Press(label, icon, strong, msg) => small_button(k, mut v, label, right, mid, icon, strong, msg.clone())
+    }
+}
+
+/// A setting: its name and explanation in a narrow column, its control at the far right. Returns its height.
+fn setting(k: Kit, mut v: ui.View<Msg>, s: Setting, x: f32, y: f32, w: f32, painted: bool) -> f32 {
+    let tx = if s.icon.is_some() { x + 21.0 } else { x }
+    let (name, note) = (ty(13.0, 16.25, MED, k.text), ty(10.5, 14.4375, MED, k.quiet))
+    let names = lines_of(k, mut v, s.name, 128.0, name, 0)
+    let notes: Vec<str> = if s.note.is_empty() { [] } else { lines_of(k, mut v, s.note, 128.0, note, 0) }
+    let text = names.len().to_f32() * 16.25 + if notes.is_empty() { 0.0 } else { 2.0 + notes.len().to_f32() * 14.4375 }
+    let h = std.num.max<f32>(text, control_height(s.control))
+    if !painted { return h }
+    if s.icon is .Some(i) { pic(mut v, x, y + (h - 13.0) / 2.0 + 1.0, 13.0, i, k.quiet) }
+    let cy = y + (h - text) / 2.0
+    for l in names { say(k, mut v, tx, cy, 0.0, l, name); cy += 16.25 }
+    cy += 2.0
+    for l in notes { say(k, mut v, tx, cy, 0.0, l, note); cy += 14.4375 }
+    control(k, mut v, s.name, s.control, x + w, y + h / 2.0)
+    h
+}
+
+/// One piece of a card. Returns its height; draws only when `painted`.
+fn part_of(k: Kit, mut v: ui.View<Msg>, p: Part, x: f32, y: f32, w: f32, painted: bool) -> f32 {
+    let quiet = ty(11.0, 16.5, MED, k.quiet)
+    match p {
+        .Caps(text) => { if painted { say(k, mut v, x, y, 0.0, text, ty(10.0, 15.0, 25, k.quiet)) }; 15.0 }
+        .Row(s) => setting(k, mut v, s, x, y, w, painted)
+        .Rule => { if painted { fill(mut v, x, y, w, 1.0, k.line) }; 9.0 }
+        .Say(text, dx) => {
+            let t = quiet
+            if painted { block(k, mut v, x + dx, y, w - dx, text, t, 0) } else { lines_of(k, mut v, text, w - dx, t, 0).len().to_f32() * t.lh }
+        }
+        .Button(label, icon, dx, msg) => {
+            if !painted { return 20.0 }
+            let t = ty(11.0, 11.0, MED, k.ink)
+            let n = wide(k, mut v, label, t)
+            tap(mut v, "press-$label", label, x + dx, y, 34.8 + n, 20.0, Skin { line: k.line, hover: k.hover, radius: 6.0 }, msg.clone()) { mut v => pic(mut v, 9.0, 4.0, 12.0, icon, k.ink); say(k, mut v, 25.8, 4.5, 0.0, label, t) }
+            20.0
+        }
+        .Small(label, icon, dx, msg) => {
+            if !painted { return 17.0 }
+            let t = ty(10.5, 10.5, MED, k.ink)
+            let n = wide(k, mut v, label, t)
+            tap(mut v, "press-$label", label, x + dx, y, 31.8 + n, 17.0, Skin { bg: k.hover, hover: k.line, radius: 6.0 }, msg.clone()) { mut v => pic(mut v, 8.0, 3.0, 11.0, icon, k.ink); say(k, mut v, 23.8, 3.25, 0.0, label, t) }
+            17.0
+        }
+        .Turn(name, note, badge, msg) => {
+            if !painted { return 42.4375 }
+            let t = ty(12.0, 18.0, MED, k.text)
+            say(k, mut v, x, y + 4.0, 0.0, name, t)
+            if !badge.is_empty() {
+                let bx = x + wide(k, mut v, name, t) + 6.0
+                let small = ty(9.0, 13.5, MED, k.accent)
+                plate(mut v, bx, y + 5.25, 8.0 + wide(k, mut v, badge, small), 15.5, Skin { bg: mix(k.surface, k.accent, 0.15), radius: 4.0 })
+                say(k, mut v, bx + 4.0, y + 6.25, 0.0, badge, small)
+            }
+            say(k, mut v, x, y + 24.0, 0.0, note, ty(10.5, 14.4375, MED, k.quiet))
+            switch(k, mut v, name, x + w - 36.0, y + 4.0, false, msg.clone())
+            42.4375
+        }
+        .Block(_, _, _, s) => {
+            let h = setting(k, mut v, s, x + 11.0, y + 11.0, w - 22.0, false) + 22.0
+            if painted { plate(mut v, x, y, w, h, Skin { bg: k.hover, line: k.line, radius: 6.0 }); let _ = setting(k, mut v, s, x + 11.0, y + 11.0, w - 22.0, true) }
+            h
+        }
+        .Report(icon, name, badge, text) => {
+            let t = ty(11.0, 15.125, MED, k.quiet)
+            let lines = lines_of(k, mut v, text, w - 22.0, t, 0)
+            let h = 47.0 + lines.len().to_f32() * 15.125
+            if !painted { return h }
+            plate(mut v, x, y, w, h, Skin { bg: k.hover, line: k.line, radius: 6.0 })
+            pic(mut v, x + 11.0, y + 15.0, 13.0, icon, k.text)
+            say(k, mut v, x + 30.0, y + 12.5, 0.0, name, ty(12.0, 18.0, MED, k.ink))
+            let b = ty(10.0, 15.0, SEMI, if k.dark { 0x7BF1A8 } else { 0x016630 })
+            let bw = 28.0 + wide(k, mut v, badge, b)
+            let bx = x + w - 11.0 - bw
+            plate(mut v, bx, y + 11.0, bw, 21.0, Skin { bg: mix(k.hover, 0x00C951, 0.15), line: mix(k.hover, 0x00C850, 0.45), radius: 4.0 })
+            pic(mut v, bx + 7.0, y + 16.5, 10.0, I_CIRCLE_CHECK, b.color)
+            say(k, mut v, bx + 21.0, y + 14.0, 0.0, badge, b)
+            for i in 0..lines.len() { say(k, mut v, x + 11.0, y + 36.0 + i.to_f32() * 15.125, 0.0, lines[i], t) }
+            h
+        }
+        .Where(file, dir) => {
+            // The file's whole path goes under the name, broken after a dash where it has one.
+            let t = ty(10.5, 14.4375, MED, k.quiet)
+            let lines: Vec<str> = []
+            let line = ""
+            for c in file.chars() { line.push_char(c); if c == 45 && wide(k, mut v, line, t) > 40.0 && lines.is_empty() { lines.push(line.clone()); line = "" } }
+            lines.push(line)
+            let h = 18.25 + lines.len().to_f32() * 14.4375
+            if !painted { return h }
+            say(k, mut v, x, y, 0.0, "Folder", ty(13.0, 16.25, MED, k.text))
+            for i in 0..lines.len() { let shown = cut(k, mut v, lines[i], w * 0.6, t); say(k, mut v, x, y + 18.25 + i.to_f32() * 14.4375, 0.0, shown, t) }
+            let dt = ty(12.0, 18.0, MED, k.text)
+            if w > 500.0 { let shown = cut(k, mut v, dir, 247.09, dt); say(k, mut v, x + w - 247.09, y + h / 2.0 - 9.0, 0.0, shown, dt) }
+            h
+        }
+        .Offer(name, note, icon, msg) => {
+            let room = w - 80.7 - if note.contains("Only new") { 108.0 } else { 0.0 }
+            let h = 18.0 + rich(k, mut v, 0.0, 0.0, room, note, quiet, k.text, false)
+            if !painted { return h }
+            // `name` holds the title and, after a bar, what it carries.
+            let words = name.split("|")
+            let t = ty(12.0, 18.0, MED, k.ink)
+            say(k, mut v, x, y, 0.0, words[0], t)
+            if words.len() > 1 { let wx = x + wide(k, mut v, words[0], t) + 9.12; say(k, mut v, wx, y + 2.0, 0.0, words[1], ty(10.0, 15.0, MED, k.quiet)) }
+            let _ = rich(k, mut v, x, y + 18.0, room, note, quiet, k.text, true)
+            if room < w - 81.0 { control(k, mut v, "Entries", .Choose(96.0, "Only new", msg.clone()), x + w - 80.67, y + h / 2.0) }
+            small_button(k, mut v, "Export", x + w, y + h / 2.0, .Some(icon), false, msg.clone())
+            h
+        }
+    }
+}
+
+/// A bordered card holding `parts`. `before` is the room above a dividing line. Returns where it ends.
+fn card(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, pad: f32, gap: f32, before: f32, parts: Vec<Part>) -> f32 {
+    let tops: Vec<f32> = []
+    let cy = y + pad
+    for i in 0..parts.len() {
+        if i > 0 && !(parts[i - 1] is .Rule) { cy += if parts[i] is .Rule { before } else { gap } }
+        tops.push(cy)
+        cy += part_of(k, mut v, parts[i], x + pad, cy, w - pad * 2.0, false)
+    }
+    plate(mut v, x, y, w, cy + pad - y, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    for i in 0..parts.len() { let _ = part_of(k, mut v, parts[i], x + pad, tops[i], w - pad * 2.0, true) }
+    cy + pad
+}
+
+fn later(what: str) -> Msg { .Later(what.clone()) }
+
+/// A folded section. Nothing is inside it yet, so opening it says so.
+fn folded(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, icon: Icon, name: str, what: str) -> f32 {
+    tap(mut v, "fold-$name", name, x, y, w, 18.0, Skin { radius: 4.0 }, later(what)) { mut v =>
+        pic(mut v, 0.0, 2.5, 13.0, icon, k.quiet)
+        say(k, mut v, 19.0, 0.0, 0.0, name.upper(), ty(12.0, 18.0, TIGHTER, k.text))
+        pic(mut v, w - 13.0, 2.5, 13.0, I_CHEVRON_DOWN, k.quiet)
+    }
+    y + 18.0
+}
+
+fn look_tab(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32, gap: f32) -> f32 {
+    let y = head(k, mut v, x, from, w, I_SUN, "Appearance", "Customize the look and feel", .Some(.Set("font_size", "14")))
+    let on = dark(m)
+    // The slider goes through 12 to 20, one step at a time.
+    y = card(k, mut v, x, y, w, 11.0, 6.0, 0.0, [
+        .Row(Setting { name: "Dark mode", control: .Switch(on, .Set("theme", if on { "light" } else { "dark" })) })
+        .Row(Setting { icon: .Some(I_TYPE), name: "Font family", control: .Choose(109.0, "System UI", later("Choosing another font")) })
+        .Row(Setting { icon: .Some(I_TYPE), name: "Font size (${m.font}px)", control: .Bar(std.num.min<f32>(std.num.max<f32>((m.font - 12).to_f32() / 8.0, 0.0), 1.0), .Set("font_size", "${if m.font >= 20 { 12 } else { m.font + 1 }}")) })
+    ]) + gap
+    y = head(k, mut v, x, y, w, I_SLIDERS_VERTICAL, "Editor & Writing", "Writing behavior, search, and preferences", .Some(later("Changing these")))
+    y = card(k, mut v, x, y, w, 13.0, 6.0, 0.0, [
+        .Caps("WRITING")
+        .Row(Setting { icon: .Some(I_CLOCK), name: "Auto-save (2s)", note: "How long after you stop typing entry and note changes are written to disk.", control: .Bar(0.1, later("Changing the auto-save time")) })
+        .Row(Setting { icon: .Some(I_CLOCK), name: "Auto-save notes", note: "Off: notes are saved only when you press Ctrl+S or Save.", control: .Switch(true, later("Turning auto-save off")) })
+        .Row(Setting { icon: .Some(I_PALETTE), name: "Note colour labels", note: "Band shows a notebook's, note's or page's colour as a tinted band behind its name, page tab and title. Dot keeps the small marker.", control: .Choose(144.0, "Dot", later("The colour band")) })
+        .Row(Setting { icon: .Some(I_EYE), name: "OCR language", note: "Used when extracting text from attached images.", control: .Choose(144.0, "English", later("Reading text from images")) })
+        .Row(Setting { icon: .Some(I_SCAN_TEXT), name: "Auto-OCR images", note: "Extract text from images automatically when you add them. Off keeps images as-is — you can still OCR any image manually.", control: .Switch(false, later("Reading text from images")) })
+        .Row(Setting { icon: .Some(I_TYPE), name: "Default title", control: .Box(176.0, "e.g. Daily Journal", later("A default title")) })
+        .Row(Setting { icon: .Some(I_TYPE), name: "Auto-title from first line", note: "When the title is empty, use the body's first meaningful line (markdown stripped). A title you typed is never replaced.", control: .Switch(false, later("Titles from the first line")) })
+        .Row(Setting { icon: .Some(I_TARGET), name: "Daily word goal", note: "Shown in the editor status bar as today's running total. 0 disables it.", control: .Box(96.0, "0", later("A daily word goal")) })
+        .Rule, .Caps("SEARCH")
+        .Row(Setting { icon: .Some(I_SEARCH), name: "Search mode", control: .Choose(128.0, "Keyword", later("Searching by meaning")) })
+        .Rule, .Caps("PREFERENCES")
+        .Row(Setting { icon: .Some(I_LAYOUT_TEMPLATE), name: "Default template", control: .Choose(123.0, "None", later("A default template")) })
+    ]) + 12.0
+    y = folded(k, mut v, x, y, w, I_KEYBOARD, "Keyboard Shortcuts", "The list of keyboard shortcuts")
+    y + 12.0
+}
+
+fn ai_tab(k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32, gap: f32) -> f32 {
+    let ai = "The writing assistant"
+    let y = head(k, mut v, x, from, w, I_SPARKLES, "AI Providers", "Cloud providers (OpenAI-compatible). The first one you add becomes active; Ollama below is the local fallback.", .None)
+    plate(mut v, x, y, w, 68.5, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    say(k, mut v, x + 11.0, y + 11.0, 0.0, "No cloud providers.", ty(11.0, 16.5, MED, k.quiet))
+    tap(mut v, "add-provider", "Add provider", x + 11.0, y + 37.5, 95.64, 17.0, Skin { line: k.line, hover: k.hover, radius: 6.0 }, later(ai)) { mut v => pic(mut v, 8.0, 3.0, 11.0, I_SPARKLES, k.ink); say(k, mut v, 23.8, 3.25, 0.0, "Add provider", ty(10.5, 10.5, MED, k.ink)) }
+    y += 68.5 + gap
+    y = head(k, mut v, x, y, w, I_BRAIN, "AI Configuration", "Local AI model and feature settings", .Some(later(ai)))
+    // The phone app has nothing to set up here.
+    if w < 600.0 {
+        plate(mut v, x, y, w, 22.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+        return folded(k, mut v, x, y + 22.0, w, I_BRAIN, "Themes & Insights", ai) + 12.0
+    }
+    y = card(k, mut v, x, y, w, 11.0, 6.0, 6.0, [
+        .Caps("CONNECTION")
+        .Row(Setting { icon: .Some(I_LINK), name: "Ollama URL", note: "Base URL of your local Ollama server.", control: .Box(176.0, "http://localhost:11434", later(ai)) })
+        .Button("Test Connection", I_WIFI, 31.0, later(ai))
+        .Rule, .Caps("MODELS")
+        .Row(Setting { icon: .Some(I_SPARKLES), name: "Chat model", note: "Used for suggestions, summaries, and prompts.", control: .Choose(176.0, "None", later(ai)) })
+        .Row(Setting { icon: .Some(I_EYE), name: "Embedding model", note: "Powers semantic search and similar-entry lookup.", control: .Box(176.0, "nomic-embed-text", later(ai)) })
+        .Small("Refresh model list", I_REFRESH_CW, 31.0, later(ai))
+        .Rule, .Caps("FEATURES")
+        .Turn("Embeddings", "Generate vector embeddings. Required for semantic search.", "needs embed", later(ai))
+        .Turn("Tag suggestions", "Suggest tags for entries using the chat model.", "", later(ai))
+        .Turn("Sentiment analysis", "Score the mood of each entry.", "", later(ai))
+        .Turn("Summarization", "Auto-generate entry summaries.", "", later(ai))
+        .Turn("Reflection prompts", "Offer writing prompts based on past entries.", "", later(ai))
+        .Turn("Writer's block helper", "Suggest continuations while writing.", "", later(ai))
+        .Rule, .Caps("DOWNLOAD")
+        .Row(Setting { icon: .Some(I_DOWNLOAD), name: "Pull new model", note: "Download a model into your local Ollama.", control: .Press("Pull", .None, true, later(ai)) })
+    ]) + 12.0
+    folded(k, mut v, x, y, w, I_BRAIN, "Themes & Insights", ai) + 12.0
+}
+
+const DATA_TABS: [(str, Icon); 8] = [("Import", I_FILE_UP), ("Export", I_FILE_DOWN), ("Backup & Restore", I_CLOUD), ("Devices", I_SMARTPHONE), ("Security", I_SHIELD_CHECK), ("Maintenance", I_WRENCH), ("Storage", I_HARD_DRIVE), ("Tags", I_TAGS)]
+
+/// A card of rows with a line between each two.
+fn ruled(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, rows: Vec<Setting>) -> f32 {
+    let end = y + 1.0
+    let tops: Vec<f32> = []
+    for r in rows { tops.push(end); end += setting(k, mut v, r, x + 13.0, 0.0, w - 26.0, false) + 25.0 }
+    plate(mut v, x, y, w, end - y, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    for i in 0..rows.len() {
+        let h = setting(k, mut v, rows[i], x + 13.0, tops[i] + 12.0, w - 26.0, true)
+        if i + 1 < rows.len() { fill(mut v, x + 1.0, tops[i] + 24.0 + h, w - 2.0, 1.0, k.line) }
+    }
+    end
+}
+
+fn data_tab(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32, gap: f32) -> f32 {
+    let t = ty(12.0, 18.0, MED, k.text)
+    // The pills wrap where the window is narrow.
+    let widths: Vec<f32> = []
+    let count: u64 = if desk(m) { 7 } else { 8 }
+    for d in DATA_TABS { widths.push(39.0 + wide(k, mut v, d.0, t)) }
+    let (px, py, rows, far) = (3.0f32, 3.0f32, 1.0f32, 0.0f32)
+    let spots: Vec<(f32, f32)> = []
+    for i in 0..count {
+        // A phone is itself the device, so it has no list of them.
+        if i == 3 && !desk(m) { spots.push((0.0, 0.0)); continue }
+        if px + widths[i] > w - 3.0 { px = 3.0; py += 30.0; rows += 1.0 }
+        spots.push((px, py))
+        far = std.num.max<f32>(far, px + widths[i] + 3.0)
+        px += widths[i] + 4.0
+    }
+    if !desk(m) { far = w }
+    plate(mut v, x, from, far, rows * 30.0 + 2.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    for i in 0..count {
+        if i == 3 && !desk(m) { continue }
+        let on = m.data_tab == i.to_i64()
+        let color = if on { k.accent } else { k.text }
+        tap(mut v, "data-$i", DATA_TABS[i].0, x + spots[i].0, from + spots[i].1, widths[i], 26.0, Skin { bg: if on { mix(k.surface, k.accent, 0.15) } else { NONE }, hover: if on { NONE } else { k.hover }, radius: 4.0 }, .PickData(i.to_i64())) { mut v =>
+            if on { v.describe(ui.SELECTED, "") }
+            pic(mut v, 10.0, 6.5, 13.0, DATA_TABS[i].1, color)
+            say(k, mut v, 29.0, 4.0, 0.0, DATA_TABS[i].0, ty(12.0, 18.0, MED, color))
+        }
+    }
+    let y = from + rows * 30.0 + 14.0
+    // The phone has no page of its own for tags, so they are kept here.
+    if m.data_tab == 7 && !desk(m) { return tags_tab(m, k, mut v, x, y, w) }
+    match m.data_tab {
+        0 => {
+            y = head(k, mut v, x, y, w, I_UPLOAD, "Import", "Bring entries and notes in from other apps or backups", .None)
+            plate(mut v, x, y, w, 140.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+            fill(mut v, x + 1.0, y + 69.5, w - 2.0, 1.0, k.line)
+            let info = ty(11.0, 16.5, MED, k.quiet)
+            for i in 0..2u64 {
+                let ry = y + 1.0 + i.to_f32() * 69.5
+                let (name, note) = if i == 0 { ("Import entries", "Duplicate entries (same date + body) are skipped automatically.") } else { ("Import notes", "Notes come in together with the entries of a journal or a backup.") }
+                pic(mut v, x + 13.0, ry + 17.5, 13.0, I_UPLOAD, k.quiet)
+                say(k, mut v, x + 36.0, ry + 14.25, 0.0, name, ty(13.0, 19.5, MED, k.text))
+                let white = ty(11.0, 11.0, MED, 0xFFFFFF)
+                tap(mut v, "import-$i", name, x + w - 108.25, ry + 14.0, 95.25, 20.0, Skin { bg: k.accent, hover: k.accent_hover, radius: 6.0 }, if m.native { .PickJournal } else { .Prompt(.Import) }) { mut v => pic(mut v, 9.0, 4.0, 12.0, I_UPLOAD, 0xFFFFFF); say(k, mut v, 25.8, 4.5, 0.0, "Import…", white); pic(mut v, 75.25, 4.5, 11.0, I_CHEVRON_DOWN, 0xFFFFFF) }
+                let shown = cut(k, mut v, note, w - 51.0, info)
+                say(k, mut v, x + 38.0, ry + 40.0, 0.0, shown, info)
+            }
+            y + 152.0
+        }
+        1 => export_page(k, mut v, x, y, w)
+        2 => {
+            y = head(k, mut v, x, y, w, I_HARD_DRIVE, "Local Backup", "Manual archive of your database and media", .None)
+            let parts: Setting = Setting { icon: .Some(I_DATABASE), name: "Local archive", note: "Download a .tar.gz of your database and media, verify one, or restore one." }
+            let end = card(k, mut v, x, y, w, 11.0, 0.0, 0.0, [.Row(parts)])
+            let (mid, r) = ((y + end) / 2.0, x + w - 11.0)
+            let what = "Making a backup"
+            let t2 = ty(11.0, 11.0, MED, k.ink)
+            let (rw, vw) = (18.0 + wide(k, mut v, "Restore", t2), 18.0 + wide(k, mut v, "Verify", t2))
+            small_button(k, mut v, "Restore", r, mid, .None, false, later("Restoring a backup"))
+            small_button(k, mut v, "Verify", r - rw - 6.0, mid, .None, false, later("Checking a backup"))
+            small_button(k, mut v, "Backup", r - rw - vw - 12.0, mid, .Some(I_DOWNLOAD), false, later(what))
+            y = head(k, mut v, x, end + gap, w, I_REFRESH_CW, "Scheduled Backup", "Automatic local or cloud backups on a schedule", .None)
+            plate(mut v, x, y, w, 46.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+            switch(k, mut v, "Auto backup", x + 13.0, y + 13.0, false, later(what))
+            say(k, mut v, x + 59.0, y + 13.25, 0.0, "Auto backup", ty(13.0, 19.5, MED, k.text))
+            y += 46.0 + gap
+            let top = y
+            y = head(k, mut v, x, y, w, I_CLOUD, "Cloud Backup", "Sync your journal to cloud storage", .None)
+            tap(mut v, "add-cloud", "Add a cloud backup", x + w - 51.42, top + 2.0, 51.42, 17.0, Skin { bg: k.accent, hover: k.accent_hover, radius: 6.0 }, later("Backing up to the cloud")) { mut v => pic(mut v, 8.0, 3.0, 11.0, I_PLUS, 0xFFFFFF); say(k, mut v, 23.8, 3.25, 0.0, "Add", ty(10.5, 10.5, MED, 0xFFFFFF)) }
+            plate(mut v, x, y, w, 113.5, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+            pic(mut v, x + w / 2.0 - 10.0, y + 27.0, 20.0, I_CLOUD, k.quiet)
+            say(k, mut v, x, y + 53.0, w, "No cloud backups configured.", ty(11.0, 16.5, MED, k.text).mid())
+            say(k, mut v, x, y + 71.5, w, "Click Add to connect a cloud provider.", ty(10.0, 15.0, MED, k.quiet).mid())
+            y + 125.5
+        }
+        3 => {
+            y = head(k, mut v, x, y, w, I_SMARTPHONE, "Devices", "Pair an Android phone over end-to-end-encrypted sync (LAN / Tailscale)", .None)
+            ruled(k, mut v, x, y, w, [
+                Setting { icon: .Some(I_RADIO), name: "Allow device sync", note: "Runs a LAN listener that serves only paired phones.", control: .Switch(false, later("Syncing with a phone")) }
+                Setting { icon: .Some(I_LINK_2), name: "Pair a device", control: .Press("Pair", .None, false, later("Syncing with a phone")) }
+            ]) + 12.0
+        }
+        4 => {
+            y = head(k, mut v, x, y, w, I_SHIELD_CHECK, "Recovery Kit", "A backup for the encryption key itself", .None)
+            let kit_of = "The recovery kit"
+            let notes: [str; 2] = ["Saves lifelogr-recovery.json, wrapping the encryption key under a passphrase (or a generated recovery code). Store it somewhere safe — it is as sensitive as the key itself.", "After losing the key (new machine, wiped data directory): load the kit file, enter its passphrase or recovery code, and the key is verified against your data before it is installed."]
+            let kits: [Setting; 2] = [Setting { icon: .Some(I_DOWNLOAD), name: "Export recovery kit", note: notes[0].clone() }, Setting { icon: .Some(I_UPLOAD), name: "Restore from recovery kit", note: notes[1].clone() }]
+            let h0 = setting(k, mut v, kits[0], x + 23.0, 0.0, w - 46.0, false)
+            let h1 = setting(k, mut v, kits[1], x + 23.0, 0.0, w - 46.0, false)
+            plate(mut v, x, y, w, h0 + h1 + 58.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+            let _ = setting(k, mut v, kits[0], x + 23.0, y + 23.0, w - 46.0, true)
+            let _ = setting(k, mut v, kits[1], x + 23.0, y + 35.0 + h0, w - 46.0, true)
+            let r = x + w - 23.0
+            let (box, hint) = (Skin { bg: k.surface, line: k.line, radius: 4.0 }, ty(12.0, 18.0, MED, mix(k.surface, k.ink, 0.5)))
+            let (m0, m1) = (y + 23.0 + h0 / 2.0, y + 35.0 + h0 + h1 / 2.0)
+            tap(mut v, "kit-word", "Recovery kit passphrase", r - 160.0, m0 - 26.5, 160.0, 28.0, box, later(kit_of)) { mut v => say(k, mut v, 9.0, 5.0, 0.0, "Passphrase (optional)", hint) }
+            small_button(k, mut v, "Export", r, m0 + 17.0, .None, false, later(kit_of))
+            tap(mut v, "kit-code", "Kit passphrase or recovery code", r - 176.0, m1 - 12.25, 176.0, 28.0, box, later(kit_of)) { mut v => say(k, mut v, 9.0, 5.0, 0.0, "Passphrase or recovery code", hint) }
+            small_button(k, mut v, "Restore key", r, m1 + 31.25, .None, false, later(kit_of))
+            y + h0 + h1 + 70.0
+        }
+        5 => {
+            y = head(k, mut v, x, y, w, I_WRENCH, "Maintenance", "Database maintenance and cleanup", .None)
+            y = ruled(k, mut v, x, y, w, [
+                Setting { icon: .Some(I_COPY), name: "Remove duplicates", note: "Collapses entries with identical date and body text.", control: .Press("Deduplicate", .None, false, later("Removing duplicates")) }
+                Setting { icon: .Some(I_TYPE), name: "Fill missing titles", note: "Use the first meaningful line of the body as the title where none is set. Never overwrites an existing title.", control: .Press("Preview", .None, false, later("Filling in titles")) }
+                Setting { icon: .Some(I_DATABASE), name: "Compact database", note: "Reclaims unused space (VACUUM). May take a moment.", control: .Press("Vacuum", .None, false, later("Compacting the database")) }
+            ]) + gap
+            y = head(k, mut v, x, y, w, I_REFRESH_CW, "System Check", "Startup app-integrity report", .None)
+            let n = m.checks_run.len().to_f32()
+            let h: f32 = if n == 0.0 { 66.0 } else { 94.5 + n * 56.0 }
+            plate(mut v, x, y, w, h, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+            say(k, mut v, x + 23.0, y + 25.0, 0.0, if m.health.is_empty() { "Not run yet" } else { m.health.clone() }, ty(12.0, 16.0, MED, k.quiet))
+            v.describe_live_polite()
+            small_button(k, mut v, if m.checks_run.is_empty() { "Check now" } else { "Re-check" }, x + w - 23.0, y + 33.0, .None, false, .Health)
+            if n == 0.0 { return y + h + 12.0 }
+            let (good, bad) = (0i64, 0i64)
+            for c in m.checks_run { if c.color == "ok" { good += 1 } else { bad += 1 } }
+            let bx = x + 23.0
+            small_button(k, mut v, "Rebuild index", x + w - 95.0, y + 33.0, .Some(I_SEARCH), false, later("Rebuilding the search index"))
+            for i in 0..3u64 {
+                let (text, c, ink) = if i == 0 { ("OK $good", 0x00C850u32, if k.dark { 0x7BF1A8u32 } else { 0x016630u32 }) } else if i == 1 { ("Warn 0", 0xFF9B00u32, if k.dark { 0xFFD230u32 } else { 0x973C00u32 }) } else { ("Error $bad", 0xFA2D37u32, if k.dark { 0xFFA2A2u32 } else { 0x9F0712u32 }) }
+                let ct = ty(11.0, 16.5, MED, ink)
+                let cw = 18.0 + wide(k, mut v, text, ct)
+                plate(mut v, bx, y + 51.0, cw, 22.5, Skin { bg: mix(k.surface, c, 0.2), line: mix(k.surface, c, 0.44), radius: 4.0 })
+                say(k, mut v, bx + 9.0, y + 54.0, 0.0, text, ct)
+                bx += cw + 8.0
+            }
+            for i in 0..m.checks_run.len() {
+                let c = m.checks_run[i]
+                let ry = y + 81.5 + i.to_f32() * 56.0
+                plate(mut v, x + 23.0, ry, w - 46.0, 50.0, Skin { line: k.line, radius: 6.0 })
+                let fine = c.color == "ok"
+                pic(mut v, x + 32.0, ry + 11.0, 15.0, if fine { I_CIRCLE_CHECK } else { I_TRIANGLE_ALERT }, if fine { if k.dark { 0x05DF72 } else { 0x00C950 } } else { k.danger })
+                say(k, mut v, x + 55.0, ry + 9.0, 0.0, c.name, ty(12.0, 16.0, MED, k.ink))
+                say(k, mut v, x + 55.0, ry + 25.0, 0.0, c.text, ty(12.0, 16.0, MED, k.text))
+            }
+            y + h + 12.0
+        }
+        _ => {
+            y = head(k, mut v, x, y, w, I_HARD_DRIVE, "Storage", "Disk usage and entry statistics", .None)
+            plate(mut v, x, y, w, 66.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+            let bytes = 0i64
+            for s in m.media { bytes += s.size }
+            let half = (w - 46.0) / 2.0
+            let facts: Vec<(str, str)> = [("Database", if m.db_size > 0 { size_text(m.db_size) } else { "—" }), ("Entries", if m.count >= 0 { "${m.count}" } else { "—" }), ("Media files", "${m.media.len()} (${size_text(bytes)})"), ("Total", if m.db_size > 0 { size_text(m.db_size + bytes) } else { "—" })]
+            for i in 0..4u64 {
+                let (fx, fy) = (x + 11.0 + (i % 2).to_f32() * (half + 24.0), y + 11.0 + (i / 2).to_f32() * 26.0)
+                say(k, mut v, fx, fy, 0.0, facts[i].0, ty(12.0, 18.0, MED, k.text))
+                say(k, mut v, fx, fy, half, facts[i].1, ty(12.0, 18.0, if i == 3 { SEMI } else { MED }, k.ink).right())
+            }
+            y = head(k, mut v, x, y + 66.0 + gap, w, I_MAP_PIN, "Storage Location", "Where your database and media live", .None)
+            let path = m.db_file.split("/")
+            let dir = ""
+            for i in 0..path.len() - 1 { dir = if i == 0 { path[0].clone() } else { "$dir/${path[i]}" } }
+            card(k, mut v, x, y, w, 13.0, 8.0, 0.0, [
+                .Where(m.db_file.clone(), dir)
+                .Row(Setting { name: "Move data", note: "Hot-move database, media, and keys to a new folder.", control: .Press("Change…", .Some(I_FOLDER_OPEN), false, later("Moving your data")) })
+                .Say("The current folder is kept intact; restart the app so logs follow the new location.", 4.0)
+            ]) + 12.0
+        }
+    }
+}
+
+fn export_page(k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32) -> f32 {
+    let y = head(k, mut v, x, from, w, I_DOWNLOAD, "Export", "Download your journal in the format you need", .None)
+    let what = "Exporting your journal"
+    let info = ty(11.0, 16.5, MED, k.quiet)
+    let intro = "^Portable export^ (Archive ZIP, .diary) carries entries *and* their media and imports into LifeSuvadi or Diarium — use it to move data. The ^full-instance backup^ (a .tar.gz under Backup & Restore) copies the entire database for restoring this installation."
+    let intro_h = rich(k, mut v, 0.0, 0.0, w - 51.0, intro, info, k.text, false)
+    let formats: [(str, str, Icon); 10] = [
+        ("Archive ZIP|entries · media · tags · events · notes", "The complete portable export — re-imports into any LifeSuvadi with media links, note attachments and events intact.", I_DOWNLOAD)
+        ("Diarium .diary|entries · media · tags · trackers · events", "Native Diarium database — open it directly in the Diarium app.", I_DATABASE)
+        ("Day One ZIP (Diarium push)|entries · media · tags", "Import via Diarium's *Migrate from other app → Day One* — the one route that carries photos and attachments. \"Only new\" skips days Diarium already has.", I_FILE_DOWN)
+        ("Markdown ZIP|entries · media · tags", "One .md file per entry with YAML frontmatter — reads in editors and Obsidian-style vaults.", I_FILE_DOWN)
+        ("HTML archive|entries · media", "Styled offline page — unzip and browse without LifeSuvadi.", I_FILE_DOWN)
+        ("JSON|entries · tags", "Structured document that round-trips through the JSON importer.", I_FILE_BRACES)
+        ("HTML|entries", "Single self-contained page.", I_FILE_TEXT)
+        ("PDF|entries", "Print-ready document for sharing or archiving on paper.", I_FILE_TEXT)
+        ("Diarium JSON|entries · tags", "Text of every entry for Diarium's JSON import path.", I_FILE_BRACES)
+        ("Diarium CSV (Daylio)|entries · mood", "Daylio-format CSV — the migration format Diarium documents an importer for.", I_FILE_SPREADSHEET)
+    ]
+    let books: [(str, str, Icon); 3] = [("Markdown ZIP|notes · folders", "One .md file per note, foldered — round-trips with the importer.", I_FILE_DOWN), ("JSON|notes · folders", "Structured notes document that round-trips through the importer.", I_FILE_BRACES), ("HTML|notes", "Single page of every note. Encrypted notes export a placeholder body — ciphertext is never written.", I_FILE_TEXT)]
+    let heights: Vec<f32> = []
+    for i in 0..13u64 { let f = if i < 10 { formats[i] } else { books[i - 10] }; heights.push(part_of(k, mut v, .Offer(f.0.clone(), f.1.clone(), f.2, .Refresh), x, 0.0, w - 26.0, false)) }
+    // The card's border goes behind everything on it, so its height comes first.
+    let first = 48.5 + intro_h
+    let total = first + 335.0
+    for h in heights { total += h }
+    plate(mut v, x, y, w, total, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    let title = ty(13.0, 19.5, MED, k.text)
+    pic(mut v, x + 13.0, y + 16.25, 13.0, I_DOWNLOAD, k.quiet)
+    say(k, mut v, x + 36.0, y + 13.0, 0.0, "Date range", title)
+    let rx = x + 46.0 + wide(k, mut v, "Date range", title)
+    for i in 0..2u64 {
+        tap(mut v, "range-$i", if i == 0 { "All dates" } else { "A range of dates" }, rx, y + 14.5, 50.0, 16.5, Skin {}, later(what)) { mut v =>
+            plate(mut v, 0.0, 1.75, 13.0, 13.0, Skin { bg: k.surface, line: if i == 0 { k.accent } else { 0x858585 }, radius: 6.5, edge: if i == 0 { 2.0 } else { 1.0 } })
+            if i == 0 { plate(mut v, 3.0, 4.75, 7.0, 7.0, Skin { bg: k.accent, radius: 3.5 }) }
+            say(k, mut v, 17.0, 0.0, 0.0, if i == 0 { "All" } else { "Range" }, info)
+        }
+        rx += 39.7
+    }
+    let _ = rich(k, mut v, x + 38.0, y + 36.5, w - 51.0, intro, info, k.text, true)
+    let cy = y + first
+    for i in 0..13u64 {
+        if i == 0 || i == 10 {
+            if i == 10 { cy += 7.0 }
+            fill(mut v, x + 1.0, cy, w - 2.0, 1.0, k.line)
+            pic(mut v, x + 13.0, cy + 16.25, 13.0, if i == 0 { I_FILE_UP } else { I_NOTEBOOK_PEN }, k.quiet)
+            say(k, mut v, x + 36.0, cy + 13.0, 0.0, if i == 0 { "Entries" } else { "Notes" }, title)
+            cy += 44.5
+        } else { fill(mut v, x + 13.0, cy + 1.0, w - 26.0, 1.0, k.line); cy += 8.0 }
+        let f = if i < 10 { formats[i] } else { books[i - 10] }
+        let _ = part_of(k, mut v, .Offer(f.0.clone(), f.1.clone(), f.2, later(what)), x + 13.0, cy, w - 26.0, true)
+        cy += heights[i] + 11.0
+    }
+    y + total + 12.0
+}
+
+fn tags_tab(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32) -> f32 {
+    let y = head(k, mut v, x, from, w, I_TAGS, "Tags", "Rename, merge or delete tags across all entries and notes. In notes, tags are #words in the text, and changes here update that text too.", .None)
+    let n = m.tags.len()
+    let rows = if n == 0 { 0.0 } else { n.to_f32() * 31.0 + 1.0 }
+    plate(mut v, x, y, w, 85.5 + rows, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    let (box, t, dim) = (Skin { bg: k.surface, line: k.line, radius: 4.0 }, ty(12.0, 18.0, MED, k.ink), mix(k.surface, k.ink, 0.5))
+    let r = x + w - 11.0
+    tap(mut v, "tag-filter", "Filter tags", x + 11.0, y + 11.5, w - 298.42, 28.0, box, later("Filtering tags")) { mut v => pic(mut v, 8.0, 8.0, 12.0, I_SEARCH, k.quiet); say(k, mut v, 25.0, 5.0, 0.0, "Filter tags", ty(12.0, 18.0, MED, dim)) }
+    tap(mut v, "tag-sort", "Sort tags: A–Z", r - 268.42, y + 11.0, 93.0, 29.0, box, later("Sorting tags another way")) { mut v => say(k, mut v, 11.0, 5.5, 0.0, "A–Z", t); drop_arrow(mut v, 93.0, 14.5, k.ink) }
+    tap(mut v, "tag-new", "New tag", r - 167.42, y + 11.5, 112.0, 28.0, box, .Prompt(.NewTag)) { mut v => say(k, mut v, 9.0, 5.0, 0.0, "New tag", ty(12.0, 18.0, MED, dim)) }
+    let add = mix(k.surface, k.accent_hover, 0.55)
+    tap(mut v, "tag-add", "Add a tag", r - 51.42, y + 17.0, 51.42, 17.0, Skin { bg: mix(k.surface, k.accent, 0.075), radius: 6.0 }, .Prompt(.NewTag)) { mut v => pic(mut v, 8.0, 3.0, 11.0, I_PLUS, add); say(k, mut v, 23.8, 3.25, 0.0, "Add", ty(10.5, 10.5, MED, add)) }
+    say(k, mut v, x + 11.0, y + 52.0, 0.0, plural(n.to_i64(), "tag", "tags"), ty(11.0, 16.5, MED, k.quiet))
+    if n == 0 { return y + 97.5 }
+    plate(mut v, x + 11.0, y + 74.5, w - 22.0, n.to_f32() * 31.0 + 1.0, Skin { line: k.line, radius: 6.0 })
+    for i in 0..n {
+        let g = m.tags[i]
+        let ry = y + 75.5 + i.to_f32() * 31.0
+        if i + 1 < n { fill(mut v, x + 12.0, ry + 30.0, w - 24.0, 1.0, k.line) }
+        let label = cut(k, mut v, "#${g.name}", w - 190.0, t)
+        say(k, mut v, x + 22.0, ry + 6.0, 0.0, label, t)
+        let small = ty(11.0, 16.5, MED, k.quiet)
+        let count = "${g.count}"
+        let cw = wide(k, mut v, count, small)
+        let notes = "${g.parent}"
+        let nw = wide(k, mut v, notes, small)
+        pic(mut v, r - 117.0 - nw, ry + 9.5, 11.0, I_STICKY_NOTE, k.quiet)
+        say(k, mut v, r - 104.0 - nw, ry + 6.75, 0.0, notes, small)
+        pic(mut v, r - 138.0 - nw - cw, ry + 9.5, 11.0, I_BOOK_OPEN, k.quiet)
+        say(k, mut v, r - 125.0 - nw - cw, ry + 6.75, 0.0, count, small)
+        let red = if k.dark { 0xF18282u32 } else { 0xDC2626u32 }
+        for b in 0..3u64 {
+            let (icon, name): (Icon, str) = [(I_PENCIL, "Rename ${g.name}"), (I_MERGE, "Merge ${g.name} into another tag"), (I_TRASH_2, "Delete ${g.name}")][b]
+            let msg: Msg = if b == 0 { .Prompt(.RenameTag(g.id)) } else if b == 1 { .Later("Merging tags") } else { .Prompt(.DropTag(g.id)) }
+            tap(mut v, "tag-$b-${g.id}", name, r - 96.0 + b.to_f32() * 29.0, ry + 6.5, 27.0, 17.0, Skin { bg: if b == 2 { mix(k.surface, 0xF24343, 0.15) } else { k.hover }, hover: k.line, radius: 6.0 }, msg) { mut v => pic(mut v, 8.0, 3.0, 11.0, icon, if b == 2 { red } else { k.ink }) }
+        }
+    }
+    y + 97.5 + rows
+}
+
+fn sync_tab(k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32) -> f32 {
+    let what = "Syncing with a phone"
+    let y = head(k, mut v, x, from, w, I_SMARTPHONE, "Sync with mobile", "Pair a phone directly over your local network. Entries and attachments travel encrypted end-to-end — nothing passes through a cloud server.", .None)
+    let on = Setting { icon: .Some(I_RADIO), name: "Allow device sync", note: "Opens a dedicated listener on your LAN that serves only the encrypted sync protocol. Off by default.", control: .Switch(false, later(what)) }
+    let first = part_of(k, mut v, .Block("", "", "", on.clone()), x + 11.0, 0.0, w - 22.0, false)
+    let note = ty(10.5, 14.4375, MED, k.quiet)
+    let pair = "On your phone, open the LifeSuvadi mobile app, choose *Pair with desktop*, enter the address below, then type the six-digit code. The window stays open for five minutes."
+    let pair_h = rich(k, mut v, 0.0, 0.0, w - 159.3, pair, note, k.text, false)
+    let foot = lines_of(k, mut v, "Only the encrypted sync endpoints are exposed, and every request needs an authenticated session. The pairing code never leaves this device — scanning or typing it on the phone is how trust is established.", w - 40.0, note, 0)
+    let second = 65.25 + pair_h
+    let h = 11.0 + first + 12.0 + second + 12.0 + 61.125 + 12.0 + foot.len().to_f32() * 14.4375 + 11.0
+    plate(mut v, x, y, w, h, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    let _ = part_of(k, mut v, .Block("", "", "", on), x + 11.0, y + 11.0, w - 22.0, true)
+    let (bx, bw, by) = (x + 11.0, w - 22.0, y + 23.0 + first)
+    let raised = Skin { bg: k.hover, line: k.line, radius: 6.0 }
+    plate(mut v, bx, by, bw, second, raised)
+    pic(mut v, bx + 11.0, by + 13.0, 13.0, I_LINK_2, k.quiet)
+    say(k, mut v, bx + 32.0, by + 11.0, 0.0, "Pair a phone", ty(13.0, 19.5, MED, k.text))
+    let _ = rich(k, mut v, bx + 32.0, by + 32.5, w - 159.3, pair, note, k.text, true)
+    let go = ty(11.0, 16.5, MED, mix(k.hover, k.text, 0.4))
+    word_btn(k, mut v, "pair", "Start pairing", bx + bw - 97.28, by + 11.0, 86.28, 26.5, go, Skin { bg: mix(k.hover, k.surface, 0.4), line: mix(k.hover, k.line, 0.4), radius: 6.0 }, later(what))
+    say(k, mut v, bx + 11.0, by + second - 26.75, 0.0, "Turn on device sync to pair a phone.", ty(10.5, 15.75, MED, k.quiet))
+    let dy = by + second + 12.0
+    plate(mut v, bx, dy, bw, 61.125, raised)
+    pic(mut v, bx + 11.0, dy + 13.5, 13.0, I_SMARTPHONE, k.quiet)
+    say(k, mut v, bx + 30.0, dy + 11.0, 0.0, "Paired devices", ty(12.0, 18.0, MED, k.ink))
+    say(k, mut v, bx + 11.0, dy + 35.0, 0.0, "No devices paired yet.", ty(11.0, 15.125, MED, k.quiet))
+    pic(mut v, bx, dy + 74.1, 12.0, I_SHIELD_CHECK, k.quiet)
+    for i in 0..foot.len() { say(k, mut v, bx + 18.0, dy + 73.125 + i.to_f32() * 14.4375, 0.0, foot[i], note) }
+    y + h + 12.0
+}
+
+/// What this version sends anywhere: nothing. The list says so for each thing that could.
+fn privacy_tab(k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32) -> f32 {
+    let y = head(k, mut v, x, from, w, I_SHIELD, "What leaves your machine", "LifeSuvadi is versatile and local-first by default. Every surface in this report could send data off your device, and none of them does: this version sends nothing anywhere.", .None)
+    let parts: Vec<Part> = [
+        .Block("", "", "", Setting { icon: .Some(I_CLOUD_SUN), name: "Weather for geotagged entries", note: "When on, saving an entry with coordinates fetches that day's conditions from Open-Meteo (no account). Only the rounded coordinates (~1 km) and the date are sent — never entry text.", control: .Switch(false, later("Fetching the weather")) })
+        .Block("", "", "", Setting { icon: .Some(I_FOLDER_OPEN), name: "Composer context sidebar", note: "Adds a panel to the entry editor listing photos by date from a folder you choose and events from a calendar (.ics) file you choose — both read-only and local-only. With this off, nothing is ever scanned; paths live in this browser profile and are sent only when you open the panel.", control: .Switch(false, later("The context sidebar")) })
+        .Report(I_SPARKLES, "AI tools", "off", "The writing assistant is not in this version yet, so nothing is sent.")
+        .Report(I_CLOUD, "Cloud backup", "off", "No cloud backup is scheduled.")
+        .Report(I_SCISSORS, "Web clip", "off", "Clipping web pages is not in this version yet, so no page is fetched.")
+        .Report(I_SCAN_TEXT, "OCR (image text)", "off", "Reading text from images is not in this version yet.")
+        .Report(I_SHIELD, "Weather auto-fill (geotagged entries)", "off", "Coordinates in your entries are kept and never sent.")
+        .Report(I_SHIELD, "Map basemap tiles (OpenStreetMap)", "off", "There is no map in this version, so no tiles are requested.")
+        .Report(I_SPARKLES, "Embeddings (semantic search)", "off", "Search looks for the words you type, on this machine.")
+    ]
+    let tops: Vec<f32> = []
+    let cy = y + 11.0
+    for i in 0..parts.len() { tops.push(cy); cy += part_of(k, mut v, parts[i], x + 11.0, cy, w - 22.0, false) + if i < 2 { 12.0 } else { 8.0 } }
+    let note = ty(10.5, 14.4375, MED, k.quiet)
+    let last = lines_of(k, mut v, "Encrypted entries and notes are AES-256-GCM protected and never indexed for search while encrypted.", w - 40.0, note, 0)
+    cy += 4.0
+    plate(mut v, x, y, w, cy + last.len().to_f32() * 14.4375 + 11.0 - y, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    for i in 0..parts.len() { let _ = part_of(k, mut v, parts[i], x + 11.0, tops[i], w - 22.0, true) }
+    pic(mut v, x + 11.0, cy + 1.0, 12.0, I_SHIELD, k.quiet)
+    for i in 0..last.len() { say(k, mut v, x + 29.0, cy + i.to_f32() * 14.4375, 0.0, last[i], note) }
+    cy + last.len().to_f32() * 14.4375 + 23.0
+}
+
+/// The picture the app is dedicated with, on its dark ground.
+fn tribute(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32) {
+    fill(mut v, x, y, w, h, 0x0C0A09)
+    // The browser puts the picture and its glow here; a phone paints it.
+    if k.native {
+        let (pw, ph) = if (h - 40.0) * 0.66584 < w - 40.0 { ((h - 40.0) * 0.66584, h - 40.0) } else { (w - 40.0, (w - 40.0) / 0.66584) }
+        at(mut v, x + (w - pw) / 2.0, y + (h - ph) / 2.0, pw, ph) { mut v => if m.pictures.lookup(TRIBUTE_SLOT) is .Some(image) { v.image("tribute", ui.Size { w: pw, h: ph }, image) } }
+    } else { at(mut v, x, y, w, h) { mut v => v.surface("tribute", TRIBUTE_SLOT, .Fill, .Fill) } }
+    v.describe_label("In loving remembrance")
+}
+
+fn about_tab(m: Model, k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32, gap: f32) -> f32 {
+    let small = w < 600.0
+    let tile_h: f32 = 82.5
+    let cols: u64 = if small { 2 } else { 5 }
+    let grid_h = if small { 3.0 * 70.625 + 16.0 } else { tile_h }
+    let h = 233.5 + grid_h + 75.5
+    plate(mut v, x, from, w, h, Skin { bg: k.surface, line: k.line, radius: 8.0 })
+    let mid = x + w / 2.0
+    plate(mut v, mid - 40.0, from + 33.0, 80.0, 80.0, Skin { bg: k.accent, radius: 16.0, shadow: 8.0, drop: 4.0, shade: 0.12 })
+    if small { logo_badge(mut v, mid - 24.0, from + 49.0, 48.0) } else { logo_plain(mut v, mid - 24.0, from + 49.0, 48.0, k.accent) }
+    say(k, mut v, x, from + 127.0, w, "LifeSuvadi", ty(20.0, 28.0, NAME, k.ink).mid())
+    v.describe_heading()
+    say(k, mut v, x, from + 157.0, w, if m.native { "Versatile, offline-first journaling" } else { "Versatile, offline-first journaling for Linux" }, ty(12.0, 18.0, MED, k.text).mid())
+    let vt = ty(11.0, 16.5, MED, k.accent)
+    let vw = wide(k, mut v, "v${m.version}", vt)
+    let vx = mid - (vw + 34.0) / 2.0
+    plate(mut v, vx, from + 187.0, vw + 34.0, 26.5, Skin { bg: mix(k.surface, k.accent, 0.1), line: mix(k.surface, k.accent, 0.37), radius: 13.0 })
+    plate(mut v, vx + 11.0, from + 197.25, 6.0, 6.0, Skin { bg: k.accent, radius: 3.0 })
+    say(k, mut v, vx + 23.0, from + 192.0, 0.0, "v${m.version}", vt)
+    let tiles: [(Icon, str, str); 5] = [(I_SHIELD_CHECK, "Versatile", "Journal, notes & more"), (I_WIFI_OFF, "Offline-first", "Works without a network"), (I_SPARKLES, "Local AI", "Not in this version yet"), (I_MIC, "Voice & OCR", "Not in this version yet"), (I_CLOUD, "Encrypted Sync", "Not in this version yet")]
+    let gw = if small { w - 50.0 } else { 672.0 }
+    let tw = (gw - 8.0 * (cols - 1).to_f32()) / cols.to_f32()
+    let sub = ty(9.5, 11.875, MED, k.quiet)
+    for i in 0..5u64 {
+        let (tx, tye) = (mid - gw / 2.0 + (i % cols).to_f32() * (tw + 8.0), from + 233.5 + (i / cols).to_f32() * 78.625)
+        let th = if small { 70.625 } else { tile_h }
+        plate(mut v, tx, tye, tw, th, Skin { bg: k.editor, line: mix(k.surface, k.line, 0.6), radius: 6.0 })
+        pic(mut v, tx + (tw - 15.0) / 2.0, tye + 11.0, 15.0, tiles[i].0, k.accent)
+        say(k, mut v, tx, tye + 30.0, tw, tiles[i].1, ty(11.0, 13.75, MED, k.ink).mid())
+        let lines = lines_of(k, mut v, tiles[i].2, tw - 18.0, sub, 2)
+        for j in 0..lines.len() { say(k, mut v, tx, tye + 47.75 + j.to_f32() * 11.875, tw, lines[j], sub.mid()) }
+    }
+    let links: [(str, str, Icon); 3] = [("GitHub", "https://github.com/emeeran/life-suvadi", I_GITHUB), ("Report Issue", "https://github.com/emeeran/life-suvadi/issues", I_TRIANGLE_ALERT), ("License", "https://github.com/emeeran/life-suvadi/blob/main/LICENSE", I_SHIELD_CHECK)]
+    let lt = ty(11.0, 16.5, MED, k.text)
+    let widths: Vec<f32> = []
+    let all: f32 = 16.0
+    for l in links { let n = 44.0 + wide(k, mut v, l.0, lt); widths.push(n); all += n }
+    let lx = mid - all / 2.0
+    let ly = from + 233.5 + grid_h + 20.0
+    for i in 0..3u64 {
+        tap(mut v, "link-$i", links[i].0, lx, ly, widths[i], 30.5, Skin { bg: k.editor, line: k.line, hover: k.hover, radius: 6.0 }, .Visit(links[i].1.clone())) { mut v => pic(mut v, 13.0, 9.25, 12.0, links[i].2, lt.color); say(k, mut v, 31.0, 7.0, 0.0, links[i].0, lt) }
+        lx += widths[i] + 8.0
+    }
+    let y = head(k, mut v, x, from + h + gap, w, I_REFRESH_CW, "Updates", "Check for new LifeSuvadi releases", .None)
+    y = card(k, mut v, x, y, w, 11.0, 6.0, 0.0, [
+        .Row(Setting { name: "Check for updates weekly", note: "Quietly checks GitHub Releases once a week. Off by default.", control: .Switch(false, later("Checking for updates")) })
+        .Button("Check for updates", I_REFRESH_CW, 0.0, later("Checking for updates"))
+    ]) + gap
+    y = head(k, mut v, x, y, w, I_NEWSPAPER, "Release Notes", "What changed in this and recent versions", .None)
+    let lines = laid_news(k, mut v, w - 34.0)
+    plate(mut v, x, y, w, lines + 24.0, Skin { bg: k.surface, line: k.line, radius: 6.0 })
+    news(k, mut v, x + 17.0, y + 13.0, w - 34.0)
+    y + lines + 36.0
+}
+
+/// The newest section of CHANGELOG.md, as (kind, text): 0 a version, 1 a heading, 2 a point.
+const NEWS: [(u8, str); 10] = [
+    (0, "[0.31.1] — 2026-12-31")
+    (1, "Fixed")
+    (2, "^Check for updates works in the desktop app.^ The app blocked its own request\nto GitHub, so the check always said \"Offline\".")
+    (2, "^Web links open on Android.^ Tapping GitHub or any other web link in the phone\napp did nothing; it now opens in the phone's browser.")
+    (2, "^Web links open once on the desktop.^ Links in the About page opened two\nbrowser tabs.")
+    (2, "^Readable settings in dark mode.^ The cards and links on the About page and\nbuttons such as \"Check for updates\" had text that blended into the\nbackground, and dropdowns could show up blank white.")
+    (1, "Removed")
+    (2, "^\"Check for updates\" in the phone app.^ It never worked: the phone app does not\ncontact third parties. Use the GitHub link in About to look for new versions.")
+    (1, "Changed")
+    (2, "Links now point to the project's new address, github.com/emeeran/life-suvadi.")
+]
+
+fn laid_news(k: Kit, mut v: ui.View<Msg>, w: f32) -> f32 { news_at(k, mut v, 0.0, 0.0, w, false) }
+fn news(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32) { let _ = news_at(k, mut v, x, y, w, true) }
+
+fn news_at(k: Kit, mut v: ui.View<Msg>, x: f32, from: f32, w: f32, painted: bool) -> f32 {
+    let y = from
+    for n in NEWS {
+        let (what, text) = n
+        if what == 0 {
+            if painted { say(k, mut v, x, y, 0.0, text, ty(15.2, 22.8, SEMI, k.ink)); fill(mut v, x, y + 26.0, w, 1.0, k.line) }
+            y += 38.2
+        } else if what == 1 { if painted { say(k, mut v, x, y, 0.0, text, ty(12.48, 18.72, SEMI, k.ink)) }; y += 23.5 }
+        else {
+            let t = ty(12.0, 17.4, MED, k.text)
+            if painted { plate(mut v, x + 5.0, y + 7.0, 4.0, 4.0, Skin { bg: k.text, radius: 2.0 }) }
+            for l in text.split("\n") { y += rich(k, mut v, x + 17.6, y, w - 17.6, l, t, NONE, painted) }
+            y += 2.4
+        }
+    }
+    y - from
+}

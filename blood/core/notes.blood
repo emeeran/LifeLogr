@@ -2,7 +2,7 @@
 namespace lifelogr.core
 
 const NOTE_COLS: str = "n.id, n.folder_id, n.parent_note_id, n.title, n.body, n.is_pinned, n.color, n.is_encrypted, n.encrypted_at, n.sort_order, n.created_at, n.updated_at"
-const PAGE_COLS: str = "id, note_id, title, body, sort_order, color, created_at, updated_at"
+const PAGE_COLS: str = "id, note_id, title, body, sort_order, color, created_at, updated_at, '' AS version"
 
 @derive(sql.Row)
 struct NoteRow {
@@ -14,13 +14,15 @@ struct NoteRow {
 pub struct NotePage {
     pub id: i64, pub note_id: i64, pub title: Option<str>, pub body: str, pub sort_order: i64
     pub color: Option<str>, pub created_at: str, pub updated_at: str
+    /// Send back as `base_version`, as for entries.
+    pub version: str
 }
 
 @derive(std.Json)
 pub struct Note {
     pub id: i64, pub folder_id: Option<i64>, pub parent_note_id: Option<i64>, pub title: Option<str>, pub body: str
     pub is_pinned: bool, pub color: Option<str>, pub is_encrypted: bool, pub encrypted_at: Option<str>
-    pub tags: Vec<TagName>, pub pages: Vec<NotePage>, pub sort_order: i64, pub created_at: str, pub updated_at: str
+    pub tags: Vec<TagName>, pub pages: Vec<NotePage>, pub sort_order: i64, pub created_at: str, pub updated_at: str, pub version: str
 }
 
 @derive(std.Json)
@@ -46,7 +48,7 @@ fn note_tags(id: i64) -> Vec<TagName> needs { sql.Db } fails { sql.Error } {
 }
 
 fn page_out(p: NotePage) -> NotePage {
-    NotePage { id: p.id, note_id: p.note_id, title: p.title.clone(), body: p.body.clone(), sort_order: p.sort_order, color: p.color.clone(), created_at: iso(p.created_at), updated_at: iso(p.updated_at) }
+    NotePage { id: p.id, note_id: p.note_id, title: p.title.clone(), body: p.body.clone(), sort_order: p.sort_order, color: p.color.clone(), created_at: iso(p.created_at), updated_at: iso(p.updated_at), version: version_of([p.title.clone(), .Some(p.body.clone())]) }
 }
 
 fn note_row(id: i64) -> NoteRow needs { sql.Db } fails { Fault, sql.Error } {
@@ -75,6 +77,7 @@ pub fn note_get(id: i64) -> Note needs { sql.Db } fails { Fault, sql.Error } {
         id, folder_id: n.folder_id, parent_note_id: n.parent_note_id, title: n.title.clone(), body: n.body.clone()
         is_pinned: n.is_pinned, color: n.color.clone(), is_encrypted: n.is_encrypted, encrypted_at: iso_opt(n.encrypted_at)
         tags: note_tags(id)?, pages: move pages, sort_order: n.sort_order, created_at: iso(n.created_at), updated_at: iso(n.updated_at)
+        version: version_of([n.title.clone(), .Some(n.body.clone())])
     }
 }
 
@@ -142,6 +145,10 @@ fn sync_tags(tx: sql.Tx, id: i64, body: str) needs { sql.Db } fails { sql.Error 
 }
 
 pub fn note_create(p: std.json.Value) -> Note needs { sql.Db } fails { Fault, sql.Error } {
+    let key = arg_key(p)?
+    if key.is_some() {
+        if sql"SELECT id FROM notes WHERE uuid = $key".scalar_opt<i64>()? is .Some(id) { return note_update(id, p)? }
+    }
     let title = patch_str(p, "title", TITLE_MAX)?.opt()
     let body = patch_str(p, "body", BODY_MAX)?.opt() ?? ""
     let color = patch_str(p, "color", COLOR_MAX)?.opt()
@@ -151,7 +158,7 @@ pub fn note_create(p: std.json.Value) -> Note needs { sql.Db } fails { Fault, sq
     need_folder(folder)?
     need_parent(parent)?
     let made = sql.tx_write(|mut tx: sql.Tx| -> i64 {
-        let id = tx.returning_one<NewId>(sql"INSERT INTO notes (uuid, folder_id, parent_note_id, title, body, is_pinned, color) VALUES (lower(hex(randomblob(16))), $folder, $parent, $title, $body, $pinned, $color) RETURNING id")?.id
+        let id = tx.returning_one<NewId>(sql"INSERT INTO notes (uuid, folder_id, parent_note_id, title, body, is_pinned, color) VALUES (COALESCE($key, lower(hex(randomblob(16)))), $folder, $parent, $title, $body, $pinned, $color) RETURNING id")?.id
         // A nested note always lives in its parent's notebook.
         if parent.is_some() { let _ = tx.exec(sql"UPDATE notes SET folder_id = (SELECT folder_id FROM notes WHERE id = $parent) WHERE id = $id")? }
         sync_tags(tx, id, body)?
@@ -172,6 +179,8 @@ pub fn note_update(id: i64, p: std.json.Value) -> Note needs { sql.Db } fails { 
     let no_parent = opt_bool(p, "clear_parent_note")? ?? false
     let pinned = opt_bool(p, "is_pinned")?
     let old = note_row(id)?
+    if old.is_encrypted && body != Patch.Absent { fail conflict("Unlock this note before editing it.") }
+    check_version(p, note_get(id)?.version)?
     need_folder(folder)?
     need_parent(parent)?
     let up = parent
@@ -186,7 +195,7 @@ pub fn note_update(id: i64, p: std.json.Value) -> Note needs { sql.Db } fails { 
         if title != Patch.Absent { let v = title.opt(); let _ = tx.exec(sql"UPDATE notes SET title = $v WHERE id = $id")? }
         if body is .Value(b) {
             let _ = tx.exec(sql"UPDATE notes SET body = $b WHERE id = $id")?
-            if !old.is_encrypted { sync_tags(tx, id, b)? }
+            sync_tags(tx, id, b)?
         }
         if color != Patch.Absent { let v = color.opt(); let _ = tx.exec(sql"UPDATE notes SET color = $v WHERE id = $id")? }
         if no_folder { let _ = tx.exec(sql"UPDATE notes SET folder_id = NULL WHERE id = $id")? }
@@ -221,6 +230,24 @@ pub fn note_restore(id: i64) -> Note needs { sql.Db } fails { Fault, sql.Error }
         enqueue(tx, "notes", id, "update", "flags", base, "{\"is_deleted\":0}")?
     })?
     note_get(id)?
+}
+
+pub fn notes_trash(offset: i64, limit: i64) -> NoteList needs { sql.Db } fails { Fault, sql.Error } {
+    check_window(offset, limit, 200)?
+    let total = sql"SELECT COUNT(*) FROM notes WHERE is_deleted = 1".scalar<i64>()?
+    let rows = sql"SELECT ${sql.frag(NOTE_COLS)} FROM notes n WHERE n.is_deleted = 1 ORDER BY n.deleted_at DESC, n.id DESC LIMIT $limit OFFSET $offset".query_as<NoteRow>()?
+    NoteList { items: note_items(rows)?, total, offset, limit }
+}
+
+pub fn note_purge(id: i64) needs { sql.Db } fails { Fault, sql.Error } {
+    if sql"SELECT COUNT(*) FROM notes WHERE id = $id AND is_deleted = 1".scalar<i64>()? == 0 { fail missing("Note not found in trash") }
+    let _ = sql"DELETE FROM notes WHERE id = $id".exec()?
+}
+
+pub fn notes_trash_empty() -> Purged needs { sql.Db } fails { sql.Error } {
+    let n = sql"SELECT COUNT(*) FROM notes WHERE is_deleted = 1".scalar<i64>()?
+    let _ = sql"DELETE FROM notes WHERE is_deleted = 1".exec()?
+    Purged { purged: n }
 }
 
 pub fn note_pin(id: i64, p: std.json.Value) -> Note needs { sql.Db } fails { Fault, sql.Error } {
@@ -323,7 +350,7 @@ pub fn page_update(note: i64, id: i64, p: std.json.Value) -> NotePage needs { sq
     if body == Patch.Null { fail invalid("body must be a string") }
     let order = opt_i64(p, "sort_order")?
     if note_row(note)?.is_encrypted && body != Patch.Absent { fail conflict("Unlock the note before editing its pages.") }
-    let _ = page_get(note, id)?
+    check_version(p, page_get(note, id)?.version)?
     sql.tx_write(|mut tx: sql.Tx| -> () {
         if title != Patch.Absent { let v = title.opt(); let _ = tx.exec(sql"UPDATE note_pages SET title = $v WHERE id = $id")? }
         if body is .Value(b) { let _ = tx.exec(sql"UPDATE note_pages SET body = $b WHERE id = $id")? }

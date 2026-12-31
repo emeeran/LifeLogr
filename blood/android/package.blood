@@ -5,7 +5,10 @@ Package {
     version: "0.30.0"
     deps: [
         Dep { name: "lifelogr.core", caps: [.Clock] }
+        Dep { name: "lifelogr.store", caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "lifelogr.view", caps: [] }
+        Dep { name: "crypto", source: .Blood }
+        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.android", source: .Blood, allow_ffi: true }
         Dep { name: "ui.doc", source: .Blood }
@@ -14,10 +17,11 @@ Package {
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
     ffi: Ffi {
-        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "blood_android_editor", "JNI_OnLoad", "blood_android_register_view"]
+        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "blood_android_editor", "JNI_OnLoad", "blood_android_register_view", "lifelogr_bridge_load", "lifelogr_bridge_ask", "lifelogr_bridge_dark"]
         common: Link {
             c_sources: [
                 "translation.c"
+                "bridge.c"
                 "host/android/host/native_activity.c"
                 "host/android/host/vulkan_android.c"
                 "host/android/host/vulkan_text_android.c"

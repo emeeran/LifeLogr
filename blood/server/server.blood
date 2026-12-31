@@ -24,8 +24,8 @@ fn refuse(f: lifelogr.core.Fault) -> http.Response {
     http.Response.text(f.status, std.json.encode<lifelogr.core.Fault>(f)).with_content_type("application/json")
 }
 
-fn reply(command: str, args: str, status: u16) -> http.Response needs { sql.Db } {
-    let out = lifelogr.core.dispatch(command, args) catch { f => return refuse(f) }
+fn reply(dir: str, command: str, args: str, status: u16) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto } {
+    let out = lifelogr.store.run(dir, command, args) catch { f => return refuse(f) }
     if status == 204 { return http.Response.no_content() }
     http.Response.text(status, move out).with_content_type("application/json")
 }
@@ -87,6 +87,22 @@ fn routes() -> Vec<Route> {
         Route { method: .Get, path: "/api/v1/drafts", command: "drafts_get" }
         Route { method: .Put, path: "/api/v1/drafts", command: "drafts_save", body: true }
         Route { method: .Get, path: "/api/v1/search", command: "search_all", page: true, q: true, texts: [("mode", "mode")] }
+        Route { method: .Get, path: "/api/v1/settings", command: "settings_get" }
+        Route { method: .Patch, path: "/api/v1/settings", command: "settings_set", body: true }
+        Route { method: .Post, path: "/api/v1/import", command: "import_journal", body: true }
+        Route { method: .Post, path: "$E/{id}/lock", command: "entries_lock", ids: ["id"], body: true }
+        Route { method: .Post, path: "$E/{id}/unlock", command: "entries_unlock", ids: ["id"], body: true }
+        Route { method: .Post, path: "$E/{id}/read", command: "entries_read", ids: ["id"], body: true }
+        Route { method: .Get, path: "$E/{id}/files", command: "entries_files", ids: ["id"] }
+        Route { method: .Delete, path: "$E/files/{id}", command: "entries_file_delete", status: 204, ids: ["id"] }
+        Route { method: .Post, path: "$N/{id}/lock", command: "notes_lock", ids: ["id"], body: true }
+        Route { method: .Post, path: "$N/{id}/unlock", command: "notes_unlock", ids: ["id"], body: true }
+        Route { method: .Post, path: "$N/{id}/read", command: "notes_read", ids: ["id"], body: true }
+        Route { method: .Get, path: "$N/{id}/files", command: "notes_files", ids: ["id"] }
+        Route { method: .Delete, path: "$N/files/{id}", command: "notes_file_delete", status: 204, ids: ["id"] }
+        Route { method: .Get, path: "$N/trash", command: "notes_trash", page: true }
+        Route { method: .Delete, path: "$N/trash", command: "notes_trash_empty" }
+        Route { method: .Delete, path: "$N/{id}/purge", command: "notes_purge", status: 204, ids: ["id"] }
         Route { method: .Get, path: "$E/{id}", command: "entries_get", ids: ["id"] }
         Route { method: .Patch, path: "$E/{id}", command: "entries_update", ids: ["id"], body: true }
         Route { method: .Delete, path: "$E/{id}", command: "entries_delete", status: 204, ids: ["id"] }
@@ -99,6 +115,8 @@ fn routes() -> Vec<Route> {
         Route { method: .Delete, path: "$T/{id}", command: "tags_delete", status: 204, ids: ["id"] }
         Route { method: .Get, path: "/api/v1/templates", command: "templates_list" }
         Route { method: .Post, path: "/api/v1/templates", command: "templates_create", status: 201, body: true }
+        Route { method: .Delete, path: "/api/v1/templates/{id}", command: "templates_delete", status: 204, ids: ["id"] }
+        Route { method: .Get, path: "/api/v1/media", command: "media_all", page: true }
         Route { method: .Get, path: N, command: "notes_list", page: true, ints: [("folder_id", "folderId")], pinned: true }
         Route { method: .Post, path: N, command: "notes_create", status: 201, body: true }
         Route { method: .Get, path: "$N/search", command: "notes_search", page: true, q: true }
@@ -151,14 +169,46 @@ fn args_of(r: Route, req: http.Request) -> str fails { lifelogr.core.Fault } {
 }
 
 const PAGE: u32 = 1000
+const FILE_GET: u32 = 1100
+const FILE_PUT: u32 = 1200
 
-pub layer Site(move assets: Vec<Asset>): http.App needs { sql.Db } {
+/// Pictures open in the page. Everything else is only ever downloaded, so an attached web page or
+/// drawing cannot run as part of this site.
+fn send_file(dir: str, note: bool, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs } {
+    let id = parse(req.param(0) ?? "") ?? 0
+    let (row, bytes) = lifelogr.store.file_read(dir, note, id) catch { f => return refuse(f) }
+    let shown = lifelogr.store.picture_type(bytes)
+    let plain = if row.media_type == "audio" || row.media_type == "video" || row.filename.ends_with(".pdf") { std.mime.from_path(row.storage_path) ?? "" } else { "" }
+    let safe = plain.starts_with("audio/") || plain.starts_with("video/") || plain == "application/pdf"
+    let mime = if shown is .Some(m) { m } else if safe { plain } else { "application/octet-stream" }
+    let name = ""
+    std.url.encode_component(mut name, row.filename)
+    http.Response.bytes(200, move bytes)
+        .with_content_type(mime)
+        .with_header("Content-Disposition", "${if shown.is_some() || safe { "inline" } else { "attachment" }}; filename*=UTF-8''$name")
+        .with_header("Content-Security-Policy", "sandbox; default-src 'none'")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Cache-Control", "private, max-age=86400")
+}
+
+fn take_file(dir: str, note: bool, req: http.Request) -> http.Response needs { sql.Db, std.sys.Fs, std.sys.Random } {
+    let id = parse(req.param(0) ?? "") ?? 0
+    let out = lifelogr.store.file_add(dir, note, id, query(req, "name") ?? "file", req.body_bytes().to_vec()) catch { f => return refuse(f) }
+    http.Response.text(201, move out).with_content_type("application/json")
+}
+
+pub layer Site(move assets: Vec<Asset>, dir: str): http.App needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let all = lifelogr.server.routes()
         for i in 0..all.len() {
             let cap: Option<u64> = if all[i].body || all[i].merge { .Some(MAX_BODY) } else { .None }
             b.add(all[i].method, all[i].path, i.to_u32(), http.RoutePolicy { max_body: cap })?
         }
+        let upload: Option<u64> = .Some(lifelogr.core.FILE_MAX)
+        b.add(.Get, "$E/files/{id}", FILE_GET)?
+        b.add(.Get, "$N/files/{id}", FILE_GET + 1)?
+        b.add(.Post, "$E/{id}/files", FILE_PUT, http.RoutePolicy { max_body: upload })?
+        b.add(.Post, "$N/{id}/files", FILE_PUT + 1, http.RoutePolicy { max_body: upload })?
         b.add(.Get, "/", PAGE)?
         b.add(.Get, "/{file}", PAGE + 1)?
     }
@@ -169,6 +219,8 @@ pub layer Site(move assets: Vec<Asset>): http.App needs { sql.Db } {
         }
         if http.unmatched_response(req) is .Some(answer) { return answer }
         let id = req.route_id()
+        if id >= FILE_PUT { return take_file(dir, id == FILE_PUT + 1, req) }
+        if id >= FILE_GET { return send_file(dir, id == FILE_GET + 1, req) }
         if id >= PAGE {
             let want = if id == PAGE { "index.html" } else { req.param(0) ?? "" }
             for a in assets {
@@ -184,13 +236,14 @@ pub layer Site(move assets: Vec<Asset>): http.App needs { sql.Db } {
         let all = lifelogr.server.routes()
         let r = all[id.to_u64()]
         let args = args_of(r, req) catch { f => return refuse(f) }
-        reply(r.command, args, r.status)
+        reply(dir, r.command, args, r.status)
     }
 }
 
 fn mime_of(name: str) -> str {
     if name.ends_with(".html") { "text/html; charset=utf-8" }
     else if name.ends_with(".js") { "text/javascript" }
+    else if name.ends_with(".jpg") { "image/jpeg" }
     else if name.ends_with(".wasm") { "application/wasm" }
     else if name.ends_with(".css") { "text/css" }
     else { "application/octet-stream" }
@@ -201,7 +254,7 @@ fn load_assets(dir: str) -> Vec<Asset> needs { std.sys.Fs } fails { std.sys.IoEr
     let out: Vec<Asset> = []
     if !std.sys.Fs.exists(dir)? { return out }
     for e in std.sys.Fs.list(dir)? {
-        let known = e.name.ends_with(".html") || e.name.ends_with(".js") || e.name.ends_with(".wasm") || e.name.ends_with(".css") || e.name.ends_with(".wgsl")
+        let known = e.name.ends_with(".html") || e.name.ends_with(".jpg") || e.name.ends_with(".js") || e.name.ends_with(".wasm") || e.name.ends_with(".css") || e.name.ends_with(".wgsl")
         if known { out.push(Asset { path: e.name.clone(), mime: mime_of(e.name), bytes: std.sys.Fs.read(std.path.join(dir, e.name))? }) }
     }
     out
@@ -221,7 +274,7 @@ pub fn main() -> u8 {
             let assets = load_assets(web)?
             provide { sql.sqlite.Open("$data/lifelogr.db", .{}) } {
                 lifelogr.core.open_store()?
-                provide { Site(move assets) } {
+                provide { crypto.awslc.Sys, crypto.awslc.Live, Site(move assets, data) } {
                     std.sys.Stdio.eprintln("LifeSuvadi (Blood) on http://127.0.0.1:$port  data: $data")
                     http.serve(port.to_u16())?
                 }

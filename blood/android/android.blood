@@ -1,11 +1,47 @@
 /// Android exports over `ui.android`. One render thread calls all of these, so nothing here locks.
 namespace lifelogr.android
 
-/// Activity events: the private data folder, then the local date (again on each resume).
+/// Activity events: the private data folder, the local date (again on each resume), a picked file,
+/// a decoded picture, the system's dark mode, and leaving the app.
 const EV_DATA_DIR: i32 = 1
 const EV_TODAY: i32 = 2
+const EV_PICKED: i32 = 3
+const EV_PICTURE: i32 = 4
+const EV_DARK: i32 = 5
+const EV_LEAVING: i32 = 6
+const EV_LATER: i32 = 7
+const EV_ZONE: i32 = 8
 
-extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view" }
+/// What MainActivity.ask can be asked for.
+const ASK_FILE: i32 = 1
+const ASK_JOURNAL: i32 = 2
+const ASK_OPEN: i32 = 3
+const ASK_PICTURE: i32 = 4
+const ASK_BARS: i32 = 5
+const ASK_LATER: i32 = 6
+/// Answered with EV_LATER "idle" once nothing has been typed for a moment.
+const ASK_IDLE: i32 = 7
+/// Writes a line to the phone's log.
+const ASK_LOG: i32 = 8
+/// A web page, opened in the phone's browser.
+const ASK_LINK: i32 = 9
+/// A whole picture, not cut square. An empty path is the dedication picture inside the app.
+const ASK_WHOLE: i32 = 10
+/// No picture arrives with a longer side than this.
+const SIDE_MOST: u64 = 1280
+/// How many small pictures stay in memory once their page is gone.
+const KEPT: u64 = 60
+
+extern service Bridge {
+    fn register(vm: u64) -> i32 = "blood_android_register_view"
+    fn load(vm: u64) -> i32 = "lifelogr_bridge_load"
+    fn ask(what: i32, tag: u64, text: [u8]) = "lifelogr_bridge_ask"
+    fn dark() -> i32 = "lifelogr_bridge_dark"
+}
+
+/// A file being picked, and the item it is for.
+@derive(Copy)
+struct Waiting { tag: u64, note: bool, id: i64 }
 
 struct State {
     model: lifelogr.view.Model
@@ -14,19 +50,29 @@ struct State {
     ready: bool = false
     /// The last drawn frame left room for the platform editor. Asking for it sooner draws text twice.
     typing: bool = false
+    waiting: Vec<Waiting> = []
+    /// The picked backup, deleted once it has been imported.
+    backup: str = ""
+    /// An import waits here until the message about it has been drawn.
+    import: Option<lifelogr.view.Request> = .None
+    /// Pictures already asked for, by slot, and the page they were for.
+    asked: Vec<u32> = []
+    page: str = ""
+    bars_dark: bool = false
 }
 
 @export("JNI_OnLoad")
 pub fn load(vm: u64, reserved: u64) -> i32 needs { Bridge } {
     let _ = reserved
+    if Bridge.load(vm) == 0 { return 0 }
     Bridge.register(vm)
 }
 
 @export("blood_android_open")
-pub fn open(snapshot: [u8]) -> u64 {
+pub fn open(snapshot: [u8]) -> u64 needs { Bridge } {
     let _ = snapshot
     std.hot.box_new<State>(State {
-        model: lifelogr.view.Model { native: true }
+        model: lifelogr.view.Model { native: true, system_dark: Bridge.dark() == 1 }
         surface: ui.android.Surface.new<lifelogr.view.Msg>(256, .Light)
     })
 }
@@ -45,7 +91,7 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 fn focused_slot(s: State) -> Option<lifelogr.view.Slot> {
     let id = s.surface.inner.window.focused()
     if id.is_none() { return .None }
-    for slot in [lifelogr.view.Slot.Search, lifelogr.view.Slot.Title, lifelogr.view.Slot.Mood, lifelogr.view.Slot.Body] {
+    for slot in [lifelogr.view.Slot.Search, lifelogr.view.Slot.Title, lifelogr.view.Slot.Find, lifelogr.view.Slot.Tag, lifelogr.view.Slot.Date, lifelogr.view.Slot.DayNo, lifelogr.view.Slot.Body, lifelogr.view.Slot.Prompt] {
         if slot.id() == id { return .Some(slot) }
     }
     .None
@@ -53,10 +99,11 @@ fn focused_slot(s: State) -> Option<lifelogr.view.Slot> {
 
 fn editor_for(m: lifelogr.view.Model, slot: lifelogr.view.Slot) -> ui.android.Editor {
     let body = slot is .Body
+    let (size, line_height, face) = lifelogr.view.slot_font(m, slot)
     ui.android.Editor {
-        value: lifelogr.view.value_of(m, slot), selection: m.caret, revision: m.body_rev, rgb: 0x09090B
-        keyboard: if body { .Message } else { .Text }, action: if body { .Newline } else { .Done }
-        caret_rgb: .Some(0x4F46E5), line_height: if body { lifelogr.view.LINE } else { 22.0 }, max_height: 100_000.0, follow_caret: body
+        value: lifelogr.view.value_of(m, slot), selection: m.caret, revision: m.body_rev, rgb: lifelogr.view.text_rgb(m)
+        keyboard: if body { .Message } else if slot is .Prompt && lifelogr.view.secret(m) { .Password } else { .Text }, action: if body { .Newline } else { .Done }
+        caret_rgb: .Some(lifelogr.view.caret_rgb(m)), size, line_height, face, placeholder: lifelogr.view.slot_hint(m, slot), hint_rgb: if lifelogr.view.dark(m) { 0x87878A } else { 0x787879 }, max_height: 100_000.0, follow_caret: body
     }
 }
 
@@ -69,46 +116,222 @@ pub fn editor(handle: u64, mut out: [u8]) -> u64 {
     editor_for(s.model, slot).write(s.surface, slot.id(), mut out[0u64..n])
 }
 
+fn faulted(why: str) -> str { "{\"detail\":${std.json.encode<str>(why)}}" }
+
+fn number(v: std.json.Value, key: str) -> i64 { if v.get_view(key) is .Some(x) { x.as_i64() ?? 0 } else { 0 } }
+fn switched(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+fn refused() -> lifelogr.core.Fault { lifelogr.core.Fault { status: 500, detail: "Your journal on this phone could not be read or changed." } }
+
+fn attached(note: bool, id: i64) -> lifelogr.core.Attached needs { sql.Db } fails { lifelogr.core.Fault } {
+    lifelogr.core.file_get(note, id) catch { lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }, _ => fail refused() }
+}
+
+/// Attaches a picked file.
+fn keep(dir: str, w: Waiting, name: str, bytes: Vec<u8>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { lifelogr.core.Fault } {
+    try {
+        provide { sql.sqlite.Open("$dir/lifelogr.db", .{ trusted: true }) } { lifelogr.store.file_add(dir, w.note, w.id, name, bytes)? }
+    } catch { lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }, _ => fail refused() }
+}
+
+/// A picture to fetch, and where on the page it goes.
+@derive(Copy)
+struct Wanted { slot: u32, note: bool, id: i64, whole: bool = false }
+
+/// Asks the phone for a small copy of each picture.
+fn show(dir: str, want: Vec<Wanted>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Bridge } fails { lifelogr.core.Fault } {
+    try {
+        provide { sql.sqlite.Open("$dir/lifelogr.db", .{ trusted: true }) } {
+            for w in want {
+                if lifelogr.store.file_path(dir, attached(w.note, w.id)?.storage_path) is .Some(path) { Bridge.ask(if w.whole { ASK_WHOLE } else { ASK_PICTURE }, w.slot.to_u64(), path) }
+            }
+        }
+    } catch { lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }, _ => fail refused() }
+}
+
+/// Work only the phone can do. `.None` means the answer comes later, as an event.
+fn local(mut s: State, q: lifelogr.view.Request) -> Option<(bool, str)> needs { sql.Db, std.sys.Fs, Bridge } {
+    let v = std.json.Value.parse(q.args) catch { std.json.Bad => return .Some((false, faulted("That could not be read."))) }
+    let (note, id) = (switched(v, "note"), number(v, "id"))
+    if q.command == "app_pick_journal" { Bridge.ask(ASK_JOURNAL, q.tag, []); return .None }
+    if q.command == "app_open_link" {
+        let url = if v.get_view("url") is .Some(x) { (x.as_str() ?? "").clone() } else { "" }
+        if !url.starts_with("https://") { return .Some((false, faulted("That link cannot be opened."))) }
+        Bridge.ask(ASK_LINK, q.tag, url)
+        return .Some((true, "null"))
+    }
+    if q.command == "app_pick_file" {
+        s.waiting.push(Waiting { tag: q.tag, note, id })
+        Bridge.ask(ASK_FILE, q.tag, [])
+        return .None
+    }
+    let row = attached(note, id) catch { lifelogr.core.Fault { detail, .. } => return .Some((false, faulted(detail))) }
+    let .Some(path) = lifelogr.store.file_path(s.dir, row.storage_path) else { return .Some((false, faulted("That file cannot be opened."))) }
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return .Some((false, faulted("The file itself is missing from this phone."))) }
+    Bridge.ask(ASK_OPEN, q.tag, path)
+    .Some((true, "null"))
+}
+
 /// Runs everything the UI asked for. The database is open only while there is work.
-fn drain(mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn drain(mut s: State) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto, Bridge } {
     if s.dir.is_empty() || s.model.outbox.is_empty() { return }
     let queue = std.mem.take(mut s.model.outbox)
     let answers: Vec<(u64, bool, str)> = []
+    let later: Vec<u64> = []
     try {
         provide { sql.sqlite.Open("${s.dir}/lifelogr.db", .{ trusted: true }) } {
             if !s.ready { lifelogr.core.open_store()?; s.ready = true }
             for q in queue {
-                let answer = try { (q.tag, true, lifelogr.core.dispatch(q.command, q.args)?) } catch { f => (q.tag, false, std.json.encode<lifelogr.core.Fault>(f)) }
+                if q.command.starts_with("app_") {
+                    if local(mut s, q) is .Some(a) { answers.push((q.tag, a.0, a.1.clone())) } else { later.push(q.tag) }
+                    continue
+                }
+                let answer = try { (q.tag, true, lifelogr.store.run(s.dir, q.command, q.args)?) } catch { f => (q.tag, false, std.json.encode<lifelogr.core.Fault>(f)) }
                 answers.push(move answer)
+                if q.command == "import_journal" { forget(s.backup); s.backup = "" }
             }
         }
     } catch {
         f => for q in queue {
-            let seen = false
+            let seen = later.contains(q.tag)
             for a in answers { if a.0 == q.tag { seen = true } }
-            if !seen { answers.push((q.tag, false, "{\"detail\":${std.json.encode<str>("Could not open your journal on this phone: $f")}}")) }
+            if !seen { answers.push((q.tag, false, faulted("Could not open your journal on this phone: $f"))) }
         }
     }
     for a in answers { lifelogr.view.reply(mut s.model, a.0, a.1, a.2) }
     s.surface.inner.window.invalidate()
 }
 
+/// Deletes a copy the picker made. One left behind sits in the cache, which Android clears.
+fn forget(path: str) needs { std.sys.Fs, Bridge } {
+    if !path.is_empty() { std.sys.Fs.remove(path) catch { f => Bridge.ask(ASK_LOG, 0, "could not delete the picked copy: $f") } }
+}
+
+/// The picker's answer: a private copy of the file, then its name. Both are empty when cancelled.
+fn picked(mut s: State, text: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Bridge } {
+    let parts = text.split("\n")
+    if parts.len() < 4 { return }
+    let tag = (std.num.parse_i64(parts[0]) catch { std.Malformed => 0, std.Overflow => 0 }).to_u64()
+    let (path, name, why) = (parts[1].clone(), parts[2].clone(), parts[3].clone())
+    let at = s.waiting.find_index({ w => w.tag == tag })
+    if !why.is_empty() { lifelogr.view.reply(mut s.model, tag, false, faulted(why)) }
+    else if at is .Some(i) {
+        let w = s.waiting[i]
+        if path.is_empty() { lifelogr.view.reply(mut s.model, tag, true, "null") }
+        else {
+            let answer = try {
+                (true, keep(s.dir, w, name, std.sys.Fs.read(path)?)?)
+            } catch {
+                lifelogr.core.Fault { status, detail } => (false, std.json.encode<lifelogr.core.Fault>(lifelogr.core.Fault { status, detail }))
+                std.sys.IoError { .. } => (false, faulted("That file could not be saved. The phone may be full."))
+            }
+            forget(path)
+            lifelogr.view.reply(mut s.model, tag, answer.0, answer.1)
+        }
+    } else {
+        s.backup = path.clone()
+        lifelogr.view.reply(mut s.model, tag, true, std.json.encode<str>(path))
+    }
+    s.waiting.retain({ w => w.tag != tag })
+}
+
+fn slot_of(id: i64, note: bool) -> u32 { lifelogr.view.FILE_SLOT + id.to_u32() * 2 + if note { 1 } else { 0 } }
+
+/// Lets go of the pictures `drop` picks.
+fn release(mut s: State, handle: u64, drop: |u32| -> bool) needs { ui.WindowHost } {
+    let kept: Vec<u32> = []
+    for slot in s.asked {
+        if !drop(slot) { kept.push(slot); continue }
+        if s.model.pictures.lookup(slot) is .Some(pic) { let _ = ui.WindowHost.release_image(handle, pic.raw.to_u64()) }
+        let _ = s.model.pictures.remove(slot)
+    }
+    s.asked = move kept
+}
+
+/// Asks for a copy of each picture the page shows. Those of earlier pages go once there are many.
+fn pictures(mut s: State, handle: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ui.WindowHost, Bridge } {
+    let want: Vec<Wanted> = []
+    let page = "list"
+    if s.model.draft is .Some(d) {
+        page = "${d.note} ${d.id}"
+        for f in d.files { if f.kind == "image" || lifelogr.view.is_picture(f.name) { want.push(Wanted { slot: slot_of(f.id, d.note), note: d.note, id: f.id }) } }
+    } else if s.model.place is .Media {
+        page = "media"
+        for f in s.model.media { if f.kind == "image" { want.push(Wanted { slot: slot_of(f.id, false), note: false, id: f.id }) } }
+    } else if !(s.model.place is .Notes) {
+        let covers: Vec<i64> = []
+        for r in s.model.rows { covers.push(r.cover) }
+        for r in s.model.days { covers.push(r.cover) }
+        for r in s.model.memories { covers.push(r.cover) }
+        for id in covers { if id != 0 {
+            want.push(Wanted { slot: lifelogr.view.CARD_SLOT + slot_of(id, false), note: false, id })
+            if s.model.place is .Journal { want.push(Wanted { slot: lifelogr.view.CIRCLE_SLOT + slot_of(id, false), note: false, id }) }
+        } }
+    }
+    let big: u32 = 0
+    if s.model.menu is .Some(.Picture(id)) {
+        let note = s.model.draft is .Some(d) && d.note
+        big = lifelogr.view.LARGE_SLOT + slot_of(id, note)
+        want.push(Wanted { slot: big, note, id, whole: true })
+    }
+    // One large picture at a time.
+    release(mut s, handle, { slot => slot >= lifelogr.view.LARGE_SLOT && slot != big })
+    if page != s.page {
+        s.page = page
+        if s.asked.len() > KEPT { release(mut s, handle, { slot => slot < lifelogr.view.LARGE_SLOT }) }
+    }
+    if s.model.place is .Settings && s.model.tab is .Dedication && !s.asked.contains(lifelogr.view.TRIBUTE_SLOT) {
+        s.asked.push(lifelogr.view.TRIBUTE_SLOT)
+        Bridge.ask(ASK_WHOLE, lifelogr.view.TRIBUTE_SLOT.to_u64(), [])
+    }
+    want.retain({ w => !s.asked.contains(w.slot) })
+    if want.is_empty() { return }
+    let fresh: Vec<Wanted> = []
+    for w in want { if s.asked.len() < KEPT * 4 && !s.asked.contains(w.slot) { s.asked.push(w.slot); fresh.push(w) } }
+    show(s.dir, fresh) catch { lifelogr.core.Fault { detail, .. } => Bridge.ask(ASK_LOG, 0, "could not look up pictures: $detail") }
+}
+
 @export("blood_android_event")
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce: bool, text: [u8]) -> u32 {
     let _ = reduce
-    provide { ui.WindowHost, ui.AndroidViewHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+    provide { ui.WindowHost, ui.AndroidViewHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, Bridge, crypto.awslc.Sys, crypto.awslc.Live } {
         handle_event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, text)
     }
 }
 
-fn handle_event(handle: u64, ev: ui.engine.HostEvent, text: [u8]) -> u32 needs { ui.WindowHost, ui.AndroidViewHost, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn handle_event(handle: u64, ev: ui.engine.HostEvent, text: [u8]) -> u32 needs { ui.WindowHost, ui.AndroidViewHost, std.sys.Fs, std.sys.Clock, std.sys.Random, crypto.Crypto, Bridge } {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let kind = ev.kind
+    let now = false
     if kind == ui.android.EV_EXTERNAL {
-        let value = std.bytes.to_str(text) ?? ""
-        if ev.a == EV_DATA_DIR { s.dir = move value; lifelogr.view.refresh(mut s.model) }
-        else if ev.a == EV_TODAY { s.model.today = move value }
+        if ev.a == EV_PICTURE {
+            if text.len() > 4 {
+                let slot = std.bytes.load_u32_be(text, 0)
+                let (w, h) = if text.len() > 12 { (std.bytes.load_u32_be(text, 4).to_u64(), std.bytes.load_u32_be(text, 8).to_u64()) } else { (0u64, 0u64) }
+                let fits = w > 0 && h > 0 && w <= SIDE_MOST && h <= SIDE_MOST && text.len() == 12 + w * h * 4
+                if s.asked.contains(slot) && fits {
+                    let raw = ui.WindowHost.image(handle, 0, text[12..text.len()], w, h)
+                    if raw != 0 { s.model.pictures.insert(slot, ui.ImageId { raw: raw.to_u32() }) }
+                    if raw != 0 && slot >= lifelogr.view.LARGE_SLOT { s.model.large_w = w.to_f32(); s.model.large_h = h.to_f32() }
+                }
+            }
+        } else {
+            let value = std.bytes.to_str(text) ?? ""
+            if ev.a == EV_DATA_DIR {
+                s.dir = move value
+                let digits = "000000000000000000000000${std.sys.Clock.now()}"
+                s.model.seed = try { std.enc.hex_str(std.sys.Random.bytes(12)?) } catch { std.os.Errno { .. } => digits[digits.len() - 24..digits.len()].clone() }
+                lifelogr.view.start(mut s.model)
+            }
+            else if ev.a == EV_ZONE { s.model.zone = std.num.parse_i64(value) catch { std.Malformed => 0, std.Overflow => 0 } }
+            else if ev.a == EV_TODAY { s.model.today = move value }
+            else if ev.a == EV_DARK { s.model.system_dark = value == "1" }
+            else if ev.a == EV_LEAVING { lifelogr.view.idle(mut s.model, true) }
+            else if ev.a == EV_LATER { if value == "idle" { lifelogr.view.idle(mut s.model, false) } else { now = true } }
+            else if ev.a == EV_PICKED { picked(mut s, value) }
+        }
+        s.surface.inner.window.invalidate()
     } else if kind == ui.android.EV_EDGES {
         if ui.android.Edges.decode(text) is .Some(e) {
             let i = e.combined()
@@ -121,6 +344,7 @@ fn handle_event(handle: u64, ev: ui.engine.HostEvent, text: [u8]) -> u32 needs {
             if e.receive(slot.id(), ev, text) {
                 s.model.caret = e.selection
                 lifelogr.view.typed(mut s.model, slot, e.value)
+                Bridge.ask(ASK_IDLE, 0, [])
                 s.surface.inner.window.invalidate()
             }
         }
@@ -138,8 +362,20 @@ fn handle_event(handle: u64, ev: ui.engine.HostEvent, text: [u8]) -> u32 needs {
             s.model.caret = ui.doc.Selection { anchor: end, caret: end }
         }
     }
-    drain(mut s)
+    // An answer can ask for more, such as the list after a save.
+    if s.model.outbox.find_index({ q => q.command == "import_journal" }) is .Some(i) {
+        s.import = .Some(s.model.outbox[i].clone())
+        s.model.outbox.retain({ q => q.command != "import_journal" })
+        Bridge.ask(ASK_LATER, 0, [])
+    }
+    if now { if std.mem.take(mut s.import) is .Some(q) { s.model.outbox.push(q) } }
+    for _i in 0..4u64 { drain(mut s) }
+    pictures(mut s, handle)
+    let dark = lifelogr.view.dark(s.model)
+    // White signs over the green head too.
+    let light = dark || lifelogr.view.green_top(s.model)
+    if light != s.bars_dark { s.bars_dark = light; Bridge.ask(ASK_BARS, if light { 1 } else { 0 }, []) }
     let typing: u32 = if s.typing && focused_slot(s).is_some() { 1 } else { 0 }
-    let back: u32 = if s.model.draft.is_some() || s.model.trash { ui.android.REQ_BACK } else { 0 }
+    let back: u32 = if lifelogr.view.can_go_up(s.model) { ui.android.REQ_BACK } else { 0 }
     s.surface.view_requests(handle, typing, false) | back
 }

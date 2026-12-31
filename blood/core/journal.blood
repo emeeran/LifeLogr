@@ -56,16 +56,16 @@ fn patch_coord(p: std.json.Value, key: str, max: f64) -> Option<Option<f64>> fai
 }
 
 @derive(sql.Row)
-struct DayRow { id: i64, entry_date: str, title: Option<str>, mood: Option<str>, is_encrypted: bool, words: i64 }
+struct DayRow { id: i64, entry_date: str, title: Option<str>, mood: Option<str>, is_encrypted: bool, words: i64, text: str }
 
 @derive(std.Json)
-pub struct DayEntry { pub id: i64, pub entry_date: str, pub title: Option<str>, pub mood: Option<str>, pub is_encrypted: bool, pub word_count: i64, pub tags: Vec<TagBrief> }
+pub struct DayEntry { pub id: i64, pub entry_date: str, pub title: Option<str>, pub mood: Option<str>, pub is_encrypted: bool, pub word_count: i64, pub tags: Vec<TagBrief>, pub body_snippet: str, pub media_count: i64, pub has_recording: bool, pub cover_id: Option<i64> }
 
-const DAY_COLS: str = "id, entry_date, title, mood, is_encrypted, CASE WHEN is_encrypted THEN 0 ELSE COALESCE(word_count, 0) END AS words"
+const DAY_COLS: str = "id, entry_date, title, mood, is_encrypted, CASE WHEN is_encrypted THEN 0 ELSE COALESCE(word_count, 0) END AS words, CASE WHEN is_encrypted THEN '' ELSE substr(body, 1, 200) END AS text"
 
 fn day_entries(rows: Vec<DayRow>) -> Vec<DayEntry> needs { sql.Db } fails { sql.Error } {
     let out: Vec<DayEntry> = []
-    for r in rows { out.push(DayEntry { id: r.id, entry_date: r.entry_date.clone(), title: r.title.clone(), mood: r.mood.clone(), is_encrypted: r.is_encrypted, word_count: r.words, tags: entry_tags(r.id, false)? }) }
+    for r in rows { out.push(DayEntry { id: r.id, entry_date: r.entry_date.clone(), title: r.title.clone(), mood: r.mood.clone(), is_encrypted: r.is_encrypted, word_count: r.words, tags: entry_tags(r.id, false)?, body_snippet: r.text.clone(), media_count: media_count(r.id)?, has_recording: has_recording(r.id)?, cover_id: cover(r.id)? }) }
     out
 }
 
@@ -255,7 +255,7 @@ pub fn search_all(args: std.json.Value) -> HitPage needs { sql.Db } fails { Faul
     if patch_str(args, "mode", 20)?.opt() == .Some("semantic") { fail Fault { status: 501, detail: "Semantic search is not available yet" } }
     let items: Vec<Hit> = []
     let entries = sql"SELECT COUNT(*) FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH $words AND e.is_deleted = 0".scalar<i64>()?
-    push_hits(mut items, sql"SELECT e.id, e.entry_date AS day, NULL AS folder_id, NULL AS updated_at, e.title, e.body, bm25(entries_fts) AS rank FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH $words AND e.is_deleted = 0 ORDER BY bm25(entries_fts) LIMIT $limit OFFSET $offset".query_as<HitRow>()?, "entry", q)
+    push_hits(mut items, sql"SELECT e.id, e.entry_date AS day, NULL AS folder_id, NULL AS updated_at, e.title, e.body, bm25(entries_fts) AS rank FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH $words AND e.is_deleted = 0 ORDER BY bm25(entries_fts), e.entry_date DESC, e.id DESC LIMIT $limit OFFSET $offset".query_as<HitRow>()?, "entry", q)
     let room = limit - items.len().to_i64()
     let skip = if offset > entries { offset - entries } else { 0 }
     let notes = sql"SELECT COUNT(*) FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid WHERE notes_fts MATCH $words AND n.is_deleted = 0".scalar<i64>()?
@@ -274,11 +274,14 @@ pub struct Check { pub id: str, pub status: str, pub label: str, pub detail: str
 @derive(std.Json, Copy)
 pub struct CheckTotals { pub ok: i64, pub warn: i64, pub error: i64 }
 @derive(std.Json)
-pub struct Health { pub ran_at: Option<str>, pub checks: Vec<Check>, pub summary: CheckTotals }
+pub struct Health { pub ran_at: Option<str>, pub checks: Vec<Check>, pub summary: CheckTotals, pub db_size: i64, pub entries: i64, pub file: str }
 
 fn check(id: str, label: str, good: bool, detail: str) -> Check {
     Check { id: id.clone(), status: if good { "ok" } else { "error" }, label: label.clone(), detail: detail.clone(), hint: .None }
 }
+
+@derive(sql.Row)
+struct Opened { seq: i64, name: str, file: str }
 
 pub fn system_integrity() -> Health needs { sql.Db } fails { sql.Error } {
     let quick = sql"PRAGMA integrity_check".scalar<str>()?
@@ -291,5 +294,8 @@ pub fn system_integrity() -> Health needs { sql.Db } fails { sql.Error } {
     ]
     let good: i64 = 0
     for c in checks { if c.status == "ok" { good += 1 } }
-    Health { ran_at: .None, summary: CheckTotals { ok: good, warn: 0, error: checks.len().to_i64() - good }, checks: move checks }
+    let db_size = sql"PRAGMA page_count".scalar<i64>()? * sql"PRAGMA page_size".scalar<i64>()?
+    let entries = sql"SELECT COUNT(*) FROM entries WHERE is_deleted = 0".scalar<i64>()?
+    let file = sql"PRAGMA database_list".query_as<Opened>()?[0].file.clone()
+    Health { file, db_size, entries, ran_at: .None, summary: CheckTotals { ok: good, warn: 0, error: checks.len().to_i64() - good }, checks: move checks }
 }

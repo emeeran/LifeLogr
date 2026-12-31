@@ -5,21 +5,58 @@
 <title>LifeSuvadi</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22512%22%20height%3D%22512%22%20viewBox%3D%220%200%20512%20512%22%20role%3D%22img%22%20aria-label%3D%22LifeSuvadi%20app%20icon%22%20style%3D%22flex%3A%20none%3B%20%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22112%22%20fill%3D%22%230F3D33%22%2F%3E%3Cg%20transform%3D%22translate(70%2070)%20scale(1.55)%22%3E%3Cg%20transform%3D%22translate(0%206)%22%3E%3Cg%20fill%3D%22%23F7F9F1%22%3E%3Cpath%20d%3D%22M46%20106H152C182%20106%20200%20113%20208%20120C200%20127%20182%20134%20152%20134H46A14%2014%200%200%201%2046%20106Z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M46%20142H152C182%20142%20200%20149%20208%20156C200%20163%20182%20170%20152%20170H46A14%2014%200%200%201%2046%20142Z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M46%20178H152C182%20178%20200%20185%20208%20192C200%20199%20182%20206%20152%20206H46A14%2014%200%200%201%2046%20178Z%22%3E%3C%2Fpath%3E%3C%2Fg%3E%3Cpath%20d%3D%22M66%2086V206Q66%20222%2082%20222H124%22%20fill%3D%22none%22%20stroke%3D%22%23FFB22E%22%20stroke-width%3D%2210%22%20stroke-linecap%3D%22round%22%3E%3C%2Fpath%3E%3Cpath%20transform%3D%22rotate(-24%2066%2072)%22%20fill%3D%22%23FFB22E%22%20fill-rule%3D%22evenodd%22%20d%3D%22M46%2058H152C182%2058%20200%2065%20208%2072C200%2079%20182%2086%20152%2086H46A14%2014%200%200%201%2046%2058ZM66%2066.5A5.5%205.5%200%201%200%2066%2077.5A5.5%205.5%200%201%200%2066%2066.5Z%22%3E%3C%2Fpath%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 <style>
+  :root { --page: #e5e5e8; --field: #d6d6db; --line: #c0c0c6; --text: #09090b; --quiet: #2a2a2e; --accent: #6366f1; --editor: #f4f4f5; --size: 14; color-scheme: light }
+  :root[data-dark] { --page: #1b1b1e; --field: #2a2a2e; --line: #303035; --text: #f4f4f5; --quiet: #b8b8c0; --accent: #6366f1; --editor: #202024; color-scheme: dark }
   * { box-sizing: border-box }
-  html, body { margin: 0; height: 100%; background: #f4f4f5; font: 15px/1.5 system-ui, sans-serif }
+  html, body { margin: 0; height: 100%; background: var(--page); font: 500 14px/1.5 system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif }
   #surface { position: relative; width: 100%; height: 100dvh; overflow: hidden }
-  #access input, #access-overlay input { color: #09090b !important; caret-color: #4f46e5 !important }
-  #body { position: absolute; z-index: 2; resize: none; border: 1px solid #c0c0c6; border-radius: 8px;
-    padding: 14px; font: 16px/1.6 system-ui, sans-serif; background: #fff; color: #09090b }
-  #body:focus-visible { outline: 2px solid #4f46e5; outline-offset: 1px }
-  #body[hidden] { display: none }
+  #access input, #access-overlay input { color: var(--text) !important; caret-color: var(--accent) !important }
+  #body, #pad, #secret { position: absolute; border: 0; margin: 0; background: var(--editor); color: var(--text); caret-color: var(--accent); outline: none; font-family: inherit; font-weight: 500 }
+  #body, #pad { resize: none; padding: 16px; font-size: calc(var(--size) * 1px); line-height: 1.625 }
+  #body[data-note], #pad { background: var(--page) }
+  #body[data-note] { padding: 14.4px 17.6px; line-height: 1.65 }
+  #pad { font-size: 14px; padding: 12px }
+  #secret { padding: 0 12px; font-size: 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--field) }
+  ::placeholder { color: color-mix(in oklab, currentcolor 50%, transparent); opacity: 1 }
+  :is(#access, #access-overlay) input { font: 500 14px/20px system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif; padding: 0 12px; background: var(--field) }
+  /* A box with a solid colour behind its text gets the same smoothing as the rest. */
+  input[aria-label='Entry date'] { line-height: 16px !important; background: var(--editor) !important; font-size: 12px !important; font-weight: 600 !important; padding: 0 7px !important }
+  input[aria-label='Entry title'] { line-height: 28px !important; background: var(--editor) !important; font-size: 20px !important; font-weight: 600 !important; padding: 0 !important }
+  input[aria-label='Note title'] { line-height: 22.5px !important; background: var(--page) !important; font-size: 15px !important; font-weight: 600 !important; padding: 0 !important }
+  input[aria-label='Add tag'] { line-height: 16.5px !important; border-radius: 10px !important; font-size: 11px !important; padding: 0 8px !important }
+  input[aria-label='Search notes'] { line-height: 16.5px !important; font-size: 11px !important; padding: 0 !important }
+  input[aria-label='Search journals & notes'] { background: var(--page) !important; padding: 0 !important }
+  #secret:focus-visible { border-color: var(--accent) }
+  :is(#pictures, #pictures-above) { position: absolute; inset: 0; pointer-events: none }
+  :is(#pictures, #pictures-above) img { position: absolute; object-fit: cover }
+  @media (max-width: 759px) {
+    #body { background: var(--page); font-size: calc(var(--size) * 17px / 14); padding: 16px }
+    #body[data-note] { padding: 10px 20px; line-height: 1.7 }
+    input[aria-label='Entry title'] { line-height: 30px !important; background: var(--page) !important; font-weight: 700 !important }
+    input[aria-label='Note title'] { line-height: 34.5px !important; font-size: 23px !important; font-weight: 700 !important; letter-spacing: -.23px }
+    input[aria-label='Add tag'] { line-height: 24px !important; border-radius: 16px !important; font-size: 16px !important; padding: 0 9px !important }
+    input[aria-label='Search notes'] { line-height: 22.5px !important; font-size: 15px !important; background: var(--field) !important }
+    input[aria-label='Search notes']::placeholder { color: var(--quiet) }
+  }
+  input[aria-label='Search journals & notes']:focus { outline: 2px solid var(--accent) !important; outline-offset: 1px !important; border-radius: 4px !important }
+  #tribute { position: absolute; padding: 40px; display: flex; align-items: center; justify-content: center; background: #0c0a09 }
+  #tribute img { position: static; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; filter: drop-shadow(0 12px 40px rgba(0, 0, 0, 0.6)) }
+  #tribute::after { content: ''; position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 100%, rgba(255, 170, 70, 0.16) 0%, transparent 65%) }
+  @media (max-width: 759px) { #tribute { padding: 20px } }
+  #pictures-above img.whole { object-fit: scale-down }
+  [hidden] { display: none !important }
   #error { position: fixed; inset: auto 12px 12px; background: #fee2e2; color: #7f1d1d; padding: 10px }
 </style>
 <div id="surface" role="application" aria-label="LifeSuvadi" data-height="auto" data-capture-scroll="true">
   <canvas id="back" aria-hidden="true"></canvas>
   <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="pictures" aria-hidden="true"></div>
+  <textarea id="pad" aria-label="Scribble pad" placeholder="Quick notes, ideas, reminders..." hidden></textarea>
+  <textarea id="body" aria-label="Entry text" hidden></textarea>
+  <canvas id="crisp" aria-hidden="true"></canvas>
   <div id="access"></div>
-  <textarea id="body" aria-label="Entry text" placeholder="Write here" hidden></textarea>
+  <input id="secret" type="password" aria-label="Passphrase" placeholder="Passphrase" autocomplete="off" hidden>
+  <div id="pictures-above" aria-hidden="true"></div>
 </div>
 <p id="error" role="alert" hidden></p>
 <script type="module" src="host.js"></script>

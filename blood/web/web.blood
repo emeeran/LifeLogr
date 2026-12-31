@@ -138,14 +138,83 @@ pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 
 
 // The app bridge. Text leaves through a two-call pattern: ask for the length, then copy.
 
-/// Starts the app: today's local date, then the first list request.
+/// Starts the app: today's local date and 24 random hex digits, then the first requests.
 @export("app_start")
-pub fn app_start(handle: u64, today: [u8]) -> bool {
+pub fn app_start(handle: u64, today: [u8], seed: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.today = std.bytes.to_str(today) ?? ""
-    lifelogr.view.refresh(mut s.model)
+    s.model.seed = std.bytes.to_str(seed) ?? ""
+    lifelogr.view.start(mut s.model)
     true
+}
+
+@export("app_system_dark")
+pub fn app_system_dark(handle: u64, on: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.system_dark = on
+    s.surface.win.invalidate()
+}
+
+/// How the page's own controls should look: 1 for dark colours, 2 for a note, plus the text size times 4.
+@export("app_look")
+pub fn app_look(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 56u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let note = if s.model.draft.clone() is .Some(d) { d.note } else { false }
+    s.model.font.to_u32() * 4 + (if note { 2 } else { 0 }) + (if lifelogr.view.dark(s.model) { 1 } else { 0 })
+}
+
+/// Minutes the clock here is ahead of UTC.
+@export("app_zone")
+pub fn app_zone(handle: u64, minutes: i32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.zone = minutes.to_i64()
+}
+
+/// A pause in typing, or (`leaving`) the page going out of sight.
+@export("app_idle")
+pub fn app_idle(handle: u64, leaving: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    lifelogr.view.idle(mut s.model, leaving)
+    s.surface.win.invalidate()
+}
+
+@export("app_set_secret")
+pub fn app_set_secret(handle: u64, text: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    lifelogr.view.typed(mut s.model, .Prompt, std.bytes.to_str(text) ?? "")
+}
+
+@export("app_submit")
+pub fn app_submit(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    lifelogr.view.submit(mut s.model)
+    s.surface.win.invalidate()
+}
+
+/// A key pressed with Ctrl. Returns whether it did anything.
+@export("app_shortcut")
+pub fn app_shortcut(handle: u64, code: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let done = lifelogr.view.shortcut(mut s.model, code)
+    s.surface.win.invalidate()
+    done
+}
+
+/// Esc in the passphrase box, which the page itself draws.
+@export("app_dismiss")
+pub fn app_dismiss(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    lifelogr.view.dismiss(mut s.model)
+    s.surface.win.invalidate()
 }
 
 @export("app_width")
@@ -187,6 +256,55 @@ pub fn app_dirty(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.dirty
+}
+
+/// How wide a text the drawing asked about is.
+@export("app_measured")
+pub fn app_measured(handle: u64, text: [u8], size: f32, face: u32, width: f32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    lifelogr.view.measured(mut s.model, std.bytes.to_str(text) ?? "", size, face, width)
+    s.surface.win.invalidate()
+}
+
+/// Goes up with every change, so the page can tell when typing has stopped.
+@export("app_edits")
+pub fn app_edits(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u64 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.edits
+}
+
+/// Where the text is selected, in bytes: the start in the high half and the end in the low half.
+@export("app_caret")
+pub fn app_caret(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u64 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.caret.anchor << 32 | s.model.caret.caret
+}
+
+@export("app_set_caret")
+pub fn app_set_caret(handle: u64, anchor: u32, caret: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    lifelogr.view.place_caret(mut s.model, anchor.to_u64(), caret.to_u64())
+}
+
+/// How much is on the scribble pad, which the page keeps.
+@export("app_scribbled")
+pub fn app_scribbled(handle: u64, count: i32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.scribbled = count.to_i64()
+    s.surface.win.invalidate()
+}
+
+/// Goes up when the pad should be emptied.
+@export("app_pad_cleared")
+pub fn app_pad_cleared(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.pad_cleared
 }
 
 @export("app_body")

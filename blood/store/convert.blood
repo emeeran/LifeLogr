@@ -1,0 +1,86 @@
+/// Makes a copied database readable here. LifeSuvadi databases use SQLite's auto-vacuum, which
+/// Blood's engine refuses, and may have recent changes in a write-ahead log. Both are settled in
+/// memory, on the copy: the log is applied, and auto-vacuum's bookkeeping pages become free pages.
+namespace lifelogr.store
+
+fn odd() -> lifelogr.core.Fault { lifelogr.core.invalid("This database is damaged, or something is writing to it. Close LifeSuvadi and try again.") }
+
+fn word(b: [u8], at: u64) -> u64 { std.bytes.load_u32_be(b, at).to_u64() }
+
+fn put(mut b: Vec<u8>, at: u64, n: u64) { for i in 0..4u64 { b[at + i] = ((n >> ((3 - i) * 8)) & 255).to_u8() } }
+
+/// The running checksum SQLite keeps over its log, eight bytes at a time.
+@overflow(wrap)
+fn tally(b: [u8], big: bool, mut a: u32, mut z: u32) {
+    let i: u64 = 0
+    while i + 8 <= b.len() {
+        a = a + (if big { std.bytes.load_u32_be(b, i) } else { std.bytes.load_u32_le(b, i) }) + z
+        z = z + (if big { std.bytes.load_u32_be(b, i + 4) } else { std.bytes.load_u32_le(b, i + 4) }) + a
+        i += 8
+    }
+}
+
+/// Copies every committed page of the log into the database, and stops where SQLite would.
+fn apply_log(mut db: Vec<u8>, log: [u8], size: u64) {
+    if log.len() < 32 || word(log, 0) >> 1 != 0x1BBF_8341 || word(log, 8) != size { return }
+    let big = word(log, 0) & 1 == 1
+    let a: u32 = 0
+    let z: u32 = 0
+    tally(log[0..24], big, mut a, mut z)
+    if a.to_u64() != word(log, 24) || z.to_u64() != word(log, 28) { return }
+    let waiting: Vec<(u64, u64)> = []
+    let at: u64 = 32
+    while at + 24 + size <= log.len() {
+        let page = word(log, at)
+        if page == 0 || word(log, at + 8) != word(log, 16) || word(log, at + 12) != word(log, 20) { return }
+        tally(log[at..at + 8], big, mut a, mut z)
+        tally(log[at + 24..at + 24 + size], big, mut a, mut z)
+        if a.to_u64() != word(log, at + 16) || z.to_u64() != word(log, at + 20) { return }
+        waiting.push((page, at + 24))
+        let pages = word(log, at + 4)
+        if pages > 0 {
+            if pages * size > DB_MAX { return }
+            while db.len() < pages * size { db.push(0u8) }
+            db.truncate(pages * size)
+            for w in waiting { if w.0 <= pages { db.copy_from_slice((w.0 - 1) * size, log, w.1, size) } }
+            waiting.clear()
+        }
+        at += 24 + size
+    }
+}
+
+fn plain_database(move db: Vec<u8>, log: [u8]) -> Vec<u8> fails { lifelogr.core.Fault } {
+    if db.len() < 512 || !has(db, 0, "SQLite format 3") { fail lifelogr.core.invalid("This file is not a LifeSuvadi journal.") }
+    let size: u64 = db[16].to_u64() * 256 + db[17].to_u64()
+    if size == 1 { size = 65_536 }
+    if size < 512 || size & (size - 1) != 0 { fail odd() }
+    apply_log(mut db, log, size)
+    if db.len() < size || db.len() % size != 0 { fail odd() }
+    if word(db, 52) != 0 {
+        // Every page of page numbers sits at a fixed distance. Each becomes an empty free-list trunk.
+        let step = (size - db[20].to_u64()) / 5 + 1
+        let page: u64 = 2
+        while page * size <= db.len() {
+            let at = (page - 1) * size
+            for i in 0..size { db[at + i] = 0u8 }
+            put(mut db, at, word(db, 32))
+            put(mut db, 32, page)
+            put(mut db, 36, word(db, 36) + 1)
+            page += step
+        }
+        put(mut db, 52, 0)
+        put(mut db, 64, 0)
+    }
+    // No log is left, so the file no longer says it has one.
+    db[18] = 1u8
+    db[19] = 1u8
+    db
+}
+
+fn settle(path: str) needs { std.sys.Fs } fails { std.sys.IoError, lifelogr.core.Fault } {
+    if std.sys.Fs.stat(path)?.len > DB_MAX { fail lifelogr.core.invalid("That journal is too big to import here.") }
+    let log: Vec<u8> = []
+    if std.sys.Fs.exists("$path-wal")? { log = std.sys.Fs.read("$path-wal")?; std.sys.Fs.remove("$path-wal")? }
+    let db = plain_database(std.sys.Fs.read(path)?, log)?
+    std.sys.Fs.write(path, db)?
+}

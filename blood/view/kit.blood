@@ -1,0 +1,425 @@
+/// The colours, the type and the drawing helpers every screen is made of. Screens are painted at
+/// exact positions, so what they look like does not depend on how a platform lays things out.
+namespace lifelogr.view
+
+/// Stands for "no colour".
+const NONE: u32 = 0xFF00_0000
+
+const REG: u8 = 0
+const MED: u8 = 1
+const SEMI: u8 = 2
+const BOLD: u8 = 3
+const MONO: u8 = 4
+// From here on, a weight, slant or letter spacing the toolkit has no face for. The browser learns
+// them from the table that scripts/build-web.sh adds; a phone uses the nearest of its own.
+const W65: u8 = 16
+const W75: u8 = 17
+const SLANT: u8 = 18
+const MONO5: u8 = 19
+const BRAND: u8 = 20
+const CAPS: u8 = 21
+const CAPS_BOLD: u8 = 22
+const TIGHT: u8 = 23
+const LOOSE: u8 = 24
+const SMALL_CAPS: u8 = 25
+const GROUP: u8 = 26
+const CODE: u8 = 27
+const HUGE: u8 = 28
+const BOLD_LOOSE: u8 = 29
+const TIGHTER: u8 = 30
+const BOLD_WIDE: u8 = 31
+const TITLE: u8 = 32
+const NAME: u8 = 33
+const SHEET_CAPS: u8 = 34
+const CODE_WIDE: u8 = 35
+const FACES: [(u8, f32); 20] = [(SEMI, 0.0), (BOLD, 0.0), (MED, 0.0), (MONO, 0.0), (BOLD, -0.35), (SEMI, 0.44), (BOLD, 0.78), (SEMI, -0.325), (SEMI, 0.3), (MED, 0.25), (BOLD, 0.45), (MED, 3.3), (BOLD, -1.12), (BOLD, 0.3), (SEMI, -0.3), (BOLD, 0.5), (BOLD, -0.23), (SEMI, -0.5), (BOLD, 0.6), (MED, 3.3)]
+
+/// A guess for shells that cannot measure, and for tests.
+fn guess(text: str, size: f32, face: u8) -> f32 {
+    let w: f32 = 0.0
+    for c in text.chars() { w += if c < 128 { size * 0.56 } else { size * 0.66 } }
+    w
+}
+
+/// One frame's colours and measured text.
+struct Kit {
+    native: bool, widths: Vec<(u64, f32)>, dark: bool, w: f32, h: f32
+    /// What the system bars take from the wide layout. The phone layout handles them itself.
+    edge: ui.Insets
+    side: u32, side_text: u32, side_quiet: u32, side_on: u32, side_line: u32
+    surface: u32, editor: u32, hover: u32, line: u32, faint: u32, accent: u32, accent_hover: u32, danger: u32
+    ink: u32, text: u32, quiet: u32, brand: u32, brand_on: u32
+}
+
+/// `a` of `fg` over `bg`, as a solid colour.
+fn mix(bg: u32, fg: u32, a: f32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8u32, 0u32] {
+        let (b, f) = ((bg >> shift & 255).to_f32(), (fg >> shift & 255).to_f32())
+        out = out | (b + (f - b) * a + 0.5).to_u32() << shift
+    }
+    out
+}
+
+fn kit(m: Model, mut v: ui.View<Msg>) -> Kit {
+    let size = v.vp()
+    let e = if desk(m) { m.insets } else { ui.Insets.all(0.0) }
+    let on = dark(m)
+    let (side, white) = if on { (0x004D40u32, 0.08f32) } else { (0x00695Cu32, 0.12f32) }
+    let surface: u32 = if on { 0x1B1B1E } else { 0xE5E5E8 }
+    let line: u32 = if on { 0x303035 } else { 0xC0C0C6 }
+    Kit {
+        native: m.native, widths: m.widths.clone(), dark: on, w: size.w - e.left - e.right, h: size.h - e.top - e.bottom, edge: e
+        side, side_text: if on { 0x80CBC4 } else { 0xB2DFDB }, side_quiet: if on { 0x4DB6AC } else { 0x80CBC4 }, side_on: mix(side, 0xFFFFFF, white), side_line: mix(side, 0xFFFFFF, white)
+        surface, editor: if on { 0x202024 } else { 0xF4F4F5 }, hover: if on { 0x2A2A2E } else { 0xD6D6DB }, line, faint: mix(surface, line, 0.5)
+        accent: 0x6366F1, accent_hover: if on { 0x818CF8 } else { 0x4F46E5 }, danger: 0xEF4444
+        ink: if on { 0xF4F4F5 } else { 0x09090B }, text: if on { 0xE4E4E7 } else { 0x18181B }, quiet: if on { 0xB8B8C0 } else { 0x2A2A2E }, brand: if on { 0x80CBC4 } else { 0x00695C }, brand_on: if on { 0x80CBC4 } else { 0xB2DFDB }
+    }
+}
+
+fn rgb(hex: u32) -> Option<ui.Color> { if hex == NONE { .None } else { .Some(ui.Color.from_rgb(hex, 1.0)) } }
+
+fn snap(x: f32) -> f32 { (x + 0.5).floor() }
+
+/// A box at (x, y) of the surrounding one.
+fn at(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.zstack_box(place_box(x, y, w, h), body)
+}
+
+fn place_box(x: f32, y: f32, w: f32, h: f32) -> ui.Box {
+    ui.Box { w: .Fixed { pt: x + w }, h: .Fixed { pt: y + h }, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true } }
+}
+
+/// What a box looks like, at rest and under the pointer.
+@derive(Copy)
+struct Skin {
+    bg: u32 = NONE, hover: u32 = NONE, line: u32 = NONE, hover_line: u32 = NONE, edge: f32 = 1.0, radius: f32 = 0.0, radii: Option<ui.CornerRadii> = .None
+    shadow: f32 = 0.0, drop: f32 = 0.0, shade: f32 = 0.0, clip: bool = false, inherit: bool = false
+}
+
+fn Skin.style(s: Skin) -> ui.Style {
+    ui.Style {
+        bg: rgb(s.bg), hover_bg: rgb(s.hover), pressed_bg: rgb(s.hover), border: rgb(s.line), hover_border: rgb(s.hover_line), border_w: if s.line == NONE { 0.0 } else { s.edge }
+        radius: s.radius, radii: s.radii, shadow_blur: s.shadow, shadow_dy: s.drop, shadow_alpha: s.shade, clip_children: s.clip, inherit_hover: s.inherit
+    }
+}
+
+fn plate(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, s: Skin) {
+    let style = v.style(s.style())
+    at(mut v, x, y, w, h) { mut v => v.rect("b", ui.Box { style, w: .Fill, h: .Fill }) }
+}
+
+fn fill(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, color: u32) { plate(mut v, x, y, w, h, Skin { bg: color }) }
+
+/// One kind of text: size, line height, face and colour.
+@derive(Copy)
+struct Type { size: f32, lh: f32, face: u8 = MED, color: u32, hover: u32 = NONE, align: ui.TextAlign = .Left }
+
+fn ty(size: f32, lh: f32, face: u8, color: u32) -> Type { Type { size, lh, face, color } }
+fn Type.mid(t: Type) -> Type { let o = t; o.align = .Center; o }
+fn Type.right(t: Type) -> Type { let o = t; o.align = .Right; o }
+fn Type.warm(t: Type, hover: u32) -> Type { let o = t; o.hover = hover; o }
+
+fn font_of(native: bool, t: Type) -> ui.Font {
+    let (face, space) = if native && t.face >= 16 && (t.face - 16).to_u64() < FACES.len() { FACES[(t.face - 16).to_u64()] } else { (t.face, 0.0f32) }
+    ui.Font { size_pt: t.size, face, align: t.align, letter_spacing: space }
+}
+
+/// Names one text in one look. The two halves of a line are far likelier to differ than to share a key.
+fn width_key(text: str, size: f32, face: u32) -> u64 {
+    let h = size.to_bits().to_u64() * 64 + face.to_u64()
+    for i in 0..text.len() { h = (h * 131 + text.byte(i).to_u64()) % 36_028_797_018_963_913 }
+    h
+}
+
+/// Where `key` is, or where it belongs.
+fn width_at(all: Vec<(u64, f32)>, key: u64) -> u64 {
+    let (lo, hi) = (0u64, all.len())
+    while lo < hi { let mid = (lo + hi) / 2; if all[mid].0 < key { lo = mid + 1 } else { hi = mid } }
+    lo
+}
+
+/// What the page answered about one text.
+pub fn measured(mut m: Model, text: str, size: f32, face: u32, w: f32) {
+    if m.widths.len() > 8000 { m.widths = [] }
+    let key = width_key(text, size, face)
+    let i = width_at(m.widths, key)
+    if i < m.widths.len() && m.widths[i].0 == key { m.widths[i].1 = w } else { try { m.widths.insert(i, (key, w))? } catch { std.NotFound { .. } => m.widths = [] } }
+}
+
+/// A face with this bit is a question to the page: how wide is this text? It is never painted.
+pub const ASKING: u8 = 64
+
+/// How wide `text` will be. In a browser only the page knows: an unknown text is guessed and asked about,
+/// and the page answers and draws again before anything is shown.
+fn wide(k: Kit, mut v: ui.View<Msg>, text: str, t: Type) -> f32 {
+    if text.is_empty() { return 0.0 }
+    if k.native { return v.measure_text(text, font_of(true, t)) }
+    let key = width_key(text, t.size, t.face.to_u32())
+    let i = width_at(k.widths, key)
+    if i < k.widths.len() && k.widths[i].0 == key { return k.widths[i].1 }
+    let style = v.style(ui.Style { font: ui.Font { size_pt: t.size, face: t.face | ASKING }, skip_text_measure: true })
+    at(mut v, 0.0, 0.0, 4.0, 4.0) { mut v => v.text_box("ask", text, .Fill, .Fill, style) }
+    guess(text, t.size, t.face)
+}
+
+/// One line of text whose line box starts at (x, y). `w` matters for centred and right-aligned text.
+fn say(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, text: str, t: Type) {
+    if text.is_empty() { return }
+    let style = v.style(ui.Style { color: rgb(t.color), hover_color: rgb(t.hover), font: font_of(k.native, t), inherit_hover: t.hover != NONE, skip_text_measure: true })
+    let room = if t.align is .Left { std.num.max<f32>(w, wide(k, mut v, text, t) + 3.0) } else { w }
+    at(mut v, x, y, room, t.lh) { mut v => v.text_box("t", text, .Fill, .Fill, style) }
+}
+
+/// `text` cut to `w` with an ellipsis, as `text-overflow: ellipsis` does.
+fn cut(k: Kit, mut v: ui.View<Msg>, text: str, w: f32, t: Type) -> str {
+    if wide(k, mut v, text, t) <= w + 0.01 { return text.clone() }
+    let marks: Vec<u64> = [0]
+    for i in 1..text.len() { if text.byte(i) & 0xC0 != 0x80 { marks.push(i) } }
+    let (lo, hi) = (0u64, marks.len() - 1)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if wide(k, mut v, "${text[0..marks[mid]]}…", t) <= w { lo = mid } else { hi = mid - 1 }
+    }
+    "${text[0..marks[lo]]}…"
+}
+
+/// `text` on one line, with every run of spaces and line breaks as a single space.
+fn spaced_once(text: str) -> str {
+    let out = ""
+    for w in text.replace("\n", " ").split(" ") { if !w.is_empty() { if !out.is_empty() { out.push(" ") }; out.push(w) } }
+    out
+}
+
+/// How many bytes of `text` fit in `w`: one letter at least.
+fn fits(k: Kit, mut v: ui.View<Msg>, text: str, w: f32, t: Type) -> u64 {
+    let marks: Vec<u64> = []
+    for i in 1..text.len() { if text.byte(i) & 0xC0 != 0x80 { marks.push(i) } }
+    if marks.is_empty() { return text.len() }
+    let (lo, hi) = (0u64, marks.len() - 1)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let n = wide(k, mut v, text[0..marks[mid]].clone(), t)
+        if n <= w + 0.01 { lo = mid } else { hi = mid - 1 }
+    }
+    marks[lo]
+}
+
+/// The pieces a line may break between: words, and what follows a dash inside one (true: no space before it).
+fn broken(text: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for word in text.split(" ") {
+        let (from, joined) = (0u64, false)
+        for i in 1..word.len() {
+            if word.byte(i - 1) == 45 && i >= from + 2 && word.byte(i) >= 65 { out.push((word[from..i].clone(), joined)); from = i; joined = true }
+        }
+        out.push((word[from..word.len()].clone(), joined))
+    }
+    out
+}
+
+/// `text` broken at spaces into lines no wider than `w`. With `most` above 0 the last allowed line ends in an ellipsis.
+fn lines_of(k: Kit, mut v: ui.View<Msg>, text: str, w: f32, t: Type, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.split("\n") {
+        let line = ""
+        let used: f32 = 0.0
+        let space = wide(k, mut v, " ", t)
+        for bit in broken(para) {
+            let (word, joined) = bit
+            let own = wide(k, mut v, word, t)
+            let apart = if joined { 0.0 } else { space }
+            if !line.is_empty() && used + apart + own > w + 0.01 { out.push(line.clone()); line = word.clone(); used = own }
+            else if line.is_empty() { line = word.clone(); used = own } else { line = if joined { "$line$word" } else { "$line $word" }; used += apart + own }
+            if own <= w + 0.01 { continue }
+            // A word longer than the line breaks inside.
+            while wide(k, mut v, line, t) > w + 0.01 && chars(line) > 1 {
+                let n = fits(k, mut v, line, w, t)
+                out.push(line[0..n].clone())
+                line = line[n..line.len()].clone()
+            }
+            used = wide(k, mut v, line, t)
+        }
+        out.push(line)
+    }
+    if most > 0 && out.len() > most {
+        let last = "${out[most - 1]}…"
+        if wide(k, mut v, last, t) > w { last = cut(k, mut v, "${out[most - 1]} ${out[most]}", w, t) }
+        let short: Vec<str> = []
+        for i in 0..most - 1 { short.push(out[i].clone()) }
+        short.push(last)
+        return short
+    }
+    out
+}
+
+/// A wrapped text at (x, y). Returns its height.
+fn block(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, text: str, t: Type, most: u64) -> f32 {
+    let lines = lines_of(k, mut v, text, w, t, most)
+    for i in 0..lines.len() { say(k, mut v, x, y + i.to_f32() * t.lh, w, lines[i], t) }
+    lines.len().to_f32() * t.lh
+}
+
+/// Wrapped text in which *stars* slant and ^carets^ stand out in `strong`. Returns its height; draws only when `painted`.
+fn rich(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, w: f32, text: str, t: Type, strong: u32, painted: bool) -> f32 {
+    let (cx, cy, slant, loud) = (0.0f32, y, false, false)
+    let part = ""
+    let from: f32 = 0.0
+    let gap = wide(k, mut v, " ", t)
+    let words = text.split(" ")
+    for i in 0..words.len() {
+        // The pieces of one word, each in its own look.
+        let looks: Vec<(str, bool, bool)> = []
+        let piece = ""
+        let (s, l) = (slant, loud)
+        for c in words[i].chars() {
+            if c == 42 || c == 94 {
+                if !piece.is_empty() { looks.push((piece.clone(), s, l)) }
+                piece = ""
+                if c == 42 { s = !s } else { l = !l }
+            } else { piece.push_char(c) }
+        }
+        if !piece.is_empty() { looks.push((piece, s, l)) }
+        let own: f32 = 0.0
+        for p in looks { let pt = Type { size: t.size, lh: t.lh, face: if p.1 { SLANT } else if p.2 && strong == NONE { BOLD } else { t.face }, color: t.color }; own += wide(k, mut v, p.0, pt) }
+        let fits = cx == 0.0 || cx + gap + own <= w + 0.01
+        if !fits {
+            if painted { rich_run(k, mut v, x + from, cy, part, t, slant, loud, strong) }
+            part = ""; cx = 0.0; from = 0.0; cy += t.lh
+        } else if cx > 0.0 { part.push(" "); cx += gap }
+        for p in looks {
+            if p.1 != slant || p.2 != loud {
+                if painted { rich_run(k, mut v, x + from, cy, part, t, slant, loud, strong) }
+                part = ""; from = cx; slant = p.1; loud = p.2
+            }
+            part.push(p.0)
+            let pt = Type { size: t.size, lh: t.lh, face: if p.1 { SLANT } else if p.2 && strong == NONE { BOLD } else { t.face }, color: t.color }
+            cx += wide(k, mut v, p.0, pt)
+        }
+        if s != slant || l != loud {
+            if painted { rich_run(k, mut v, x + from, cy, part, t, slant, loud, strong) }
+            part = ""; from = cx; slant = s; loud = l
+        }
+    }
+    if painted { rich_run(k, mut v, x + from, cy, part, t, slant, loud, strong) }
+    cy + t.lh - y
+}
+
+fn rich_run(k: Kit, mut v: ui.View<Msg>, x: f32, y: f32, text: str, t: Type, slant: bool, loud: bool, strong: u32) {
+    // A run that starts with a space is moved instead, so the page cannot drop it.
+    let gap = if text.starts_with(" ") { wide(k, mut v, " ", t) } else { 0.0 }
+    say(k, mut v, x + gap, y, 0.0, if gap > 0.0 { text[1..text.len()].clone() } else { text.clone() }, Type { size: t.size, lh: t.lh, face: if slant { SLANT } else if loud && strong == NONE { BOLD } else { t.face }, color: if loud && strong != NONE { strong } else { t.color } })
+}
+
+fn spot(at: u64, unit: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: SHAPES[at] * unit, y: SHAPES[at + 1] * unit } }
+
+/// Tells the browser where this drawing starts, so it can move it to a whole pixel. See scripts/patch-host.py.
+fn corner(mut c: ui.canvas.Ctx) { c.line(ui.canvas.Pt { x: 0.0, y: 0.0 }, ui.canvas.Pt { x: 0.001, y: 0.0 }, ui.canvas.StrokeStyle { width: 0.0078125, ink: ui.Color.from_rgb(0, 1.0) }) }
+
+/// A Lucide icon `size` wide at (x, y), in strokes `sw` wide on its 24-unit grid.
+fn pic_sw(mut v: ui.View<Msg>, x: f32, y: f32, size: f32, icon: Icon, color: u32, sw: f32) {
+    let unit = size / 24.0
+    let ink = ui.Color.from_rgb(color, 1.0)
+    at(mut v, x, y, size, size) { mut v =>
+        v.canvas_static("i", ui.Size { w: size, h: size }) { mut c =>
+            let pen = ui.canvas.StrokeStyle { width: sw * unit, ink, caps: ui.CAP_ROUND }
+            corner(mut c)
+            let i = icon.from.to_u64()
+            while i < icon.to.to_u64() {
+                if SHAPES[i] < 6.0 { c.line(spot(i + 1, unit), spot(i + 3, unit), pen); i += 5 }
+                else { c.cubic_bezier(spot(i + 1, unit), spot(i + 3, unit), spot(i + 5, unit), spot(i + 7, unit), pen); i += 9 }
+            }
+        }
+    }
+}
+
+/// The arrow of a drop-down box whose right edge is at `right`, around the height `mid`.
+fn drop_arrow(mut v: ui.View<Msg>, right: f32, mid: f32, color: u32) {
+    at(mut v, right - 15.0, mid - 6.0, 12.0, 12.0) { mut v => v.canvas_static("arrow", ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        let pen = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(color, 1.0) }
+        c.line(ui.canvas.Pt { x: 1.9, y: 3.9 }, ui.canvas.Pt { x: 6.7, y: 8.7 }, pen)
+        c.line(ui.canvas.Pt { x: 10.1, y: 3.9 }, ui.canvas.Pt { x: 5.3, y: 8.7 }, pen)
+    } }
+}
+
+fn pic(mut v: ui.View<Msg>, x: f32, y: f32, size: f32, icon: Icon, color: u32) { pic_sw(mut v, x, y, size, icon, color, 2.0) }
+
+/// A control at (x, y): `body` draws inside it, from its own top left corner.
+fn tap(mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, w: f32, h: f32, s: Skin, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(s.style())
+    v.stack("$key-at", place_box(x, y, w, h)) { mut v =>
+        v.stack(key, ui.Box { style, w: .Fill, h: .Fill }) { mut v =>
+            v.on_click(msg.clone())
+            v.describe_label(label)
+            body(mut v)
+        }
+    }
+}
+
+/// A square button showing one icon in the middle.
+fn icon_tap(mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, side: f32, size: f32, icon: Icon, color: u32, s: Skin, move msg: Msg) {
+    tap(mut v, key, label, x, y, side, side, s, msg) { mut v => pic(mut v, (side - size) / 2.0, (side - size) / 2.0, size, icon, color) }
+}
+
+fn chars(s: str) -> u64 { let n: u64 = 0; for _c in s.chars() { n += 1 }; n }
+
+/// One text box. The browser puts a real input over it; a phone draws it until it has the focus.
+/// How a phone's own text box sets its text, so that nothing moves when it opens.
+fn slot_type(m: Model, slot: Slot) -> Type {
+    let note = m.draft is .Some(d) && d.note
+    let body = m.font.to_f32() * 17.0 / 14.0
+    match slot {
+        .Body => ty(body, body * if note { 1.7 } else { LINE }, MED, 0)
+        .Title => if note { ty(23.0, 34.5, TITLE, 0) } else { ty(20.0, 30.0, BOLD, 0) }
+        .Find => ty(15.0, 22.5, MED, 0)
+        .Tag => ty(16.0, 24.0, MED, 0)
+        _ => ty(14.0, 20.0, MED, 0)
+    }
+}
+
+/// What an empty box says on the phone while it has the keyboard.
+pub fn slot_hint(m: Model, slot: Slot) -> str {
+    let note = m.draft is .Some(d) && d.note
+    match slot {
+        .Search => "Search journals & notes…"
+        .Find => "Search notes"
+        .Title => if note { "Untitled note" } else { "Title (optional)" }
+        .Tag => "+ tag"
+        .Body => if note { "Start writing…" } else { "Write your thoughts..." }
+        _ => ""
+    }
+}
+
+/// The size, line height and face of a phone's own text box.
+pub fn slot_font(m: Model, slot: Slot) -> (f32, f32, u8) {
+    let t = slot_type(m, slot)
+    (t.size, t.lh, font_of(true, t).face)
+}
+
+fn entry(m: Model, k: Kit, mut v: ui.View<Msg>, slot: Slot, label: str, hint: str, x: f32, y: f32, w: f32, h: f32, t: Type, s: Skin, pad: f32) {
+    let style = s.style()
+    style.font = font_of(k.native, t)
+    style.color = rgb(t.color)
+    style.pad = ui.Insets.xy(pad, 0.0)
+    let key = slot.name()
+    v.stack("$key-at", place_box(x, y, w, h)) { mut v =>
+        if k.native {
+            let text = value_of(m, slot)
+            if slot is .Body { style.font.line_height = t.lh }
+            if text.is_empty() { style.color = rgb(mix(k.surface, k.quiet, 0.6)) }
+            let id = v.style(style)
+            // Never draw a passphrase: the phone's own field hides it, but only while it has the focus.
+            let shown = if slot is .Prompt && secret(m) { "•".repeat(chars(text)) } else { text }
+            v.platform_field_with_hint(key, label, hint, shown, m.caret, m.body_rev, slot is .Body, ui.FieldSpec { h: .Fill, style: id, font: .Some(style.font) })
+        } else {
+            let id = v.style(style)
+            v.field(key, label, value_of(m, slot), ui.FieldSpec { h: .Fill, style: id }) { move text => Msg.Write(slot, text) }
+            v.on_key(.Enter, ui.Mods {}, .Enter(slot))
+        }
+    }
+    // The browser takes its boxes away while something lies over the page, hints and all.
+    if k.native || slot is .Search | .Prompt | .DayNo || !covers(m) || !value_of(m, slot).is_empty() { return }
+    let dim = t
+    dim.color = if slot is .Find && !desk(m) { k.quiet } else { mix(if s.bg == NONE { k.surface } else { s.bg }, t.color, 0.5) }
+    say(k, mut v, x + pad, y + (h - t.lh) / 2.0, 0.0, hint, dim)
+}

@@ -1,0 +1,92 @@
+/// Attached files on disk, under `<data>/media`, laid out as in the existing apps.
+namespace lifelogr.store
+
+/// A stored path is a few plain names joined by "/". Anything else never reaches the disk.
+fn plain_path(rel: str) -> bool {
+    if rel.is_empty() || rel.len() > 300 { return false }
+    for part in rel.split("/") {
+        if part.is_empty() || part.starts_with(".") { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 46 || b == 95) { return false }
+        }
+    }
+    true
+}
+
+pub fn file_path(dir: str, rel: str) -> Option<str> { if plain_path(rel) { .Some("$dir/media/$rel") } else { .None } }
+
+fn has(b: [u8], at: u64, text: str) -> bool {
+    if b.len() < at + text.len() { return false }
+    for i in 0..text.len() { if b[at + i] != text.byte(i) { return false } }
+    true
+}
+
+/// The picture type its bytes prove, whatever the name says. Only these are ever shown in a page.
+pub fn picture_type(b: [u8]) -> Option<str> {
+    if b.len() > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF { return .Some("image/jpeg") }
+    if b.len() > 8 && b[0] == 0x89 && has(b, 1, "PNG") { return .Some("image/png") }
+    if has(b, 0, "GIF8") { return .Some("image/gif") }
+    if has(b, 0, "RIFF") && has(b, 8, "WEBP") { return .Some("image/webp") }
+    if has(b, 4, "ftypavif") { return .Some("image/avif") }
+    .None
+}
+
+fn extension(name: str) -> str {
+    let parts = name.split(".")
+    if parts.len() < 2 { return "bin" }
+    let ext = std.text.ascii_lower_str(parts[parts.len() - 1])
+    if ext.len() > 5 || !plain_path(ext) { "bin" } else { ext }
+}
+
+/// Folder and kind for a new file.
+fn shelf(bytes: [u8], ext: str) -> (str, str) {
+    if picture_type(bytes).is_some() { return ("images", "image") }
+    let sound: Vec<str> = ["mp3", "m4a", "ogg", "oga", "wav", "flac", "aac", "opus"]
+    let film: Vec<str> = ["mp4", "webm", "mov", "mkv", "m4v", "3gp"]
+    if sound.contains(ext) { return ("audios", "audio") }
+    if film.contains(ext) { return ("videos", "video") }
+    ("documents", "document")
+}
+
+/// Stores the bytes, then the record, so a crash between the two never leaves a record without a file.
+pub fn file_add(dir: str, note: bool, owner: i64, name: str, bytes: Vec<u8>) -> str needs { sql.Db, std.sys.Fs, std.sys.Random } fails { lifelogr.core.Fault } {
+    if bytes.is_empty() { fail lifelogr.core.invalid("That file is empty.") }
+    if bytes.len() > lifelogr.core.FILE_MAX { fail lifelogr.core.Fault { status: 413, detail: "That file is over the 25 MB limit." } }
+    let _ = lifelogr.core.files_list(note, owner) catch { lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }, _ => fail broken("read the journal") }
+    let ext = extension(name)
+    let (folder, kind) = shelf(bytes, ext)
+    let id = std.enc.hex_str(random(16)?)
+    let rel = "${if note { "notes" } else { folder }}/$id.$ext"
+    let clean = lifelogr.core.snippet(name.replace("/", "_").replace("\n", " ").trim(), 200)
+    let path = "$dir/media/$rel"
+    try { std.sys.Fs.make_dir_all(std.path.parent(path)?)?; std.sys.Fs.write_atomic(path, bytes)? } catch { _ => fail broken("save that file") }
+    let row = lifelogr.core.file_record(note, owner, if clean.is_empty() { "file.$ext" } else { clean }, kind, bytes.len().to_i64(), rel) catch {
+        _ => { let _ = drop_file(path); fail broken("save that file") }
+    }
+    std.json.encode<lifelogr.core.Attached>(row)
+}
+
+fn broken(what: str) -> lifelogr.core.Fault { lifelogr.core.Fault { status: 500, detail: "Could not $what." } }
+
+/// False when the file is still there afterwards.
+fn drop_file(path: str) -> bool needs { std.sys.Fs } {
+    try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn drop_unused(dir: str, paths: Vec<str>) needs { sql.Db, std.sys.Fs } fails { sql.Error, lifelogr.core.Fault } {
+    let stuck: u64 = 0
+    for rel in paths {
+        if lifelogr.core.file_used(rel)? { continue }
+        if file_path(dir, rel) is .Some(path) { if !drop_file(path) { stuck += 1 } }
+    }
+    if stuck > 0 { fail lifelogr.core.Fault { status: 500, detail: "Deleted from the journal, but $stuck of its files could not be removed from this device." } }
+}
+
+/// A record and its bytes, for sending to the browser.
+pub fn file_read(dir: str, note: bool, id: i64) -> (lifelogr.core.Attached, Vec<u8>) needs { sql.Db, std.sys.Fs } fails { lifelogr.core.Fault } {
+    let row = lifelogr.core.file_get(note, id) catch { lifelogr.core.Fault { status, detail } => fail lifelogr.core.Fault { status, detail }, _ => fail broken("read the journal") }
+    let path = file_path(dir, row.storage_path) ?? fail lifelogr.core.missing("File not found")
+    let bytes = std.sys.Fs.read(path) catch { _ => fail lifelogr.core.missing("The file itself is missing from this device.") }
+    (move row, move bytes)
+}

@@ -23,11 +23,13 @@ for f in ui_host_abi ui_host_abi_gen ui_clips ui_icons ui_ime; do install -m 644
 install -m 644 "$abi/mac/ui_types.h" android/host/mac/
 
 work=build/apk; rm -rf "$work"; mkdir -p "$work/classes" "$work/dex" "$work/lib/arm64-v8a"
-blood build lifelogr.android --emit cdylib --target android-arm64 -o "$work/lib/arm64-v8a/liblifelogr.so" & native=$!
+blood build ${DEV:+--dev} lifelogr.android --emit cdylib --target android-arm64 -o "$work/lib/arm64-v8a/liblifelogr.so" & native=$!
 javac -nowarn -source 17 -target 17 -classpath "$jar" -d "$work/classes" "$hostdir"/java/org/bloodlang/ui/*.java android/java/com/lifelogr/blood/*.java
 "$tools/d8" --release --min-api 28 --lib "$jar" --output "$work/dex" $(find "$work/classes" -name '*.class')
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
-"$tools/aapt2" link -I "$jar" --manifest android/AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
+mkdir -p "$work/assets"
+install -m 644 ../frontend/src/assets/tariq-memorial-tribute.jpg "$work/assets/tribute.jpg"
+"$tools/aapt2" link -I "$jar" -A "$work/assets" --manifest android/AndroidManifest.xml -o "$work/base.apk" "$work/res.zip"
 wait "$native"
 (cd "$work" && zip -q -0 base.apk lib/arm64-v8a/liblifelogr.so && zip -q -j base.apk dex/classes.dex)
 "$tools/zipalign" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"

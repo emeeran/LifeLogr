@@ -1,0 +1,119 @@
+/// The window: the page at the bottom, whatever is open over it on top.
+namespace lifelogr.view
+
+pub fn draw(m: Model, mut v: ui.View<Msg>) {
+    let k = kit(m, mut v)
+    let page = v.style(ui.Style { bg: rgb(k.surface) })
+    // Pictures and text boxes the platform supplies sit above the page, so what opens over it is an overlay.
+    let over = v.style(ui.Style { overlay: true, blocks_input: covers(m) })
+    // Padding, not another box: the text boxes are found by their place in the tree (Slot.id).
+    let pad = ui.Insets { left: k.edge.left, top: k.edge.top, right: k.edge.right, bottom: k.edge.bottom, specified: true }
+    v.stack("root", ui.Box { style: page, w: .Fill, h: .Fill }) { mut v =>
+        // The sidebar's green runs on under the system bars.
+        if m.native && desk(m) && side_width(m) > 0.0 { plate(mut v, 0.0, 0.0, side_width(m) + k.edge.left, k.h + k.edge.top + k.edge.bottom, Skin { bg: k.side }) }
+        v.stack("page", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => if desk(m) { desktop(m, k, mut v) } else { phone(m, k, mut v) } }
+        if covers(m) && k.edge.top > 0.0 {
+            let dim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.5)) })
+            v.stack("dim", ui.Box { style: dim, w: .Fill, h: .Fixed { pt: k.edge.top } }) { mut v => () }
+        }
+        if covers(m) || !m.notice.is_empty() || m.undo != 0 || !m.busy.is_empty() || m.conflict {
+            v.stack("over", ui.Box { style: over, w: .Fill, h: .Fill, pad }) { mut v =>
+                overlays(m, k, mut v)
+                // While this layer takes the input, only keys declared in it are heard.
+                if covers(m) { v.key(.Escape, ui.Mods {}, .Up) }
+            }
+        }
+    }
+    if !covers(m) { v.key(.Escape, ui.Mods {}, .Up) }
+    v.key(.Char('k'), ui.Mods { ctrl: true }, .Show(.Search))
+    v.key(.Char('n'), ui.Mods { ctrl: true }, .New)
+    v.key(.Char('s'), ui.Mods { ctrl: true }, .Save)
+}
+
+/// Whether something is open that takes the whole window's attention.
+pub fn covers(m: Model) -> bool { m.menu.is_some() || m.prompt.is_some() || m.kept.is_some() || m.conflict }
+
+fn side_width(m: Model) -> f32 { if m.full && m.draft.is_some() { 0.0 } else if m.thin { 48.0 } else { 200.0 } }
+
+fn desktop(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let x = side_width(m)
+    if x > 0.0 { sidebar(m, k, mut v) }
+    match m.place {
+        .Timeline => timeline(m, k, mut v, x)
+        .Notes => notes_page(m, k, mut v, x)
+        .Media => media_page(m, k, mut v, x)
+        .Trash => trash_page(m, k, mut v, x)
+        .Settings => settings_page(m, k, mut v, x)
+        _ => journal(m, k, mut v, x)
+    }
+}
+
+const NAV: [(Place, str, Icon); 5] = [(.Journal, "Journal", I_CALENDAR), (.Timeline, "Timeline", I_CLOCK), (.Notes, "Notes", I_NOTEBOOK_PEN), (.Media, "Media", I_IMAGE), (.Trash, "Trash", I_TRASH_2)]
+
+/// One line of the sidebar.
+fn nav(k: Kit, mut v: ui.View<Msg>, key: str, label: str, y: f32, w: f32, h: f32, icon: Icon, ix: f32, tx: f32, on: bool, color: u32, move msg: Msg) {
+    tap(mut v, key, label, 0.0, y, w, h, Skin { bg: if on { k.side_on } else { NONE }, hover: k.side_on }, msg) { mut v =>
+        if on { v.describe(ui.SELECTED, "") }
+        if on { fill(mut v, w - 2.0, 0.0, 2.0, h, mix(k.side_on, 0xFFFFFF, 0.6)) }
+        pic(mut v, ix, (h - 14.0) / 2.0, 14.0, icon, color)
+        if tx > 0.0 { say(k, mut v, tx, (h - 16.0) / 2.0, 0.0, label, ty(12.0, 16.0, MED, color)) }
+    }
+}
+
+fn sidebar(m: Model, k: Kit, mut v: ui.View<Msg>) {
+    let full = side_width(m)
+    let w = full - 1.0
+    fill(mut v, 0.0, 0.0, full, k.h, k.side)
+    fill(mut v, w, 0.0, 1.0, k.h, k.side_line)
+    let cool = k.side_text
+    if m.thin {
+        logo_plain(mut v, 9.5, 10.0, 28.0, k.side)
+        fill(mut v, 0.0, 48.0, w, 1.0, k.side_line)
+        icon_box(k, mut v, "search-open", "Search", 8.0, 57.0, 31.0, 30.0, 14.0, I_SEARCH, cool, k.side_on, .Show(.Search))
+        for i in 0..NAV.len() {
+            let on = m.place == NAV[i].0
+            nav(k, mut v, "nav-${NAV[i].1}", NAV[i].1, 95.0 + i.to_f32() * 30.0, w, 30.0, NAV[i].2, if on { 15.5 } else { 16.5 }, 0.0, on, if on { 0xFFFFFF } else { cool }, .Go(NAV[i].0))
+        }
+        fill(mut v, 0.0, k.h - 108.0, w, 1.0, k.side_line)
+        nav(k, mut v, "scribble", "Scribble", k.h - 103.0, w, 30.0, I_STICKY_NOTE, 16.5, 0.0, m.scribble, cool, .Scribble)
+        fill(mut v, 0.0, k.h - 69.0, w, 1.0, k.side_line)
+        nav(k, mut v, "nav-Settings", "Settings", k.h - 64.0, w, 30.0, I_SETTINGS, 16.5, 0.0, m.place is .Settings, if m.place is .Settings { 0xFFFFFF } else { cool }, .Go(.Settings))
+        nav(k, mut v, "collapse", "Expand sidebar", k.h - 34.0, w, 30.0, I_CHEVRONS_RIGHT, 16.5, 0.0, false, k.side_quiet, .Side)
+        return
+    }
+    logo_plain(mut v, 12.0, 13.75, 20.0, k.side)
+    say(k, mut v, 38.0, 10.0, 0.0, "LifeSuvadi", ty(14.0, 17.5, BRAND, 0xFFFFFF))
+    say(k, mut v, 38.0, 27.5, 0.0, "Your Day in Media & Minutes", ty(8.0, 10.0, MED, cool))
+    fill(mut v, 0.0, 48.0, w, 1.0, k.side_line)
+    tap(mut v, "search-open", "Search", 8.0, 56.5, 183.0, 28.0, Skin { hover: k.side_on, radius: 6.0 }, .Show(.Search)) { mut v =>
+        pic(mut v, 8.0, 7.0, 14.0, I_SEARCH, cool)
+        say(k, mut v, 30.0, 6.0, 0.0, "Search", ty(12.0, 16.0, MED, cool))
+    }
+    for i in 0..NAV.len() {
+        let on = m.place == NAV[i].0
+        nav(k, mut v, "nav-${NAV[i].1}", NAV[i].1, 92.5 + i.to_f32() * 28.0, w, 28.0, NAV[i].2, 32.0, 54.0, on, if on { 0xFFFFFF } else { cool }, .Go(NAV[i].0))
+    }
+    fill(mut v, 0.0, k.h - 118.0, w, 1.0, k.side_line)
+    nav(k, mut v, "scribble", "Scribble", k.h - 113.0, w, 28.0, I_STICKY_NOTE, 12.0, 34.0, m.scribble, cool, .Scribble)
+    fill(mut v, 0.0, k.h - 81.0, w, 1.0, k.side_line)
+    tap(mut v, "edit-layout", "Edit layout", 0.0, k.h - 76.0, w, 16.0, Skin {}, .Later("Changing the order of the menu")) { mut v =>
+        pic(mut v, 0.0, 1.0, 14.0, I_GRIP_VERTICAL, k.side_quiet)
+        say(k, mut v, 22.0, 0.0, 0.0, "Edit layout", ty(12.0, 16.0, MED, cool).warm(0xFFFFFF))
+    }
+    nav(k, mut v, "nav-Settings", "Settings", k.h - 60.0, w, 28.0, I_SETTINGS, 12.0, 34.0, m.place is .Settings, if m.place is .Settings { 0xFFFFFF } else { cool }, .Go(.Settings))
+    nav(k, mut v, "collapse", "Collapse", k.h - 32.0, w, 28.0, I_CHEVRONS_LEFT, 12.0, 34.0, false, k.side_quiet, .Side)
+}
+
+/// A button that is only an icon, with a hover plate.
+fn icon_box(k: Kit, mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, w: f32, h: f32, size: f32, icon: Icon, color: u32, hover: u32, move msg: Msg) {
+    tap(mut v, key, label, x, y, w, h, Skin { hover, radius: 4.0 }, msg) { mut v => pic(mut v, (w - size) / 2.0, (h - size) / 2.0, size, icon, color) }
+}
+
+fn icon_btn(k: Kit, mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, side: f32, size: f32, icon: Icon, color: u32, move msg: Msg) {
+    icon_box(k, mut v, key, label, x, y, side, side, size, icon, color, k.hover, msg)
+}
+
+/// A button with a word on it.
+fn word_btn(k: Kit, mut v: ui.View<Msg>, key: str, label: str, x: f32, y: f32, w: f32, h: f32, t: Type, s: Skin, move msg: Msg) {
+    tap(mut v, key, label, x, y, w, h, s, msg) { mut v => say(k, mut v, 0.0, (h - t.lh) / 2.0, w, label, t.mid()) }
+}

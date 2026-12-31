@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lifelogr.blood" android:versionCode="1" android:versionName="0.30.0-blood">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.lifelogr.blood" android:versionCode="1" android:versionName="0.31.1-blood">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
-    <application android:label="LifeSuvadi Blood" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:extractNativeLibs="false" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <application android:label="LifeSuvadi Blood" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:extractNativeLibs="false" android:theme="@style/App">
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name=".Files" android:authorities="com.lifelogr.blood.files" android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

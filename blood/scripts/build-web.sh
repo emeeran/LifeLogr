@@ -20,12 +20,11 @@ host=$(grep -rl --include=host.js 'openWindow' "${BLOOD_PKG_CACHE:-$HOME/.cache/
 js=$(dirname "$host")
 [ -f "$js/host.js" ] || { echo "ui.web browser files not found: run blood pkg fetch" >&2; exit 1; }
 # Cached packages are read-only; install sets normal modes so a rebuild can overwrite.
-install -m 644 "$js/abi.js" "$js/trap.js" "$js/render.js" "$js/editor.js" build/web/
+install -m 644 "$js/abi.js" "$js/trap.js" "$js/editor.js" build/web/
 install -m 644 "$js/window.js" build/web/window_base.js
-anchor="listen(window, 'resize', resize)"
-[ "$(grep -cF "$anchor" "$js/host.js")" = 1 ] || { echo "ui.web host.js changed: update the redraw hook" >&2; exit 1; }
-sed "s/listen(window, 'resize', resize)/&\n    listen(window, 'lifelogr-redraw', () => send(0))/" "$js/host.js" > build/web/host.js
+python3 scripts/patch-host.py "$js" build/web
 shader=$(find "${BLOOD_PKG_CACHE:-$HOME/.cache/blood/v1/pkgs}" -name shaders.wgsl.inc | head -1)
 [ -n "$shader" ] || { echo "UI shader not found" >&2; exit 1; }
 install -m 644 "$shader" build/web/ui.wgsl
 install -m 644 web/static/index.html web/static/window.js build/web/
+install -m 644 ../frontend/src/assets/tariq-memorial-tribute.jpg build/web/tribute.jpg

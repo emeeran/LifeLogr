@@ -3,10 +3,15 @@ namespace lifelogr.view
 fn act(mut m: Model, move msg: Msg) { let _ = on(mut m, move msg, ui.Cmds.new<Msg>()) }
 
 fn last_tag(m: Model) -> u64 { m.outbox[m.outbox.len() - 1].tag }
+fn last(m: Model) -> str { "${m.outbox[m.outbox.len() - 1].command} ${m.outbox[m.outbox.len() - 1].args}" }
+/// Answers the newest request.
+fn hear(mut m: Model, body: str) { let t = last_tag(m); reply(mut m, t, true, body) }
+fn ran(m: Model, command: str) -> i64 { let n: i64 = 0; for q in m.outbox { if q.command == command { n += 1 } }; n }
+fn open_draft(m: Model) -> Draft { m.draft.clone() ?? Draft {} }
 
 fn opened() -> Model {
-    let m = Model { today: "2026-12-30" }
-    act(mut m, .Open(7))
+    let m = Model { width: 400.0, today: "2026-12-30" }
+    act(mut m, .Open(7, false))
     let t = last_tag(m)
     reply(mut m, t, true, r#"{"id":7,"entry_date":"2026-01-01","title":"T","body":"b","mood":null}"#)
     m
@@ -37,13 +42,13 @@ test "a failed save keeps the text and says why" {
 test "unsaved text blocks opening another entry" {
     let m = opened()
     set_body(mut m, "precious")
-    act(mut m, .Open(9))
+    act(mut m, .Open(9, false))
     assert (m.draft.clone() ?? Draft {}).id == 7
     assert m.outbox[m.outbox.len() - 1].command == "entries_update"
 }
 
 test "a new entry is created once, then updated" {
-    let m = Model { today: "2026-12-30" }
+    let m = Model { width: 400.0, today: "2026-12-30" }
     act(mut m, .New)
     set_body(mut m, "x")
     act(mut m, .Save)
@@ -57,19 +62,27 @@ test "a new entry is created once, then updated" {
 }
 
 test "a late answer to an old search is ignored" {
-    let m = Model {}
-    act(mut m, .Query("a"))
+    let m = Model { width: 400.0 }
+    act(mut m, .Write(.Search, "a"))
     let old = last_tag(m)
-    act(mut m, .Query("ab"))
+    act(mut m, .Write(.Search, "ab"))
     let new = last_tag(m)
     reply(mut m, old, true, r#"{"items":[{"id":1,"entry_date":"d","title":"stale","body_snippet":""}],"total":1}"#)
-    assert m.rows.is_empty()
+    assert m.found.is_empty()
     reply(mut m, new, true, r#"{"items":[],"total":0}"#)
-    assert m.total == 0
+    assert m.found_total == 0
+    act(mut m, .Write(.Search, "abc"))
+    let newest = last_tag(m)
+    act(mut m, .Write(.Search, "ab"))
+    let last = last_tag(m)
+    reply(mut m, last, true, r#"{"items":[{"id":2,"entry_date":"d","title":"now","body_snippet":""}],"total":1}"#)
+    assert m.found.len() == 1
+    reply(mut m, newest, true, r#"{"items":[],"total":0}"#)
+    assert m.found.len() == 1
 }
 
 test "an unreadable answer to a save does not count as saved" {
-    let m = Model { today: "2026-12-30" }
+    let m = Model { width: 400.0, today: "2026-12-30" }
     act(mut m, .New)
     set_body(mut m, "x")
     act(mut m, .Save)
@@ -80,7 +93,7 @@ test "an unreadable answer to a save does not count as saved" {
 }
 
 test "a delete answered with no body closes the entry" {
-    let m = Model { draft: .Some(Draft { id: 7 }), today: "2026-12-30" }
+    let m = Model { width: 400.0, draft: .Some(Draft { id: 7 }), today: "2026-12-30" }
     act(mut m, .Trash)
     let t = last_tag(m)
     reply(mut m, t, true, "")
@@ -88,8 +101,8 @@ test "a delete answered with no body closes the entry" {
 }
 
 test "a late answer never replaces what is being typed" {
-    let m = Model { today: "2026-12-30" }
-    act(mut m, .Open(7))
+    let m = Model { width: 400.0, today: "2026-12-30" }
+    act(mut m, .Open(7, false))
     let t = last_tag(m)
     act(mut m, .New)
     set_body(mut m, "new text")
@@ -99,7 +112,7 @@ test "a late answer never replaces what is being typed" {
 }
 
 test "a finished save cannot give its id to a different draft" {
-    let m = Model { today: "2026-12-30" }
+    let m = Model { width: 400.0, today: "2026-12-30" }
     act(mut m, .New)
     set_body(mut m, "first")
     act(mut m, .Save)
@@ -113,8 +126,8 @@ test "a finished save cannot give its id to a different draft" {
 }
 
 test "notes use note commands, and a deleted note can be undone" {
-    let m = Model { today: "2026-12-30" }
-    act(mut m, .ShowNotes(true))
+    let m = Model { width: 400.0, today: "2026-12-30" }
+    act(mut m, .Go(.Notes))
     assert m.outbox[m.outbox.len() - 1].command == "notes_list"
     act(mut m, .New)
     set_body(mut m, "#chai")
@@ -126,17 +139,20 @@ test "notes use note commands, and a deleted note can be undone" {
     let gone = last_tag(m)
     reply(mut m, gone, true, "")
     assert m.undo == 4
-    act(mut m, .Restore(4))
+    act(mut m, .Restore(4, true))
     assert m.outbox[m.outbox.len() - 1].command == "notes_restore"
 }
 
-test "the phone's Back button closes the entry, then leaves the trash" {
+test "the phone's Back button closes the entry, then leaves the trash one step at a time" {
     let m = opened()
     act(mut m, .Up)
     assert m.draft.is_none()
-    act(mut m, .ShowTrash)
+    act(mut m, .Go(.Trash))
     act(mut m, .Up)
-    assert !m.trash
+    assert m.place is .More
+    act(mut m, .Up)
+    assert m.place is .Today
+    assert !can_go_up(m)
 }
 
 test "Back with unsaved text saves first and stays" {
@@ -145,4 +161,198 @@ test "Back with unsaved text saves first and stays" {
     act(mut m, .Up)
     assert m.draft.is_some()
     assert last_tag(m) > 0 && m.outbox[m.outbox.len() - 1].command == "entries_update"
+}
+
+test "leaving saves first, then goes where it was asked to" {
+    let m = opened()
+    set_body(mut m, "precious")
+    act(mut m, .Open(9, false))
+    hear(mut m, r#"{"id":7,"version":"v2"}"#)
+    assert last(m) == "entries_get {\"id\":9}"
+}
+
+test "a failed save cancels leaving" {
+    let m = opened()
+    set_body(mut m, "precious")
+    act(mut m, .Back)
+    let t = last_tag(m)
+    reply(mut m, t, false, r#"{"status":500,"detail":"disk full"}"#)
+    assert open_draft(m).body == "precious"
+    act(mut m, .Save)
+    hear(mut m, r#"{"id":7,"version":"v2"}"#)
+    assert m.draft.is_some()
+}
+
+fn clashed() -> Model {
+    let m = opened()
+    set_body(mut m, "mine")
+    act(mut m, .Save)
+    let t = last_tag(m)
+    reply(mut m, t, false, r#"{"status":412,"detail":"changed"}"#)
+    m
+}
+
+test "a save says which version it started from" {
+    let m = Model { width: 400.0, today: "2026-12-30" }
+    act(mut m, .Open(7, false))
+    hear(mut m, r#"{"id":7,"entry_date":"2026-01-01","title":"T","body":"b","version":"v1"}"#)
+    set_body(mut m, "c")
+    act(mut m, .Save)
+    assert last(m).contains("\"base_version\":\"v1\"")
+}
+
+test "two windows: nothing is lost whichever way it is settled" {
+    let m = clashed()
+    assert m.conflict && m.dirty
+    act(mut m, .Back)
+    assert m.draft.is_some()
+    act(mut m, .KeepBoth)
+    assert last(m).starts_with("entries_create") && last(m).contains("mine") && last(m).contains("(my version)")
+    let n = clashed()
+    act(mut n, .Overwrite)
+    assert last(n).starts_with("entries_update") && !last(n).contains("base_version")
+    let o = clashed()
+    act(mut o, .UseOther)
+    hear(mut o, r#"{"id":7,"entry_date":"2026-01-01","title":"T","body":"theirs","version":"v9"}"#)
+    assert open_draft(o).body == "theirs" && !o.dirty
+}
+
+test "a retried create carries the same key, and the next entry another" {
+    let m = Model { width: 400.0, today: "2026-12-30", seed: "abcdefabcdefabcdefabcdef" }
+    act(mut m, .New)
+    set_body(mut m, "x")
+    act(mut m, .Save)
+    let first = last(m)
+    assert first.contains("\"key\":\"abcdefabcdefabcdefabcdef00000001\"")
+    let t = last_tag(m)
+    reply(mut m, t, false, r#"{"detail":"Cannot reach LifeSuvadi"}"#)
+    act(mut m, .Save)
+    assert last(m) == first
+    hear(mut m, r#"{"id":3}"#)
+    act(mut m, .New)
+    set_body(mut m, "y")
+    act(mut m, .Save)
+    assert last(m).contains("00000002")
+}
+
+test "a passphrase is asked for twice before anything locks" {
+    let m = opened()
+    act(mut m, .Prompt(.Lock))
+    act(mut m, .Write(.Prompt, "one"))
+    act(mut m, .PromptOk)
+    act(mut m, .Write(.Prompt, "two"))
+    act(mut m, .PromptOk)
+    assert ran(m, "entries_lock") == 0 && !m.notice.is_empty()
+    act(mut m, .Prompt(.Lock))
+    act(mut m, .Write(.Prompt, " one "))
+    act(mut m, .PromptOk)
+    act(mut m, .Write(.Prompt, " one "))
+    act(mut m, .PromptOk)
+    assert last(m) == "entries_lock {\"id\":7,\"payload\":{\"passphrase\":\" one \"}}"
+}
+
+test "locked text is never sent back, and disappears when the app is left" {
+    let m = Model { width: 400.0 }
+    act(mut m, .Open(7, false))
+    hear(mut m, r#"{"id":7,"entry_date":"2026-01-01","title":"T","body":"c2VjcmV0","mood":"bW9vZA","is_encrypted":true,"version":"v1"}"#)
+    assert open_draft(m).body.is_empty()
+    act(mut m, .Write(.Title, "New title"))
+    act(mut m, .Save)
+    assert last(m).contains("New title") && !last(m).contains("\"body\"") && !last(m).contains("\"mood\"")
+    hear(mut m, r#"{"id":7,"version":"v2"}"#)
+    act(mut m, .Prompt(.Read))
+    act(mut m, .Write(.Prompt, "k"))
+    act(mut m, .PromptOk)
+    hear(mut m, r#"{"id":7,"body":"readable","pages":[]}"#)
+    assert open_draft(m).peek == .Some("readable") && !m.dirty
+    idle(mut m, true)
+    assert open_draft(m).peek.is_none()
+}
+
+test "an unfinished entry is kept, offered back, and cleared once saved" {
+    let m = Model { width: 400.0, today: "2026-12-30" }
+    act(mut m, .New)
+    set_body(mut m, "half a thought")
+    idle(mut m, false)
+    assert ran(m, "entries_create") == 1 && ran(m, "drafts_save") == 0
+    let t = last_tag(m)
+    reply(mut m, t, false, r#"{"detail":"disk full"}"#)
+    assert ran(m, "drafts_save") == 1 && last(m).contains("half a thought")
+    act(mut m, .Save)
+    hear(mut m, r#"{"id":3}"#)
+    assert ran(m, "drafts_save") == 2
+    let n = Model { width: 400.0, today: "2026-12-31" }
+    start(mut n)
+    let asked = n.outbox[1].tag
+    reply(mut n, asked, true, r#"{"title":null,"body":"half a thought"}"#)
+    assert n.kept.is_some()
+    act(mut n, .UseDraft)
+    assert open_draft(n).body == "half a thought" && n.dirty
+}
+
+test "tags change on the entry itself, and an existing one is not made twice" {
+    let m = opened()
+    m.tags = [Named { id: 5, name: "தேநீர்" }]
+    act(mut m, .Write(.Tag, "#தேநீர்"))
+    act(mut m, .Enter(.Tag))
+    assert ran(m, "tags_create") == 0 && open_draft(m).tags.len() == 1
+    act(mut m, .Save)
+    assert last(m).contains("\"tag_ids\":[5]")
+}
+
+test "a phone shows an entry to read, and the pencil opens it for writing" {
+    let m = opened()
+    assert m.look
+    act(mut m, .Reading)
+    assert !m.look && m.draft.is_some()
+    let wide_one = Model { width: 1200.0, today: "2026-12-30" }
+    act(mut wide_one, .Open(7, false))
+    hear(mut wide_one, r#"{"id":7,"entry_date":"2026-01-01","title":"T","body":"b"}"#)
+    assert !wide_one.look
+}
+
+test "Back closes a menu before the page under it" {
+    let m = opened()
+    act(mut m, .Dots)
+    act(mut m, .Up)
+    assert m.menu.is_none() && m.draft.is_some()
+}
+
+test "note pages save to the page" {
+    let m = Model { width: 400.0, place: .Notes }
+    act(mut m, .Open(4, true))
+    hear(mut m, r#"{"id":4,"title":"N","body":"main","version":"a","pages":[{"id":8,"title":"P","body":"page text","version":"b"}]}"#)
+    act(mut m, .Page(8))
+    hear(mut m, r#"{"id":4,"title":"N","body":"main","version":"a","pages":[{"id":8,"title":"P","body":"page text","version":"b"}]}"#)
+    assert open_draft(m).body == "page text"
+    set_body(mut m, "changed")
+    act(mut m, .Save)
+    assert last(m).starts_with("notes_pages_update {\"noteId\":4,\"pageId\":8") && last(m).contains("\"base_version\":\"b\"")
+}
+
+test "a long list loads in pages" {
+    let m = Model { width: 400.0, place: .Timeline }
+    refresh(mut m)
+    hear(mut m, r#"{"items":[{"id":1,"entry_date":"d"}],"total":2}"#)
+    act(mut m, .More)
+    assert last(m).contains("\"offset\":1")
+    act(mut m, .More)
+    assert ran(m, "entries_list") == 2
+    hear(mut m, r#"{"items":[{"id":2,"entry_date":"d"}],"total":2}"#)
+    assert m.rows.len() == 2
+}
+
+test "dates" {
+    assert weekday(Month { year: 2026, month: 12 }, 31) == 3
+    assert weekday(Month { year: 2024, month: 2 }, 29) == 3
+    assert month_days(Month { year: 1900, month: 2 }) == 28 && month_days(Month { year: 2000, month: 2 }) == 29
+    assert Month { year: 2026, month: 12 }.step(1) == Month { year: 2027, month: 1 }
+    assert Month { year: 2026, month: 1 }.step(-1) == Month { year: 2025, month: 12 }
+    assert is_day("2024-02-29") && !is_day("2025-02-29") && !is_day("2025-2-9") && !is_day("tomorrow!!")
+    assert long_day("2026-12-31") == "31 December 2026"
+}
+
+test "notebooks list children under their parents" {
+    let all: Vec<Named> = [Named { id: 1, name: "A" }, Named { id: 2, name: "B" }, Named { id: 3, name: "A1", parent: 1 }, Named { id: 4, name: "A1a", parent: 3 }]
+    assert nested(all).map({ f => f.name.clone() }) == ["A", "A1", "A1a", "B"]
 }

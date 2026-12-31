@@ -1,0 +1,73 @@
+/// The database half of locking. `lifelogr.store` does the encryption and hands over finished text,
+/// in the format every LifeSuvadi app reads: base64(nonce, AES-256-GCM) and a "v2:" scrypt salt.
+namespace lifelogr.core
+
+pub struct PageText { pub id: i64, pub body: str }
+
+pub struct Sealed { pub body: str, pub mood: Option<str>, pub salt: Option<str>, pub pages: Vec<PageText>, pub locked: bool }
+
+@derive(sql.Row)
+struct SealRow { body: str, mood: Option<str>, encryption_salt: Option<str>, is_encrypted: bool }
+@derive(sql.Row)
+struct PageBody { id: i64, body: str }
+
+pub fn sealed_get(note: bool, id: i64) -> Sealed needs { sql.Db } fails { Fault, sql.Error } {
+    let row = if note { sql"SELECT body, NULL AS mood, encryption_salt, is_encrypted FROM notes WHERE id = $id AND is_deleted = 0".query_opt<SealRow>()? }
+        else { sql"SELECT body, mood, encryption_salt, is_encrypted FROM entries WHERE id = $id AND is_deleted = 0".query_opt<SealRow>()? }
+    let r = row ?? fail missing(if note { "Note not found" } else { "Entry not found" })
+    let pages: Vec<PageText> = []
+    if note { for p in sql"SELECT id, body FROM note_pages WHERE note_id = $id ORDER BY sort_order, id".query_as<PageBody>()? { pages.push(PageText { id: p.id, body: p.body.clone() }) } }
+    Sealed { body: r.body.clone(), mood: r.mood.clone(), salt: r.encryption_salt.clone(), pages: move pages, locked: r.is_encrypted }
+}
+
+/// Swaps an item's text for its locked or unlocked form, all pages together.
+pub fn sealed_set(note: bool, id: i64, s: Sealed) needs { sql.Db } fails { Fault, sql.Error } {
+    let base = if note { sql"SELECT updated_at FROM notes WHERE id = $id".scalar_opt<str>()? } else { sql"SELECT updated_at FROM entries WHERE id = $id".scalar_opt<str>()? }
+    let body = s.body.clone()
+    let mood = s.mood.clone()
+    let salt = s.salt.clone()
+    let on = s.locked
+    let words: i64 = if on { 0 } else { word_count(body) }
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        if on { forget_text(tx, note, id)? }
+        if note {
+            let _ = tx.exec(sql"UPDATE notes SET body = $body, is_encrypted = $on, encrypted_at = CASE WHEN $on THEN CURRENT_TIMESTAMP END, encryption_salt = $salt, updated_at = CURRENT_TIMESTAMP WHERE id = $id")?
+            for p in s.pages { let (pid, text) = (p.id, p.body.clone()); let _ = tx.exec(sql"UPDATE note_pages SET body = $text, updated_at = CURRENT_TIMESTAMP WHERE id = $pid AND note_id = $id")? }
+        } else {
+            let _ = tx.exec(sql"UPDATE entries SET body = $body, mood = $mood, word_count = $words, is_encrypted = $on, encrypted_at = CASE WHEN $on THEN CURRENT_TIMESTAMP END, encryption_salt = $salt, updated_at = CURRENT_TIMESTAMP WHERE id = $id")?
+        }
+        let kind = if note { "notes" } else { "entries" }
+        enqueue(tx, kind, id, "update", "content", base, "{${field("body", .Some(body.clone()))},${field("mood", mood)}}")?
+        enqueue(tx, kind, id, "update", "flags", base, "{\"is_encrypted\":$on}")?
+    })?
+}
+
+/// Blanks the readable text that waiting sync changes and the saved draft still hold. The changes
+/// themselves stay, because the oldest one says which version they started from.
+fn forget_text(tx: sql.Tx, note: bool, id: i64) needs { sql.Db } fails { sql.Error } {
+    let kind = if note { "notes" } else { "entries" }
+    if note { let _ = tx.exec(sql"DELETE FROM drafts WHERE body = (SELECT body FROM notes WHERE id = $id)")? }
+    else { let _ = tx.exec(sql"DELETE FROM drafts WHERE body = (SELECT body FROM entries WHERE id = $id)")? }
+    let _ = tx.exec(sql"UPDATE sync_outbox SET payload = json_remove(payload, '$$.data.body', '$$.data.mood') WHERE entity = $kind AND local_id = $id")?
+}
+
+/// Locked text also lingers in the search index and in freed space inside the file. Blood's engine
+/// cannot merge an index, so it is built again from the unlocked text, and then the file is rewritten.
+pub fn scrub(note: bool) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        if note {
+            let _ = tx.exec(sql"DROP TABLE notes_fts")?
+            let _ = tx.exec(sql"CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(title, body, content='notes', content_rowid='id', tokenize='porter unicode61')")?
+            let _ = tx.exec(sql"INSERT INTO notes_fts(rowid, title, body) SELECT id, COALESCE(title, ''), body FROM notes WHERE is_deleted = 0 AND is_encrypted = 0")?
+        } else {
+            let _ = tx.exec(sql"DROP TABLE entries_fts")?
+            let _ = tx.exec(sql"CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(title, body, content='entries', content_rowid='id', tokenize='porter unicode61')")?
+            let _ = tx.exec(sql"INSERT INTO entries_fts(rowid, title, body) SELECT id, COALESCE(title, ''), body FROM entries WHERE is_deleted = 0 AND is_encrypted = 0")?
+        }
+    })?
+    let _ = sql"VACUUM".exec()?
+    let _ = sql"PRAGMA wal_checkpoint(TRUNCATE)".query_as<Checkpoint>()?
+}
+
+@derive(sql.Row)
+struct Checkpoint { busy: i64, log: i64, checkpointed: i64 }
