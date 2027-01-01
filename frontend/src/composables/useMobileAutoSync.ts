@@ -109,7 +109,7 @@ export function syncNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult | 
         if (!st.paired) return null
       }
       syncing.value = true
-      const r = await runNow()
+      const r = await runNow({ auto })
       failures = 0
       lastError.value = null
       refreshStores(r)

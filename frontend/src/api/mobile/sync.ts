@@ -5,6 +5,7 @@
 // camelCase JS args map to the shell's snake_case parameters automatically.
 
 import { invoke } from '@tauri-apps/api/core'
+import { ensureLocalNetwork } from '../../utils/localNetwork'
 
 /** `sync_pair` → `{device_id, host, port}`. */
 export async function pair(params: {
@@ -13,6 +14,7 @@ export async function pair(params: {
   code: string
   deviceName: string
 }): Promise<{ device_id: number; host: string; port: number }> {
+  await ensureLocalNetwork()
   return invoke('sync_pair', params)
 }
 
@@ -46,7 +48,8 @@ export interface SyncRunResult {
 }
 
 /** One full cycle: open session → bootstrap-or-pull → drain → manifest. */
-export async function runNow(): Promise<SyncRunResult> {
+export async function runNow(opts: { auto?: boolean } = {}): Promise<SyncRunResult> {
+  await ensureLocalNetwork(opts)
   return invoke('sync_run_now')
 }
 
@@ -95,6 +98,7 @@ export async function mediaStatus(): Promise<MediaStatus> {
 
 /** Pull one file by uuid (the viewer opening a media row). */
 export async function mediaPull(uuid: string): Promise<void> {
+  await ensureLocalNetwork()
   await invoke('sync_media_pull', { uuid })
 }
 
@@ -109,6 +113,7 @@ export interface MediaSyncResult {
 /** Budgeted bulk pull: pending files, smallest-first (default 50 MiB). One
  *  file that can't be pulled is skipped, not fatal. */
 export async function mediaSyncFiles(maxBytes?: number): Promise<MediaSyncResult> {
+  await ensureLocalNetwork()
   return invoke('sync_media_sync_files', { maxBytes })
 }
 

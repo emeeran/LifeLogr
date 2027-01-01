@@ -11,6 +11,11 @@ offline at any time.
 
 ## [Unreleased]
 
+### Fixed
+- **Phone sync works on Android 17.** Android 17 blocks apps from the local network
+  until you allow it, so pairing and sync failed with "error sending request". The
+  phone app now asks for access, and says what to change if it is refused.
+
 ## [0.31.1] — 2026-12-31
 
 ### Fixed
