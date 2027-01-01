@@ -1,9 +1,0 @@
-namespace lifelogr.core
-
-/// The `{ status, detail }` error every client already understands.
-@derive(std.Json, Eq, Show)
-pub struct Fault { pub status: u16, pub detail: str }
-
-pub fn missing(detail: str) -> Fault { Fault { status: 404, detail: detail.clone() } }
-pub fn invalid(detail: str) -> Fault { Fault { status: 422, detail: detail.clone() } }
-pub fn conflict(detail: str) -> Fault { Fault { status: 409, detail: detail.clone() } }
