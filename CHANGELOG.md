@@ -11,6 +11,8 @@ offline at any time.
 
 ## [Unreleased]
 
+## [0.31.2] — 2027-01-01
+
 ### Fixed
 - **Phone sync works on Android 17.** Android 17 blocks apps from the local network
   until you allow it, so pairing and sync failed with "error sending request". The
