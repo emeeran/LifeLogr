@@ -146,7 +146,17 @@ fn create_get_roundtrip_matches_the_desktop_contract() {
     // ISO timestamps with the 'T' separator, like the desktop's Pydantic.
     let created_at = created["created_at"].as_str().expect("created_at");
     assert!(
-        created_at.starts_with("2026-") && created_at.contains('T'),
+        created_at.len() >= 19
+            && created_at
+                .bytes()
+                .take(19)
+                .enumerate()
+                .all(|(i, b)| match i {
+                    4 | 7 => b == b'-',
+                    10 => b == b'T',
+                    13 | 16 => b == b':',
+                    _ => b.is_ascii_digit(),
+                }),
         "{created_at}"
     );
     // The maintained word count drives calendar + stats.
